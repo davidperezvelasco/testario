@@ -106,3 +106,18 @@ test("tokens U5-F1: foco programático sin rectángulo y foco de teclado conserv
   // El título «Explicación» tras responder tampoco lo pinta.
   assert.match(practica, /\.insight h2:focus \{ outline: none; \}/);
 });
+
+test("U7-I2 Tests (astra 4): programa de Inicio/Temas preseleccionado; la sesión manda", async () => {
+  const mjs = await read("app/estudio.mjs");
+  // Mapeo programa activo → ámbito (TAI/CyL); "" (Todos) nunca se preselecciona.
+  assert.match(mjs, /const studyScopeForProgram = program => program === "cyl-soporte-2026" \? "cyl" :/);
+  assert.match(mjs, /program === "tai-2026" \? "tai" : "";/);
+  assert.match(mjs, /option\("", "Todos los programas"\)/);
+  // Solo al entrar a Tests desde Inicio/Temas; en Temas manda su selector visible.
+  assert.match(mjs, /const guidedProgram = activeView === "guided" \? document\.querySelector\("#guided-program"\)\?\.value : "";/);
+  assert.match(mjs, /studyScopePreselect = view === "study" && \(activeView === "home" \|\| activeView === "guided"\) \? studyScopeForProgram\(guidedProgram \|\| libraryChoice\.program\) : "";/);
+  // Con configuración guardada en la sesión (incl. «Todos» expreso) prevalece
+  // la guardada; la preselección se consume una vez y updateFilters recalcula.
+  assert.match(mjs, /\} else if \(studyScopePreselect\) scope\.value = studyScopePreselect;/);
+  assert.match(mjs, /if \(studyScopePreselect\) studyScopePreselect = "";\s*\n\s*updateFilters\(\);/);
+});

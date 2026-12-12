@@ -1,7 +1,7 @@
 import * as progress from "./estudio-progreso.mjs";
 import { guidedQuestions, sampleGuided, guidedAttemptKey, makeGuidedAttempt,
   sectionReadingHtml, routeNodeState, percentOf, weakestGroup, termPattern, siguientePaso,
-  esGlosarioDenso, fuenteLegible, claveTermino, desarrolloEntreParentesisCercano } from "./estudio-tema.mjs";
+  esGlosarioDenso, fuenteLegible, claveTermino, desarrolloEntreParentesisCercano, debeReiniciarGlosario } from "./estudio-tema.mjs";
 import { searchKey, glossaryLookup } from "./estudio-orientacion.mjs";
 import { questionKey } from "./estudio-recorrido.mjs";
 
@@ -190,7 +190,12 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
   // —el apartado en lectura; en correcciones, el contenedor que pasa
   // prepareReading: la caja de corrección, el descarte visible o el cuerpo
   // de cada fallo— solo se enlaza la primera aparición de cada término (las
-  // demás quedan en texto plano). Una aparición cuyo desarrollo está entre
+  // demás quedan en texto plano). U7-i1 (consenso astra 7): el conjunto de
+  // ya enlazadas se reinicia al cambiar de subtítulo (último h2–h6 previo
+  // en el ámbito) y al entrar en una tabla independiente
+  // (debeReiniciarGlosario en estudio-tema.mjs), para recuperar la
+  // definición a mitad de lectura sin saturar el texto: no se reinicia
+  // por viñeta, fila ni párrafo. Una aparición cuyo desarrollo está entre
   // paréntesis pegados (a <~60 caracteres) tampoco se enlaza y no consume el
   // turno: la primera aparición sin desarrollo cercano es la única enlazada,
   // si la hay. La puntuación de cierre se pega al término (sin espacio antes
@@ -224,9 +229,20 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
       node.nodeValue = node.nodeValue.replace(/\s+([.,;:!?])/g, "$1").replace(/^\s+([.,;:!?])/, "$1");
     }
     const texts = nodes.map(node => node.nodeValue);
-    const vistos = new Set();
+    // Bloques del glosario (U7-i1): subtítulos h2–h6 del ámbito en orden
+    // del documento y tabla que contiene cada nodo; el reinicio lo decide
+    // debeReiniciarGlosario comparando el bloque con el del nodo anterior.
+    const subtitulos = [...container.querySelectorAll("h2, h3, h4, h5, h6")];
+    let vistos = new Set(), segmentoPrevio = null;
     let totalTerms = 0;
     nodes.forEach((node, nodeIdx) => {
+      let subtitulo = null;
+      for (const titulo of subtitulos) {
+        if (titulo.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING) subtitulo = titulo;
+      }
+      const segmento = { subtitulo, tabla: node.parentElement?.closest("table") ?? null };
+      if (debeReiniciarGlosario(segmentoPrevio, segmento)) vistos = new Set();
+      segmentoPrevio = segmento;
       const text = node.nodeValue;
       pattern.lastIndex = 0;
       let match, builds = null;
@@ -671,7 +687,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         const totalControl = countCheckpoint(section);
         const hayControl = totalControl > 0;
         const esUltima = index === route.sections.length - 1;
-        let nextLabel = esUltima ? (bank.size ? "Ir al test final" : "Terminar lectura") : "Siguiente apartado";
+        let nextLabel = esUltima ? (bank.size ? "Ir al test final" : "Terminar") : "Siguiente apartado";
         if (esUltima) {
           // Regla única U6-G2 en el pie de la última sección: si queda un
           // control pendiente o aplazado (este apartado cuenta como leído
@@ -689,6 +705,31 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         const hasClaveBox = readingHtml?.includes('data-box="clave"') ?? false;
         const hasExamenBox = readingHtml?.includes('data-box="examen"') ?? false;
         const pdfLabel = `PDF${section.page ? ` · pág. ${esc(section.page)}` : ""}`;
+        // Cierre del apartado (U7-i1, consenso astra 1): un solo camino.
+        // Con control pendiente o a medias, la tarjeta ofrece el botón
+        // principal del control y un único enlace secundario, «Aplazar
+        // control y seguir» (dispatch "next": marca el apartado como
+        // leído y sigue; el pendiente queda para resolverPaso/
+        // siguientePaso, que lo devuelven antes que el test final). Con
+        // el control ya hecho, el avance es el botón principal de la
+        // tarjeta. Sin control no se pinta la tarjeta vacía: el avance
+        // va directo en el pie. Cuando hay tarjeta, el pie no repite el
+        // avance: conserva solo «‹ Apartado anterior» como enlace
+        // discreto (y nada si es el primer apartado).
+        const tarjetaControl = hayControl ? `<section id="guided-checkpoint" class="feature guided-checkpoint" tabindex="-1">
+              <p class="eyebrow">Control del apartado · ${totalControl} preguntas</p>
+              <h2 class="tight">Comprueba lo aprendido</h2>
+            <p class="sub tight">${done ? `Último resultado · ${done.correct}/${done.total} aciertos.` :
+              attempted ? `Control a medias · ${attempted.answers.length} de ${attempted.items.length} respondidas.` :
+              `Verás la explicación después de cada respuesta.`}</p>
+            <div class="row gap wrap">${done
+              ? `${button(`${nextLabel} ›`, "next", sid, false, "lime gt-avance")}${button("Repetir control", "start", sid, false, "soft")}`
+              : attempted ? `${button(`Retomar control (${attempted.answers.length}/${attempted.items.length}) ›`, "start", sid, false, "lime gt-avance")}${button("Aplazar control y seguir", "next", sid, false, "link")}`
+              : `${button(`Empezar control (${totalControl}) ›`, "start", sid, false, "lime gt-avance")}${button("Aplazar control y seguir", "next", sid, false, "link")}`}</div>
+            ${done ? `<div class="tight">${button("Ver resultado", "result", done.id, false, "link")}</div>` : ""}
+            </section>` : "";
+        const pieLectura = hayControl && !index ? "" :
+          `<footer class="split gap wrap guided-reader-foot${hayControl ? "" : " gt-foot-avance"}">${index ? button("‹ Apartado anterior", "read", route.sections[index - 1].id, false, "link") : "<span></span>"}${hayControl ? "" : button(`${nextLabel} →`, "next", sid, false, "lime gt-avance")}</footer>`;
         const host = display(`<header class="stickybar guided-reader-head">
             <div class="frame split">
               ${button("‹ Índice", "overview", "", false, "link")}
@@ -705,21 +746,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
             <div class="guided-copy">${bodyHtml}</div>
             ${hasClaveBox ? "" : essentials(section.essential)}
             ${hasExamenBox ? "" : examples(section.examples, bank, route, 1)}
-            <section id="guided-checkpoint" class="feature guided-checkpoint" tabindex="-1">
-              <p class="eyebrow">Control del apartado${totalControl ? ` · ${totalControl} preguntas` : ""}</p>
-              <h2 class="tight">Comprueba lo aprendido</h2>
-            ${hayControl ? `<p class="sub tight">${done ? `Último resultado · ${done.correct}/${done.total} aciertos.` :
-              attempted ? `Control a medias · ${attempted.answers.length} de ${attempted.items.length} respondidas.` :
-              `Verás la explicación después de cada respuesta.`}</p>
-            <div class="row gap wrap">${done
-              ? `${button(`${nextLabel} ›`, "next", sid, false, "lime gt-avance")}${button("Repetir control", "start", sid, false, "soft")}`
-              : attempted ? `${button(`Retomar control (${attempted.answers.length}/${attempted.items.length}) ›`, "start", sid, false, "lime gt-avance")}${button(`${nextLabel} ›`, "next", sid, false, "soft")}`
-              : `${button(`Empezar control (${totalControl}) ›`, "start", sid, false, "lime gt-avance")}${button(`${nextLabel} ›`, "next", sid, false, "soft")}`}</div>
-            ${done ? `<div class="tight">${button("Ver resultado", "result", done.id, false, "link")}</div>` : ""}` :
-              `<p class="sub tight">${section.sinControl ? "Sin control enlazado. " : "Aún no hay preguntas vinculadas a este apartado. "}Puedes comprobarte con las preguntas «Intenta responder» del texto.</p>
-              <div class="row gap wrap">${button(`${nextLabel} ›`, "next", sid, false, "lime gt-avance")}</div>`}
-            </section>
-            <footer class="split gap wrap guided-reader-foot">${index ? button("‹ Apartado anterior", "read", route.sections[index - 1].id, false, "link") : "<span></span>"}${button(`${nextLabel} →`, "next", sid, false, "soft")}</footer>
+            ${tarjetaControl}${pieLectura}
           </article></div>
           <div class="gt-margin gt-margin-l" aria-hidden="true"></div><div class="gt-margin gt-margin-r" aria-hidden="true"></div>
           <div class="gt-enfoque-bar" role="group" aria-label="Enfoque">
@@ -743,8 +770,10 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         const chapterSelect = host.querySelector("#guided-chapter");
         if (chapterSelect) chapterSelect.onchange = e => readChapter(e.target.value).catch(error => notify(error.message));
         const top = Math.round(window.scrollY + article.getBoundingClientRect().top);
-        if (where === "checkpoint") {
-          const checkpoint = host.querySelector("#guided-checkpoint");
+        // Sin tarjeta de control (U7-i1) no hay destino «checkpoint»: se
+        // cae a la lectura normal de abajo.
+        const checkpoint = where === "checkpoint" ? host.querySelector("#guided-checkpoint") : null;
+        if (checkpoint) {
           fijarScrollMargin(host, checkpoint);
           checkpoint.focus({ preventScroll: true });
           checkpoint.scrollIntoView();

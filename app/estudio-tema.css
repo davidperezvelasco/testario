@@ -271,6 +271,10 @@
 .gt.gt-enfoque .guided-checkpoint :is(.eyebrow, h2, .sub, .tight, .link) { display: none }
 .gt.gt-enfoque .guided-checkpoint .action:not(.gt-avance):not(.primary) { display: none }
 .gt.gt-enfoque .guided-checkpoint .action.gt-avance:not(.link) { display: inline-flex }
+/* U7-i1: sin tarjeta de control el pie lleva el único avance; en Enfoque
+   se muestra solo ese botón (el enlace anterior sigue oculto). */
+.gt.gt-enfoque .guided-reader-foot.gt-foot-avance { display: flex }
+.gt.gt-enfoque .guided-reader-foot.gt-foot-avance .link { display: none }
 .gt.gt-enfoque .gt-margin {
   display: block; position: fixed; top: 0; bottom: 0; width: 26px; z-index: 8;
 }

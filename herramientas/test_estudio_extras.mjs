@@ -63,6 +63,32 @@ test("extras U4 E: simulacro en curso con tokens, hoja y selección sin solo col
   assert.match(css, /details:has\(\.number-grid\) > summary/);
 });
 
+test("U7-I2 hoja (astra 3): filas completas, scroll solo de la rejilla y acciones fuera", async () => {
+  const [css, mjs] = await Promise.all([app("estudio-extras.css"), app("estudio.mjs")]);
+  // Sin el tope fijo de 22 rem que cortaba la fila 73–80 a 800×1280.
+  assert.match(css, /\.number-grid \{[^}]*max-height: 36dvh/);
+  assert.doesNotMatch(css, /\.number-grid \{[^}]*22rem/);
+  // fitExamSheet: altura inline a filas completas (padding + filas × alto + gaps).
+  assert.match(mjs, /function fitExamSheet\(\) \{/);
+  assert.match(mjs, /const rows = new Set\(cells\.map\(cell => cell\.offsetTop\)\)\.size;/);
+  assert.match(mjs, /grid\.style\.height = `\$\{padTop \+ padBottom \+ shown \* cellHeight \+ \(shown - 1\) \* gap\}px`;/);
+  // Desplazamiento mínimo solo de la rejilla (sin scrollIntoView global).
+  assert.match(mjs, /grid\.scrollTop \+= activeRect\.top - \(gridRect\.top \+ padTop \+ outline\);/);
+  assert.match(mjs, /grid\.scrollTop \+= activeRect\.bottom - \(gridRect\.bottom - padBottom - outline\);/);
+  assert.doesNotMatch(mjs, /active\.scrollIntoView|querySelector\('\[aria-current="true"\]'\)\?\.scrollIntoView/);
+  // Se ajusta al abrir (ontoggle) y tras cada render (saltos de pregunta).
+  assert.match(mjs, /sheet\.ontoggle = \(\) => \{ s\.sheetOpen = sheet\.open; if \(sheet\.open\) requestAnimationFrame\(fitExamSheet\); \};/);
+  assert.match(mjs, /if \(sheet\?\.\open\) requestAnimationFrame\(fitExamSheet\);/);
+  assert.match(mjs, /window\.addEventListener\("resize", fitExamSheet\);/);
+  // Las acciones van fuera de la rejilla: tras su </div> en examNavigation.
+  const nav = mjs.slice(mjs.indexOf("function examNavigation"), mjs.indexOf("function examNavigation") + 1400);
+  const gridAt = nav.indexOf('class="number-grid"');
+  const actionsAt = nav.indexOf('class="exam-sheet-actions"');
+  assert.ok(gridAt >= 0 && actionsAt > gridAt, "faltan rejilla o acciones en examNavigation");
+  assert.ok(nav.slice(gridAt, actionsAt).includes("</div>"), "las acciones no quedan fuera de la rejilla");
+  assert.match(nav, /button\("Entregar simulacro", "submit-exam-sheet", "primary"\)/);
+});
+
 test("extras U5-F1: hoja visible en el primer pantallazo, kbd legible y casilla ≥44", async () => {
   const css = await app("estudio-extras.css");
   // (2) En una columna la fila compacta de la hoja va antes de la pregunta

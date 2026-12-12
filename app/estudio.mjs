@@ -22,6 +22,7 @@ const casePracticeKey = id => `opofuente-caso-${id}-v1`;
 let directory, definitions, blockNames, session, result, noticeTimeout, countdown, activeView;
 let cards = new Map();
 let studyFilters;
+let studyScopePreselect = "";
 let libraryChoice = { program: "tai-2026", blocks: {} };
 let launchVersion = 0;
 let busy = false;
@@ -536,6 +537,12 @@ function startPaperStudy(exam) {
     .filter(q => q.exam === exam.id && usableForStudy(q)).sort((a, b) => a.examOrder - b.examOrder) }));
 }
 
+/* U7-I2 (consenso astra 4): programa activo (Inicio/Temas) → ámbito del
+   selector de Tests. «Todos los programas» ("") no se preselecciona nunca:
+   solo vale como elección expresa dentro de Tests. */
+const studyScopeForProgram = program => program === "cyl-soporte-2026" ? "cyl" :
+  program === "tai-2026" ? "tai" : "";
+
 function matchesStudyScope(block, topic, scope) {
   if (scope === "tai") return /^b[1-4]$/.test(block);
   if (scope === "cyl") return topic?.startsWith("cyl-soporte-2026-");
@@ -666,7 +673,8 @@ function studySetup() {
       const saved = studyFilters.get(element.name);
       if (Array.from(element.options).some(option => option.value === saved)) element.value = saved;
     }
-  }
+  } else if (studyScopePreselect) scope.value = studyScopePreselect;
+  if (studyScopePreselect) studyScopePreselect = "";
   updateFilters();
   questions().then(rows => {
     if (!form.isConnected) return;
@@ -1936,6 +1944,8 @@ function go(view) {
   session = null;
   result = null;
   setSesion(null);
+  const guidedProgram = activeView === "guided" ? document.querySelector("#guided-program")?.value : "";
+  studyScopePreselect = view === "study" && (activeView === "home" || activeView === "guided") ? studyScopeForProgram(guidedProgram || libraryChoice.program) : "";
   pages[view]();
 }
 
@@ -2313,7 +2323,8 @@ function renderSession(focus = true, afterAnswer = false) {
     get("exit-exam").onclick = () => leaveExam("home");
     main.querySelectorAll("[data-index]").forEach(btn => { btn.onclick = () => move(Number(btn.dataset.index)); });
     const sheet = get("exam-sheet");
-    if (sheet) sheet.ontoggle = () => { s.sheetOpen = sheet.open; };
+    if (sheet) sheet.ontoggle = () => { s.sheetOpen = sheet.open; if (sheet.open) requestAnimationFrame(fitExamSheet); };
+    if (sheet?.open) requestAnimationFrame(fitExamSheet);
   } else {
     if (get("exit-session")) get("exit-session").onclick = exitSession;
     if (get("repasar-question")) get("repasar-question").onclick = () => {
@@ -2383,6 +2394,39 @@ function renderSession(focus = true, afterAnswer = false) {
     s.questions = s.questions.slice(0, visited);
     finishSession();
   };
+}
+
+/* U7-I2 (consenso astra 3): altura de la rejilla a filas completas y
+   desplazamiento mínimo solo de la rejilla hasta la casilla activa.
+   Se llama al abrir la hoja y tras cada render de sesión (saltos de
+   pregunta incluidos); no desplaza la página ni el enunciado. Las
+   acciones quedan fuera de la rejilla (hermano posterior en el marcado). */
+function fitExamSheet() {
+  const sheet = get("exam-sheet");
+  const grid = sheet?.querySelector(".number-grid");
+  if (!sheet?.open || !grid) return;
+  const cells = [...grid.querySelectorAll("button")];
+  const active = grid.querySelector('[aria-current="true"]');
+  if (!cells.length || !active) return;
+  const styles = getComputedStyle(grid);
+  const gap = parseFloat(styles.rowGap) || 8;
+  const padTop = parseFloat(styles.paddingTop) || 0;
+  const padBottom = parseFloat(styles.paddingBottom) || 0;
+  const cellHeight = cells[0].offsetHeight;
+  if (!cellHeight) return;
+  const rows = new Set(cells.map(cell => cell.offsetTop)).size;
+  const cap = Math.floor(innerHeight * 0.36);
+  const fitting = Math.max(1, Math.floor((cap - padTop - padBottom + gap) / (cellHeight + gap)));
+  const shown = Math.min(rows, fitting);
+  grid.style.height = `${padTop + padBottom + shown * cellHeight + (shown - 1) * gap}px`;
+  const gridRect = grid.getBoundingClientRect();
+  const activeRect = active.getBoundingClientRect();
+  const outline = 5;
+  if (activeRect.top < gridRect.top + padTop + outline) {
+    grid.scrollTop += activeRect.top - (gridRect.top + padTop + outline);
+  } else if (activeRect.bottom > gridRect.bottom - padBottom - outline) {
+    grid.scrollTop += activeRect.bottom - (gridRect.bottom - padBottom - outline);
+  }
 }
 
 function examNavigation(s, answeredCount) {
@@ -2956,6 +3000,7 @@ async function init() {
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && masSheet && !masSheet.hidden) closeMasSheet(true);
   });
+  window.addEventListener("resize", fitExamSheet);
   masSheet?.querySelectorAll('input[name="of-theme"]').forEach(input => {
     const theme = savedTheme();
     input.checked = input.value === (["light", "dark"].includes(theme) ? theme : "auto");

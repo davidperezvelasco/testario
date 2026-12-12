@@ -182,6 +182,21 @@ export function claveTermino(term) {
   return String(term ?? "").toLowerCase();
 }
 
+// ¿Debe reiniciarse el conjunto de siglas ya enlazadas al pasar a un nodo
+// de texto (U7-i1, consenso astra 7)? `previo` y `actual` describen el
+// bloque del nodo: `subtitulo` es el último h2–h6 que lo precede en el
+// ámbito (o null) y `tabla` la tabla que lo contiene (o null). Hay
+// reinicio al cambiar de subtítulo y al entrar en una tabla distinta a la
+// del nodo anterior; no lo hay por viñeta, fila ni párrafo dentro del
+// mismo bloque, ni por el solo hecho de salir de una tabla. Sin previo
+// (primer nodo del ámbito) se reinicia, un conjunto vacío inocuo.
+export function debeReiniciarGlosario(previo, actual) {
+  if (!actual) return false;
+  if (!previo) return true;
+  if (previo.subtitulo !== actual.subtitulo) return true;
+  return actual.tabla != null && actual.tabla !== previo.tabla;
+}
+
 // ¿La aparición ya trae su desarrollo entre paréntesis pegado? (U6-G2,
 // consenso spark 9). `antes` es el texto que precede al término y `despues`
 // el que sigue (ambos pueden unir varios nodos de texto vecinos). Hay

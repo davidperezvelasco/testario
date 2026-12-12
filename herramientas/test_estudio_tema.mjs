@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
-  answerGuided, claveTermino, desarrolloEntreParentesisCercano, esGlosarioDenso, fuenteLegible, guidedQuestions,
+  answerGuided, claveTermino, debeReiniciarGlosario, desarrolloEntreParentesisCercano, esGlosarioDenso, fuenteLegible, guidedQuestions,
   guidedSummary, makeGuidedAttempt, percentOf, routeNodeState,
   sampleGuided, sectionReadingHtml, siguientePaso, termPattern, validGuidedStudy, weakestGroup,
 } from "../app/estudio-tema.mjs";
@@ -263,11 +263,37 @@ test("U6-G2: corrección guiada neutra, scroll medido y descarte visible", async
   assert.match(vista, /mostrarDescarteElegido\(host\)/);
 });
 
+test("debeReiniciarGlosario U7-i1: subtítulo y tabla reinician, viñeta/fila/párrafo no", () => {
+  const subA = {}, subB = {}, tabla1 = {}, tabla2 = {};
+  const seg = (subtitulo, tabla = null) => ({ subtitulo, tabla });
+  // Sin previo (primer nodo del ámbito) y sin actual.
+  assert.equal(debeReiniciarGlosario(null, seg(subA)), true);
+  assert.equal(debeReiniciarGlosario(seg(subA), null), false);
+  // Mismo subtítulo y sin tabla: otra viñeta, fila o párrafo no reinicia.
+  assert.equal(debeReiniciarGlosario(seg(subA), seg(subA)), false);
+  assert.equal(debeReiniciarGlosario(seg(null), seg(null)), false);
+  // Cambiar de subtítulo reinicia (también hacia sin subtítulo).
+  assert.equal(debeReiniciarGlosario(seg(subA), seg(subB)), true);
+  assert.equal(debeReiniciarGlosario(seg(subA), seg(null)), true);
+  // Entrar en una tabla independiente reinicia; otra fila de la misma no.
+  assert.equal(debeReiniciarGlosario(seg(subA), seg(subA, tabla1)), true);
+  assert.equal(debeReiniciarGlosario(seg(subA, tabla1), seg(subA, tabla1)), false);
+  assert.equal(debeReiniciarGlosario(seg(subA, tabla1), seg(subA, tabla2)), true);
+  // Salir de la tabla, por sí solo, no reinicia.
+  assert.equal(debeReiniciarGlosario(seg(subA, tabla1), seg(subA)), false);
+});
+
 test("U6-G2: glosario primera aparición, hoja inferior y sin «%» permanente", async () => {
   const [css, vista] = await Promise.all([readApp("estudio-tema.css"), readApp("estudio-tema-vista.mjs")]);
-  assert.match(vista, /const vistos = new Set\(\)/);
+  assert.match(vista, /let vistos = new Set\(\)/);
   assert.match(vista, /claveTermino\(term\)/);
   assert.match(vista, /desarrolloEntreParentesisCercano\(antes, despues\)/);
+  // U7-i1: el reinicio se decide por subtítulo previo y tabla contenedora.
+  assert.match(vista, /querySelectorAll\("h2, h3, h4, h5, h6"\)/);
+  assert.match(vista, /compareDocumentPosition\(node\) & Node\.DOCUMENT_POSITION_FOLLOWING/);
+  assert.match(vista, /closest\("table"\)/);
+  assert.match(vista, /debeReiniciarGlosario\(segmentoPrevio, segmento\)/);
+  assert.match(vista, /segmentoPrevio = segmento/);
   // La puntuación de cierre entra en el botón («DMZ.» sin espacio antes del punto).
   assert.match(vista, /btn\.textContent = term \+ punct/);
   assert.match(css, /\.guided-essentials li strong \{ margin-inline-end: 0 \}/);
@@ -285,6 +311,32 @@ test("U6-G2: el pie de la última sección aplica la misma regla que resolverPas
   const vista = await readApp("estudio-tema-vista.mjs");
   assert.match(vista, /nextLabel = `Ir al control · \$\{pendiente\.title\}`/);
   assert.match(vista, /if \(paso\.tipo === "control" && paso\.sid\) return start\("checkpoint", paso\.sid\)/);
+});
+
+test("U7-i1: cierre con control de un solo camino y sin tarjeta vacía sin control", async () => {
+  const [css, vista] = await Promise.all([readApp("estudio-tema.css"), readApp("estudio-tema-vista.mjs")]);
+  // Con control pendiente: botón principal «Empezar control (n)».
+  assert.match(vista, /button\(`Empezar control \(\$\{totalControl\}\) ›`, "start", sid, false, "lime gt-avance"\)/);
+  // Único secundario para aplazar, tanto pendiente como a medias: enlace
+  // «Aplazar control y seguir» con la misma acción "next" que seguir.
+  assert.equal([...vista.matchAll(/"Aplazar control y seguir"/g)].length, 2);
+  assert.match(vista, /button\("Aplazar control y seguir", "next", sid, false, "link"\)/);
+  // La tarjeta solo existe con control; sin control no hay «Comprueba…».
+  assert.match(vista, /const tarjetaControl = hayControl \? `<section id="guided-checkpoint"/);
+  // El pie no duplica el avance cuando hay tarjeta y conserva el anterior.
+  assert.match(vista, /const pieLectura = hayControl && !index \? "" :/);
+  assert.match(vista, /button\("‹ Apartado anterior", "read", route\.sections\[index - 1\]\.id, false, "link"\)/);
+  assert.match(vista, /\$\{hayControl \? "" : button\(`\$\{nextLabel\} →`, "next", sid, false, "lime gt-avance"\)\}/);
+  // Destino del último apartado sin banco: «Terminar» (con banco, el test
+  // final ya cubierto por la prueba U6-G2 de arriba).
+  assert.match(vista, /bank\.size \? "Ir al test final" : "Terminar"/);
+  assert.equal(/"Terminar lectura"/.test(vista), false);
+  // Enfoque sin tarjeta: el pie-avance se muestra solo, sin el anterior.
+  assert.match(css, /\.gt\.gt-enfoque \.guided-reader-foot\.gt-foot-avance \{ display: flex \}/);
+  assert.match(css, /\.gt\.gt-enfoque \.guided-reader-foot\.gt-foot-avance \.link \{ display: none \}/);
+  // De vuelta desde una pregunta a un apartado sin tarjeta no se enfoca
+  // un destino inexistente.
+  assert.match(vista, /const checkpoint = where === "checkpoint" \? host\.querySelector\("#guided-checkpoint"\) : null;/);
 });
 
 test("termPattern encuentra siglas con plural y variante en mayúscula, sin pegar palabras", () => {

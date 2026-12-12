@@ -20,6 +20,19 @@ body.of[data-sesion] .shell-bar,
 body.of[data-sesion] .dock,
 body.of[data-sesion] .mas-sheet { display: none; }
 body.of[data-sesion] main { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+
+/* U7-I2 (consenso astra 9): el aviso (#notification, p. ej. «Duda
+   guardada.» o «El tiempo sigue corriendo») no tapa la barra inferior.
+   Sin sesión, la barra visible es .dock: altura real --of-nav (76 px,
+   con su padding incluido vía box-sizing) + 1 px de borde superior +
+   área segura. En sesión manda estudio-practica.css (pie de sesión). */
+.of:not([data-sesion]) #notification {
+  bottom: calc(var(--of-nav) + 1px + 12px + env(safe-area-inset-bottom));
+}
+@media (min-width: 1060px) {
+  /* Con 1060+ la barra es lateral izquierda: abajo no estorba. */
+  .of:not([data-sesion]) #notification { bottom: calc(16px + env(safe-area-inset-bottom)); }
+}
 body.of[data-sesion] .page { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 @media (min-width: 1060px) {
   body.of[data-sesion] { padding-left: 0; }

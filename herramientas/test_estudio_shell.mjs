@@ -142,7 +142,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes y legacy", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v10/);
+  assert.match(sw, /opofuente-estudio-shell-v11/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v9"/);
   const handlers = {};
   const deleted = [];
@@ -156,7 +156,7 @@ test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes y legacy",
   };
   globalThis.caches = {
     keys: async () => ["opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9",
-      "opofuente-estudio-shell-v10", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
+      "opofuente-estudio-shell-v11", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
     delete: async name => { deleted.push(name); },
     open: async () => { throw Error("no usado en activate"); },
     match: async () => undefined,
@@ -261,4 +261,14 @@ test("U6-H contraste P1/P2: primario sin acotar, enlace en feature, Marcar cerra
   // P2 Detalle: sin datos de ningún tipo no se pinta; con datos, abierto.
   assert.match(mjs, /const hasDetail = attempts > 0 \|\| assisted > 0 \|\| resolved > 0 \|\| rows\.length > 0 \|\| leidos > 0 \|\| controles > 0 \|\| fallos > 0;/);
   assert.match(mjs, /<details class="panel" open>\s*<summary>Detalle<\/summary>/);
+});
+
+test("U7-I2 avisos (astra 9): #notification sobre la barra inferior real, sin taparla", async () => {
+  const shell = await read("estudio-shell.css");
+  // Sin sesión: altura real de .dock (--of-nav + borde 1 px) + hueco + área segura.
+  assert.match(shell, /\.of:not\(\[data-sesion\]\) #notification \{\s*bottom: calc\(var\(--of-nav\) \+ 1px \+ 12px \+ env\(safe-area-inset-bottom\)\);/);
+  // Con 1060+ la barra es lateral izquierda: el aviso vuelve abajo sin estorbar.
+  assert.match(shell, /@media \(min-width: 1060px\) \{[^}]*\.of:not\(\[data-sesion\]\) #notification \{ bottom: calc\(16px \+ env\(safe-area-inset-bottom\)\); \}/);
+  // En sesión no aplica: manda estudio-practica.css (pie de la sesión).
+  assert.match(shell, /\.of:not\(\[data-sesion\]\) #notification/);
 });
