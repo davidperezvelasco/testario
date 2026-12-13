@@ -131,13 +131,21 @@ for code, heading in (("b3-t03", "Consultas de grafos con GQL"), ("b4-t04", "Con
         fail("apartados PDF", f"no se encontró {heading} en {code}")
 
 # La plantilla de LaTeX guarda los destinos en coordenadas PDF (origen inferior).
-for code, heading, page, height in (
-    ("b3-t02", "Recursividad", 13, .0741),
-    ("b3-t02", "Filtrar, ordenar y extraer en Python", 6, .0741),
+# La capa de apuntes puede mover las páginas: se comprueba que el destino cae en
+# la página del encabezado real y en su altura, no en un número fijo.
+for code, heading in (
+    ("b3-t02", "Recursividad"),
+    ("b3-t02", "Filtrar, ordenar y extraer en Python"),
 ):
     topic = next(t for t in pdf_topics if t["id"] == code)
     section = next((s for s in topic.get("sections", []) if s["heading"] == heading), None)
-    if not section or section["page"] != page or abs(section["offset"] - height) > .02:
+    if not section:
+        fail("apartados PDF", f"no se encontró {heading} en {code}")
+        continue
+    with pymupdf.open(os.path.join(BASE, "biblioteca", topic["pdf"])) as doc:
+        page_obj = doc[section["page"] - 1]
+        alturas = [box.y0 / page_obj.rect.height for box in page_obj.search_for(heading)]
+    if not any(abs(y - section["offset"]) < .03 for y in alturas):
         fail("apartados PDF", f"destino incorrecto para {code} / {heading}: {section}")
 
 # Los ejemplos de repaso pueden mover el contenido antes de este apartado.

@@ -1,10 +1,10 @@
-const SHELL_CACHE = "opofuente-estudio-shell-v11";
+const SHELL_CACHE = "opofuente-estudio-shell-v15";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const LEGACY_CACHE = "opofuente-estudio-v1";
 const BASE = self.registration.scope;
 const SHELL = [
-  "estudio.html", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-pdf.mjs", "estudio-recorrido.mjs",
+  "estudio.html", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-pdf.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
   "estudio-tema.mjs", "estudio-tema-vista.mjs", "estudio-descargas.mjs", "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-512.png",
   "vendor/ts-fsrs.mjs", "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs",
 ];
@@ -46,12 +46,34 @@ async function core(request) {
   }
 }
 
+// Catálogo con validación (U8, deepseek 4): sirve la copia guardada al
+// instante y revalida en segundo plano (ETag del servidor); con petición de
+// recarga explícita (no-cache) espera a la red y cae a la copia si falla.
+async function fresh(request, event) {
+  const cache = await caches.open(SHELL_CACHE);
+  const saved = await cache.match(request);
+  const reload = request.cache === "no-cache" || request.cache === "no-store" || request.cache === "reload";
+  const update = fetch(request).then(async response => {
+    if (response.ok) await cache.put(request, response.clone());
+    return response;
+  }).catch(() => saved);
+  if (saved && !reload) {
+    event.waitUntil(update);
+    return saved;
+  }
+  return update;
+}
+
 self.addEventListener("fetch", event => {
   const { request } = event;
   const target = new URL(request.url);
   if (request.method !== "GET" || target.origin !== self.location.origin) return;
   const relative = request.url.startsWith(BASE) ? target.pathname.slice(new URL(BASE).pathname.length) : "";
-  if (relative === MANIFEST || SHELL.includes(relative)) {
+  if (relative === MANIFEST) {
+    event.respondWith(fresh(request, event));
+    return;
+  }
+  if (SHELL.includes(relative)) {
     event.respondWith(core(request));
     return;
   }

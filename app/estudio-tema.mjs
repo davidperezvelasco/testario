@@ -119,6 +119,20 @@ export function answerGuided({ id, index, choice, correct, now }, attempt) {
 
 // --- U2b: helpers puros de presentación (sin DOM) ---
 
+// ¿El primer elemento del cuerpo repite el título del tema (U9)? En el
+// apartado «Repaso de un vistazo» el HTML trae un <h4> «B1 · T1 · <título>»
+// justo bajo el encabezado del apartado, que ya muestra ese título en la
+// vista. Se compara sin distinguir mayúsculas ni espacios repetidos.
+export function esTituloTemaRepetido(texto, etiqueta, titulo) {
+  const limpio = valor => String(valor ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+  const dicho = limpio(texto);
+  if (!dicho) return false;
+  const base = limpio(titulo);
+  if (!base) return false;
+  const prefijo = limpio(etiqueta);
+  return dicho === base || (prefijo !== "" && dicho === `${prefijo} · ${base}`);
+}
+
 // Devuelve el HTML estructurado del apartado si U1 ya lo generó; si no, null
 // (la vista cae entonces a `text` con el renderizador de lectura existente).
 export function sectionReadingHtml(section) {
@@ -213,15 +227,91 @@ export function desarrolloEntreParentesisCercano(antes, despues) {
   return cierre > 0 && cierre <= 70;
 }
 
+// Función editorial del apartado en la ruta (U8, consenso astra 5): agrupa
+// el índice por su papel en el recorrido sin cambiar el orden, los números
+// ni las anclas. "repaso" (vista rápida), "esquema" (esquema y claves),
+// "practica" (ejemplos, ejercicios y supuestos) y "desarrollo" (el resto).
+export function grupoApartado(section) {
+  const titulo = String(section?.title ?? "").toLowerCase();
+  if (/repaso|vistazo/.test(titulo)) return "repaso";
+  if (/esquema|resumen|mapas? mentales|lo m.s preguntado|^mapa /.test(titulo)) return "esquema";
+  if (/ejemplos y errores|ejercicios?|pr.ctica|supuesto|ampliacion/.test(titulo)) return "practica";
+  return "desarrollo";
+}
+
+export const etiquetaGrupoApartado = {
+  repaso: "Repaso",
+  esquema: "Esquema y claves",
+  desarrollo: "Desarrollo",
+  practica: "Práctica",
+};
+
+// Negrita larga de la lectura (U8, consenso astra 6): un <strong> de más de
+// 12 palabras se atenúa a peso medio en la vista; solo los términos cortos
+// quedan en negrita fuerte para que el ojo encuentre el concepto.
+export function esNegritaLarga(texto) {
+  return String(texto ?? "").trim().split(/\s+/).filter(Boolean).length > 12;
+}
+
+// Plegado insensible a mayúsculas y tildes para el buscador del tema, con
+// mapa a las posiciones del texto original: cada carácter plegado guarda
+// [índice, longitud] en el original para marcar el texto tal cual, sin
+// mover tildes. Las tildes sueltas no cuentan como posición.
+export function plegarBusqueda(texto) {
+  const original = String(texto ?? "");
+  const mapa = [];
+  let plegado = "", indice = 0;
+  for (const letra of original) {
+    const descompuesta = letra.normalize("NFD");
+    if (/^\p{Mark}+$/u.test(descompuesta)) { indice += letra.length; continue; }
+    const base = descompuesta.replace(/\p{Mark}/gu, "").toLowerCase() || letra.toLowerCase();
+    for (let i = 0; i < base.length; i++) mapa.push([indice, letra.length]);
+    plegado += base;
+    indice += letra.length;
+  }
+  return { plegado, mapa };
+}
+
+// Cuenta las apariciones no solapadas de la consulta plegada en un texto
+// ya plegado con plegarBusqueda.
+export function contarTexto(plegado, consulta) {
+  if (!consulta) return 0;
+  let total = 0, desde = 0;
+  for (;;) {
+    const i = plegado.indexOf(consulta, desde);
+    if (i < 0) return total;
+    total++;
+    desde = i + consulta.length;
+  }
+}
+
 // Fuente del enunciado visible al pie del control: solo si se lee como una
 // fuente de verdad. Devuelve el texto limpio o "" para ocultarlo: hacen
 // falta al menos dos palabras largas con vocal, las cortas no pueden ser la
 // mitad o más, y se rechazan la letra suelta sin vocal (p. ej. «C»), las
 // siglas cortas sin vocal («JCM») y los marcadores con «@» («@PERDIDO …»).
+// Nombre legible del dominio de una URL (U9): «BOE» para boe.es,
+// «EUR-Lex» para eur-lex.europa.eu, «INCIBE» para incibe.es y, en el resto,
+// el primer componente del dominio con la inicial en mayúscula. Sin URL
+// válida devuelve "".
+export function dominioFuente(url) {
+  let host = "";
+  try { host = new URL(String(url ?? "")).hostname.toLowerCase().replace(/^www\./, ""); }
+  catch { return ""; }
+  if (!host) return "";
+  const conocidos = { "boe.es": "BOE", "eur-lex.europa.eu": "EUR-Lex", "incibe.es": "INCIBE", "incibe.gob.es": "INCIBE", "aepd.es": "AEPD" };
+  if (conocidos[host]) return conocidos[host];
+  const base = host.split(".")[0];
+  return base ? base[0].toUpperCase() + base.slice(1) : "";
+}
+
 export function fuenteLegible(raw) {
   if (typeof raw !== "string") return "";
   const clean = raw.replace(/\s+/g, " ").trim();
   if (clean.length < 12 || clean.includes("@")) return "";
+  // Una URL a pelo no se muestra entera (U9): se lee como su dominio legible
+  // («BOE»); la vista conserva la dirección completa en el enlace.
+  if (/^https?:\/\//i.test(clean)) return dominioFuente(clean);
   const tokens = clean.split(" ").map(t => t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean);
   const words = tokens.filter(t => /^\p{L}+$/u.test(t));
   const longWords = words.filter(t => t.length >= 4 && /[aeiouáéíóúü]/i.test(t));

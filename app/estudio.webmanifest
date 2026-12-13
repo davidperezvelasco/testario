@@ -5,8 +5,8 @@
   "start_url": "./estudio.html",
   "scope": "./",
   "display": "standalone",
-  "theme_color": "#232167",
-  "background_color": "#f5f6fc",
+  "theme_color": "#103f36",
+  "background_color": "#f5f6f1",
   "icons": [
     { "src": "estudio-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "estudio-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }

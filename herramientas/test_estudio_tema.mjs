@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
-  answerGuided, claveTermino, debeReiniciarGlosario, desarrolloEntreParentesisCercano, esGlosarioDenso, fuenteLegible, guidedQuestions,
+  answerGuided, claveTermino, contarTexto, debeReiniciarGlosario, desarrolloEntreParentesisCercano, dominioFuente, esGlosarioDenso, esNegritaLarga, esTituloTemaRepetido, fuenteLegible, grupoApartado,
+  etiquetaGrupoApartado, guidedQuestions, plegarBusqueda,
   guidedSummary, makeGuidedAttempt, percentOf, routeNodeState,
   sampleGuided, sectionReadingHtml, siguientePaso, termPattern, validGuidedStudy, weakestGroup,
 } from "../app/estudio-tema.mjs";
@@ -239,6 +240,53 @@ test("fuenteLegible muestra las fuentes claras y oculta las crípticas", () => {
   assert.equal(fuenteLegible(parlamento), parlamento);
   assert.equal(fuenteLegible("  Ampliación   original del supuesto (no oficial) "),
     "Ampliación original del supuesto (no oficial)");
+  // U9: una URL a pelo se lee como su dominio legible, no entera en mono.
+  assert.equal(fuenteLegible("https://www.boe.es/buscar/act.php?id=BOE-A-1978-31229#a53"), "BOE");
+  assert.equal(fuenteLegible("https://eur-lex.europa.eu/legal-content/ES/TXT/?uri=x"), "EUR-Lex");
+});
+
+test("U9 dominioFuente: BOE, EUR-Lex e INCIBE con nombre propio; resto, primer componente", () => {
+  assert.equal(dominioFuente("https://www.boe.es/buscar/act.php?id=BOE-A-1978-31229#a53"), "BOE");
+  assert.equal(dominioFuente("https://boe.es/diario_boe/txt.php?id=BOE-A-2026-10881"), "BOE");
+  assert.equal(dominioFuente("http://eur-lex.europa.eu/legal-content/ES/TXT/"), "EUR-Lex");
+  assert.equal(dominioFuente("https://www.incibe.es/incibe-cert"), "INCIBE");
+  assert.equal(dominioFuente("https://www.madrid.es/portal/site/tramites"), "Madrid");
+  assert.equal(dominioFuente("no es una url"), "");
+  assert.equal(dominioFuente(""), "");
+  assert.equal(dominioFuente(null), "");
+});
+
+test("U9 esTituloTemaRepetido: quita el «B1 · T1 · <título>» del repaso, nada más", () => {
+  const titulo = "La Constitución Española de 1978. Derechos y deberes fundamentales";
+  assert.equal(esTituloTemaRepetido(`B1 · T1 · ${titulo}`, "B1 · T1", titulo), true);
+  assert.equal(esTituloTemaRepetido(titulo, "B1 · T1", titulo), true);
+  assert.equal(esTituloTemaRepetido(`  b1 · t1 ·   ${titulo} `, "B1 · T1", titulo), true);
+  assert.equal(esTituloTemaRepetido("Idea clave. El amparo protege…", "B1 · T1", titulo), false);
+  assert.equal(esTituloTemaRepetido("", "B1 · T1", titulo), false);
+  assert.equal(esTituloTemaRepetido(titulo, "", titulo), true);
+  assert.equal(esTituloTemaRepetido(titulo, null, ""), false);
+});
+
+test("U9 vista: puntuación fuera del chip, sin línea duplicada, título en Enfoque y fuente como dominio", async () => {
+  const [css, vista] = await Promise.all([readApp("estudio-tema.css"), readApp("estudio-tema-vista.mjs")]);
+  // El botón del glosario lleva solo el término; la puntuación va tras él.
+  assert.match(vista, /btn\.textContent = term;/);
+  assert.doesNotMatch(vista, /btn\.textContent = term \+ punct/);
+  assert.match(vista, /if \(punct\) fragment\.append\(document\.createTextNode\(punct\)\)/);
+  // Padding horizontal discreto: sin hueco extra antes ni después.
+  assert.match(css, /\.gt \.term \{[^}]*padding: 12px 2px; margin: 0;/);
+  assert.match(css, /\.gt \.term::before \{[^}]*inset: 11px 1px/);
+  // Corrección inmediata sin repetir la línea; el resultado la conserva.
+  assert.match(vista, /correction\(q, answer, false\)/);
+  assert.match(vista, /function correction\(q, answer, repetirEnLinea = true\)/);
+  // En Enfoque el h2 ya no se oculta (ni por etiqueta ni por .tight).
+  assert.doesNotMatch(css, /gt-enfoque \.guided-checkpoint :is\([^)]*h2/);
+  assert.match(css, /\.gt\.gt-enfoque \.guided-checkpoint :is\(\.eyebrow, \.sub, \.link\)/);
+  // Letra alineada con la primera línea de la opción (44 px en guiado).
+  assert.match(css, /\.gt \.option \.letter \{ margin-top: calc\(\(1\.45 \* 1\.1rem - 44px\) \/ 2\) \}/);
+  // Título de tema repetido retirado en la vista y fuente a pie acortada.
+  assert.match(vista, /esTituloTemaRepetido\(primeroCopia\.textContent, topic\.label, topic\.title\)/);
+  assert.match(vista, /dominioFuente\(url\)/);
 });
 
 test("U6-G2: corrección guiada neutra, scroll medido y descarte visible", async () => {
@@ -294,8 +342,10 @@ test("U6-G2: glosario primera aparición, hoja inferior y sin «%» permanente",
   assert.match(vista, /closest\("table"\)/);
   assert.match(vista, /debeReiniciarGlosario\(segmentoPrevio, segmento\)/);
   assert.match(vista, /segmentoPrevio = segmento/);
-  // La puntuación de cierre entra en el botón («DMZ.» sin espacio antes del punto).
-  assert.match(vista, /btn\.textContent = term \+ punct/);
+  // U9: la puntuación de cierre queda fuera del botón, pegada tras él
+  // («DMZ.» sin espacio antes del punto y sin punto dentro de la pastilla).
+  assert.match(vista, /btn\.textContent = term;/);
+  assert.match(vista, /if \(punct\) fragment\.append\(document\.createTextNode\(punct\)\)/);
   assert.match(css, /\.guided-essentials li strong \{ margin-inline-end: 0 \}/);
   // Panel fijo fuera del flujo (nada de block.after) y scrollY exacto al cerrar.
   assert.match(css, /\.gt \.gloss \{ position: fixed;/);
@@ -337,6 +387,77 @@ test("U7-i1: cierre con control de un solo camino y sin tarjeta vacía sin contr
   // De vuelta desde una pregunta a un apartado sin tarjeta no se enfoca
   // un destino inexistente.
   assert.match(vista, /const checkpoint = where === "checkpoint" \? host\.querySelector\("#guided-checkpoint"\) : null;/);
+});
+
+test("U8: grupoApartado agrupa el índice por función sin tocar el orden", () => {
+  assert.equal(grupoApartado({ title: "Repaso de un vistazo" }), "repaso");
+  assert.equal(grupoApartado({ title: "Esquema del tema" }), "esquema");
+  assert.equal(grupoApartado({ title: "Resumen esencial" }), "esquema");
+  assert.equal(grupoApartado({ title: "Mapas mentales" }), "esquema");
+  assert.equal(grupoApartado({ title: "Lo más preguntado (apuntes oep26)" }), "esquema");
+  assert.equal(grupoApartado({ title: "Ejemplos y errores frecuentes" }), "practica");
+  assert.equal(grupoApartado({ title: "Ejercicios de aplicación" }), "practica");
+  assert.equal(grupoApartado({ title: "Ampliaciones de material complementario" }), "practica");
+  assert.equal(grupoApartado({ title: "Título preliminar. Principios de partida" }), "desarrollo");
+  assert.equal(grupoApartado({ title: "Diseño relacional con claves" }), "desarrollo");
+  assert.equal(grupoApartado(null), "desarrollo");
+  assert.deepEqual(etiquetaGrupoApartado,
+    { repaso: "Repaso", esquema: "Esquema y claves", desarrollo: "Desarrollo", practica: "Práctica" });
+});
+
+test("U8: esNegritaLarga atenúa la negrita larga y conserva el término corto", () => {
+  assert.equal(esNegritaLarga("Constitución Española"), false);
+  assert.equal(esNegritaLarga("el plazo de setenta y dos horas desde la notificación"), false);
+  assert.equal(esNegritaLarga("El reglamento europeo de inteligencia artificial exige supervisión humana en los sistemas de alto riesgo siempre"), true);
+  assert.equal(esNegritaLarga(""), false);
+  assert.equal(esNegritaLarga(null), false);
+  // Doce palabras aún quedan fuertes; trece bajan a peso medio.
+  assert.equal(esNegritaLarga("una dos tres cuatro cinco seis siete ocho nueve diez once doce"), false);
+  assert.equal(esNegritaLarga("una dos tres cuatro cinco seis siete ocho nueve diez once doce trece"), true);
+});
+
+test("U8: plegarBusqueda pliega sin mover el original y contarTexto cuenta", () => {
+  const { plegado, mapa } = plegarBusqueda("El artículo 14 y la Ley 39/2015");
+  assert.equal(plegado, "el articulo 14 y la ley 39/2015");
+  // Cada posición plegada guarda [índice, longitud] en el original: el
+  // marcado recorta el texto tal cual (aquí la «í» con tilde).
+  const i = plegado.indexOf("articulo");
+  const recorte = "El artículo 14 y la Ley 39/2015".slice(mapa[i][0], mapa[i + 7][0] + mapa[i + 7][1]);
+  assert.equal(recorte, "artículo");
+  assert.equal(mapa.length, plegado.length);
+  assert.equal(contarTexto(plegado, "articulo"), 1);
+  assert.equal(contarTexto(plegado, "ley"), 1);
+  assert.equal(contarTexto(plegado, "ausente"), 0);
+  assert.equal(contarTexto(plegado, ""), 0);
+  assert.equal(plegarBusqueda("").plegado, "");
+  assert.equal(plegarBusqueda(null).plegado, "");
+});
+
+test("U8: la vista agrupa la ruta, atenúa negritas y reordena el resultado", async () => {
+  const [css, vista] = await Promise.all([readApp("estudio-tema.css"), readApp("estudio-tema-vista.mjs")]);
+  // Índice agrupado por función con subtítulos discretos en la misma ruta.
+  assert.match(vista, /grupoApartado\(s\)/);
+  assert.match(vista, /etiquetaGrupoApartado\[grupo\]/);
+  assert.match(vista, /class="gt-route-group"/);
+  assert.match(css, /\.gt \.gt-route-group \{/);
+  // Jerarquía de negritas: el strong largo lleva .gt-media (peso medio).
+  assert.match(vista, /esNegritaLarga\(el\.textContent\)/);
+  assert.match(vista, /el\.classList\.add\("gt-media"\)/);
+  assert.match(css, /\.gt strong\.gt-media \{ font-weight: 500 \}/);
+  // Resultado del control: fallos primero (primera abierta) y avance después.
+  assert.match(vista, /const fallosPrimero = Boolean\(run\.section\) && misses > 0;/);
+  assert.match(vista, /\$\{fallosPrimero \? fallos : ""\}/);
+  assert.match(vista, /<details class="guided-example"\$\{abierta \? " open" : ""\}>/);
+  // Menú ⋯ de la lectura: A−/A+ persistidos y buscador que cierra con Atrás.
+  assert.match(vista, /class="gt-reader-more"/);
+  assert.match(vista, /data-letra="-1"/);
+  assert.match(vista, /data-buscar>Buscar en el tema<\/button>/);
+  assert.match(vista, /opofuente-lectura-letra-v1/);
+  assert.match(vista, /class="gt-buscar" hidden/);
+  assert.match(vista, /if \(busqueda\) cerrarBuscadorYa\(\);/);
+  assert.match(vista, /enfoqueCtx \? cerrarBuscadorYa\(\) : cerrarBuscador\(\)/);
+  assert.match(css, /\.gt \.prose\.gt-letra-2 \{ font-size: 1\.38rem \}/);
+  assert.match(css, /mark\.gt-hallazgo\.actual/);
 });
 
 test("termPattern encuentra siglas con plural y variante en mayúscula, sin pegar palabras", () => {

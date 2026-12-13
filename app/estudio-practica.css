@@ -199,7 +199,10 @@
 }
 .of .pr-session .option .letter {
   display: grid; place-items: center; border-radius: 50%; width: 36px; height: 36px; flex: none;
-  background: var(--of-bg); color: var(--of-sub); font: 650 .95rem var(--of-ui); margin-top: 1px;
+  background: var(--of-bg); color: var(--of-sub); font: 650 .95rem var(--of-ui);
+  /* U9: centro del círculo alineado con el centro de la primera línea de la
+     opción (interlineado 1,45 sobre 1,1 rem). */
+  margin-top: calc((1.45 * 1.1rem - 36px) / 2);
 }
 .of .pr-session .option.correct { border-color: var(--of-brand); background: var(--of-soft); }
 .of .pr-session .option.correct .letter { background: var(--of-brand); color: var(--of-onbrand); }

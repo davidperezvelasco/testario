@@ -142,8 +142,8 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes y legacy", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v11/);
-  assert.doesNotMatch(sw, /opofuente-estudio-shell-v9"/);
+  assert.match(sw, /opofuente-estudio-shell-v15/);
+  assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];
   let claimed = false;
@@ -156,7 +156,7 @@ test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes y legacy",
   };
   globalThis.caches = {
     keys: async () => ["opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9",
-      "opofuente-estudio-shell-v11", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
+      "opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
     delete: async name => { deleted.push(name); },
     open: async () => { throw Error("no usado en activate"); },
     match: async () => undefined,
@@ -167,7 +167,54 @@ test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes y legacy",
   handlers.activate({ waitUntil: promise => { waited = promise; } });
   await waited;
   assert.equal(claimed, true);
-  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9"]);
+  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9"]);
+});
+
+test("U8 SW v12: indice.json sirve la copia y revalida en segundo plano", async () => {
+  const handlers = {};
+  const store = new Map();
+  const guardada = { ok: true, cuerpo: "catalogo-viejo" };
+  const fresca = { ok: true, cuerpo: "catalogo-nuevo", clone() { return this; } };
+  store.set("https://example.test/app/estudio-datos/indice.json", guardada);
+  globalThis.self = {
+    registration: { scope: "https://example.test/app/" },
+    location: { origin: "https://example.test" },
+    addEventListener: (type, fn) => { handlers[type] = fn; },
+    skipWaiting: async () => {},
+    clients: { claim: async () => {} },
+  };
+  globalThis.caches = {
+    keys: async () => [],
+    delete: async () => {},
+    open: async () => ({
+      match: async request => store.get(request.url),
+      put: async (request, response) => { store.set(request.url, response); },
+    }),
+    match: async () => undefined,
+    has: async () => false,
+  };
+  globalThis.fetch = async () => fresca;
+  // Módulo aparte del ya importado (misma ruta con consulta distinta).
+  await import("../app/estudio-sw.mjs?u8-indice");
+  const peticion = cache => ({ method: "GET", cache,
+    url: "https://example.test/app/estudio-datos/indice.json" });
+  const servir = cache => {
+    let respuesta, fondo;
+    handlers.fetch({ request: peticion(cache),
+      respondWith: promise => { respuesta = promise; },
+      waitUntil: promise => { fondo = promise; } });
+    return { respuesta, fondo };
+  };
+  // Con copia y petición normal: responde la copia al instante y revalida.
+  let { respuesta, fondo } = servir("default");
+  assert.equal(await respuesta, guardada);
+  await fondo;
+  assert.equal(store.get("https://example.test/app/estudio-datos/indice.json"), fresca);
+  // Con recarga explícita: espera a la red aunque haya copia.
+  store.set("https://example.test/app/estudio-datos/indice.json", guardada);
+  ({ respuesta, fondo } = servir("no-cache"));
+  assert.equal(fondo, undefined);
+  assert.equal(await respuesta, fresca);
 });
 
 test("U6-G1 Más: inert al abrir, foco contenido y backdrop fuera del tabulador", async () => {
@@ -261,6 +308,30 @@ test("U6-H contraste P1/P2: primario sin acotar, enlace en feature, Marcar cerra
   // P2 Detalle: sin datos de ningún tipo no se pinta; con datos, abierto.
   assert.match(mjs, /const hasDetail = attempts > 0 \|\| assisted > 0 \|\| resolved > 0 \|\| rows\.length > 0 \|\| leidos > 0 \|\| controles > 0 \|\| fallos > 0;/);
   assert.match(mjs, /<details class="panel" open>\s*<summary>Detalle<\/summary>/);
+});
+
+test("U8 tema claro (deepseek 10): theme-color, manifest, fondo y APK coherentes", async () => {
+  const html = await read("estudio.html");
+  const manifest = JSON.parse(await read("estudio.webmanifest"));
+  const java = await readFile(new URL("../android/MainActivity.java", import.meta.url), "utf8");
+  // Marca verde en claro y fondo oscuro en oscuro; nada del índigo anterior.
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: light\)" content="#103f36">/);
+  assert.match(html, /<meta name="theme-color" media="\(prefers-color-scheme: dark\)" content="#101c19">/);
+  assert.equal(manifest.theme_color, "#103f36");
+  assert.equal(manifest.background_color, "#f5f6f1");
+  assert.equal(manifest.theme_color === "#232167" || manifest.background_color === "#f5f6fc", false);
+  // La APK arranca sobre el mismo fondo claro de la web (sin destello).
+  assert.ok((java.match(/0xfff5f6f1/g) ?? []).length >= 4, "fondos Android en #f5f6f1");
+  assert.equal(java.includes("0xfffafaf7"), false);
+});
+
+test("U8 títulos (lista y cabeceras): se leen enteros en dos líneas", async () => {
+  const [css, tema] = await Promise.all([read("estudio.css"), read("estudio-tema.css")]);
+  // Cabecera de sesión: dos líneas con recorte, no una sola con puntos.
+  assert.match(css, /\.session-head strong \{[^}]*-webkit-line-clamp: 2;[^}]*line-clamp: 2;/);
+  assert.equal(/\.session-head strong \{[^}]*white-space: nowrap/.test(css), false);
+  // Lista de temas: la fila ya limita a dos líneas (U5).
+  assert.match(tema, /\.gt-row-title \{[^}]*-webkit-line-clamp: 2;[^}]*line-clamp: 2;/);
 });
 
 test("U7-I2 avisos (astra 9): #notification sobre la barra inferior real, sin taparla", async () => {

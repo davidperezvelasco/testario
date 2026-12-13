@@ -3,8 +3,9 @@ import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress,
 import { enableDownloads, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
 import { pendingQuestions, questionCoverage, questionKey } from "./estudio-recorrido.mjs";
 import { createGuidedView } from "./estudio-tema-vista.mjs";
-import { siguientePaso } from "./estudio-tema.mjs";
+import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import "./estudio-pdf.mjs";
+import "./estudio-atras.mjs";
 
 const main = document.querySelector("main");
 const breadcrumb = document.querySelector("#breadcrumb");
@@ -454,6 +455,10 @@ function examArchive(form) {
   })).sort((a, b) => (b.year ?? "").localeCompare(a.year ?? "") || a.title.localeCompare(b.title, "es"));
   const years = [...new Set(entries.map(exam => exam.year).filter(Boolean))];
   const filter = get("archive-form");
+  // U9: sin exámenes que buscar, la tarjeta no se pinta (nada de tarjeta
+  // con solo el título). Con contenido va abierta por defecto (ver marcado):
+  // cerrada y sin marcador parecía una tarjeta vacía en la tablet.
+  if (!entries.length) { filter?.closest("details")?.remove(); return; }
   filter.elements.year.innerHTML = option("", "Todos los años") + years.map(year => option(year, year)).join("");
   const results = get("archive-results");
   const status = get("archive-count");
@@ -676,14 +681,23 @@ function studySetup() {
   } else if (studyScopePreselect) scope.value = studyScopePreselect;
   if (studyScopePreselect) studyScopePreselect = "";
   updateFilters();
-  questions().then(rows => {
-    if (!form.isConnected) return;
-    pool = rows;
-    showActualCount();
-  }).catch(() => { /* La selección sigue disponible para los paquetes guardados. */ });
+  // U8 (deepseek 1): el banco (30,9 MB) no se carga al abrir Tests. Los
+  // recuentos del formulario salen del índice; el banco solo se pide al
+  // personalizar o al empezar el test.
+  let bancoPedido = false;
+  const cargarBanco = () => {
+    if (bancoPedido) return;
+    bancoPedido = true;
+    questions().then(rows => {
+      if (!form.isConnected) return;
+      pool = rows;
+      showActualCount();
+    }).catch(() => { bancoPedido = false; });
+  };
   form.addEventListener("change", () => {
     updateFilters();
     studyFilters = new FormData(form);
+    cargarBanco();
   });
   form.onsubmit = e => {
     e.preventDefault();
@@ -728,7 +742,7 @@ function examSetup() {
       <div class="actions"><button class="button primary">Iniciar simulacro</button></div>
       <p class="muted" id="exam-note" aria-live="polite">Preguntas con clave oficial del banco.</p>
     </form>
-    <details class="panel exam-archive">
+    <details class="panel exam-archive" open>
       <summary>Buscar exámenes en el archivo</summary>
       <form id="archive-form" class="archive-filters">
         <label class="field">Organismo o examen<input type="search" name="query" enterkeyhint="search"></label>
@@ -982,11 +996,11 @@ async function prepareCase(id, pack = undefined) {
         <section class="panel"><h2>Enunciado</h2><div class="reading">${readingText(found.context)}</div>
         ${amplified ? `<p class="muted case-amplified">${amplified} de las ${found.questions.length} preguntas son ampliaciones originales, no oficiales, que completan el supuesto.</p>` : ""}
         </section>
-        <aside class="panel">${guide ? `<details class="case-guide-fold"><summary>Ver la guía de resolución</summary>${caseGuide(guide)}</details>` : ""}
-          <label class="field case-notes">Tu planteamiento
-            <textarea id="case-notes" rows="5" maxlength="12000" placeholder="Datos relevantes, pasos y cálculos…">${esc(draft ?? "")}</textarea>
-          </label>
+        <section class="panel case-draft"><label class="field case-notes" for="case-notes">Tu planteamiento <small>(opcional)</small></label>
+          <textarea id="case-notes" rows="2" maxlength="12000" placeholder="Datos relevantes, pasos y cálculos…">${esc(draft ?? "")}</textarea>
           <small id="draft-status" aria-live="polite">Borrador en este navegador</small>
+        </section>
+        <aside class="panel">${guide ? `<details class="case-guide-fold"><summary>Ver la guía de resolución</summary>${caseGuide(guide)}</details>` : ""}
           ${themes.length && directory.pdfBase ? `<div class="actions case-topics">${themes.map(t => `<button type="button" class="quiet" data-case-pdf="${esc(t.id)}">PDF · ${esc(t.label)}</button>`).join("")}</div>` : ""}
         </aside>
       </div>
@@ -1000,6 +1014,13 @@ async function prepareCase(id, pack = undefined) {
         status.textContent = "Borrador guardado en este navegador";
       } catch (error) { notify(error.message); }
     };
+    // Dos líneas que crecen al escribir (U8, astra 8): sin enfocar al abrir.
+    const autoFilas = () => {
+      notes.style.height = "auto";
+      notes.style.height = `${notes.scrollHeight}px`;
+    };
+    notes.oninput = autoFilas;
+    autoFilas();
     notes.onchange = save;
     get("start-case").onclick = async () => {
       await save();
@@ -1689,7 +1710,21 @@ function priorityView() {
         </ul></details></article>`;
     }).join("") + (selected.length > limit ? `<div class="actions">${button(`Ver más temas (${selected.length - limit})`, "priority-more")}</div>` : "");
   }
-  const update = () => { limit = 12; render(); };
+  // U8 (deepseek 1): el banco (30,9 MB) no se carga al abrir Qué estudiar:
+  // solo se pide al ordenar por «Mis fallos y repasos», que es lo único
+  // que necesita el historial personal por tema.
+  const ensurePersonal = () => {
+    if (personal.cargando || personal.ready) return;
+    personal.cargando = true;
+    if (!cards.size) { personal.ready = true; return; }
+    Promise.all([questions(), json(directory.caseFile)]).then(([items, cases]) => {
+      if (!list.isConnected) return;
+      personal.counts = topicProgress(topics, [...items, ...cases.flatMap(c => c.questions)], cards, progress.isDue);
+      personal.ready = true;
+      if (sort.value === "mine") render();
+    }).catch(error => { personal.cargando = false; if (list.isConnected) notify(error.message); });
+  };
+  const update = () => { limit = 12; if (sort.value === "mine") ensurePersonal(); render(); };
   program.onchange = sort.onchange = query.oninput = update;
   list.onclick = event => {
     const target = event.target.closest("button");
@@ -1705,13 +1740,8 @@ function priorityView() {
     }
     if (target?.dataset.priorityTest) startTopicPractice(pdfTopicFor(target.dataset.priorityTest), false);
   };
+  if (sort.value === "mine") ensurePersonal();
   render();
-  if (cards.size) Promise.all([questions(), json(directory.caseFile)]).then(([items, cases]) => {
-    if (!list.isConnected) return;
-    personal.counts = topicProgress(topics, [...items, ...cases.flatMap(c => c.questions)], cards, progress.isDue);
-    personal.ready = true;
-    if (sort.value === "mine" || (!list.contains(document.activeElement) && !list.querySelector("details[open]"))) render();
-  }).catch(error => { if (list.isConnected) notify(error.message); });
 }
 
 function bindPdfShelf() {
@@ -1825,11 +1855,30 @@ function library() {
   });
 }
 
+/* Recordatorio discreto de copia de seguridad (U8, spark 7): una línea
+   descartable en Mi progreso cuando la última copia tiene más de 7 días.
+   Claves propias de presentación; sin notificaciones ni cambios de formato. */
+const copiaKey = "opofuente-ultima-copia-v1";
+const avisoCopiaKey = "opofuente-aviso-copia-v1";
+const leerFechaCopia = key => {
+  try {
+    const fecha = Number(localStorage.getItem(key));
+    return Number.isFinite(fecha) && fecha > 0 ? fecha : 0;
+  } catch { return 0; }
+};
+function avisoCopia() {
+  const ultima = leerFechaCopia(copiaKey);
+  if ((Date.now() - ultima) / 86400000 <= 7 || (Date.now() - leerFechaCopia(avisoCopiaKey)) / 86400000 <= 7) return "";
+  const texto = ultima ? `Última copia: hace ${Math.floor((Date.now() - ultima) / 86400000)} días` : "Última copia: nunca";
+  return `<p class="backup-nudge" id="backup-nudge">${texto} · <button type="button" class="quiet" id="backup-now">Exportar ahora</button>
+    <button type="button" class="quiet" id="backup-later" aria-label="Descartar el recordatorio">Descartar</button></p>`;
+}
+
 async function progressView() {
   setMain("progress", heading("Mi progreso") + '<p role="status">Cargando historial…</p>');
   try {
-    const [exams, completions, bank, estudios] = await Promise.all([
-      progress.allExams(), progress.allCaseCompletions(), questions().catch(() => null),
+    const [exams, completions, estudios] = await Promise.all([
+      progress.allExams(), progress.allCaseCompletions(),
       progress.allGuidedStudies().catch(() => []),
     ]);
     if (activeView !== "progress") return;
@@ -1837,9 +1886,6 @@ async function progressView() {
     const attempts = all.reduce((total, card) => total + card.attempts, 0);
     const hits = all.reduce((total, card) => total + card.hits, 0);
     const assisted = all.reduce((total, card) => total + (card.assisted ?? 0), 0);
-    const eligible = bank?.filter(inStudyBank);
-    const pending = eligible && new Set(pendingQuestions(eligible, bank, cards).map(questionKey)).size;
-    const distinct = eligible && new Set(eligible.map(questionKey)).size;
     const resolved = [...directory.cases, ...directory.openCases].filter(item => completions[item.id] > 0).length;
     const rows = exams.sort((a, b) => b.date - a.date).slice(0, 12);
     const programa = libraryChoice.program;
@@ -1854,13 +1900,16 @@ async function progressView() {
     const bloques = new Set(temas.map(t => t.id.split("-")[0]));
     const fallos = all.filter(c => progress.needsRetry(c) && (!bloques.size || bloques.has(c.block))).length;
     const hasDetail = attempts > 0 || assisted > 0 || resolved > 0 || rows.length > 0 || leidos > 0 || controles > 0 || fallos > 0;
+    // U8 (deepseek 1): los pendientes del banco se calculan tras pintar, sin
+    // bloquear la vista con los 30,9 MB. La casilla se rellena al llegar.
+    const etiquetaPendientes = studyOnline() || nativeLibrary.complete ? "Pendientes del banco" : "Pendientes en las descargas";
     const detalle = hasDetail ? `
       <details class="panel" open>
         <summary>Detalle</summary>
         ${metrics([["Preguntas practicadas", number.format(all.filter(c => c.attempts).length)],
           ["Respuestas registradas", number.format(attempts)], ["Aciertos", attempts ? `${score.format(hits / attempts * 100)} %` : "—"]])}
-        ${metrics([...(eligible ? [[studyOnline() || nativeLibrary.complete ? "Pendientes del banco" : "Pendientes en las descargas",
-          `${number.format(pending)} de ${number.format(distinct)}`]] : []),
+        <dl class="metrics"><div><dt>${etiquetaPendientes}</dt><dd id="progress-pending" aria-live="polite">…</dd></div></dl>
+        ${metrics([
           ["Consultas de apuntes", number.format(assisted)], ["Supuestos resueltos", `${resolved} de ${directory.cases.length + directory.openCases.length}`]])}
         ${rows.length ? `<section class="panel progress-exams"><h2>Últimos simulacros</h2>
           <ul>${rows.map(row => `<li>${esc(row.title)} · ${new Date(row.date).toLocaleDateString("es-ES")} ·
@@ -1875,12 +1924,24 @@ async function progressView() {
       ${weekPanel(filas.map(row => row.updated))}${detalle}
       <section class="panel">
         <h2>Copia de seguridad</h2>
+        ${avisoCopia()}
         <p>Exporta tu progreso para llevarlo a otro navegador o dispositivo.</p>
         <div class="actions">${button("Exportar progreso", "export")} ${button("Importar progreso", "import")}
           <input type="file" accept=".json,application/json" id="import-file" hidden></div>
       </section>
       </div>`, false);
-    get("export").onclick = async () => {
+    if (hasDetail) questions().then(bank => {
+      if (activeView !== "progress") return;
+      const eligible = bank?.filter(inStudyBank) ?? [];
+      const pending = new Set(pendingQuestions(eligible, bank, cards).map(questionKey)).size;
+      const distinct = new Set(eligible.map(questionKey)).size;
+      const slot = get("progress-pending");
+      if (slot) slot.textContent = `${number.format(pending)} de ${number.format(distinct)}`;
+    }).catch(() => {
+      const slot = get("progress-pending");
+      if (slot) slot.textContent = "sin conexión";
+    });
+    const exportarCopia = async () => {
       try {
         const data = await progress.exportProgress();
         const href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
@@ -1889,7 +1950,15 @@ async function progressView() {
         a.download = "opofuente-progreso.json";
         a.click();
         setTimeout(() => URL.revokeObjectURL(href), 1000);
+        try { localStorage.setItem(copiaKey, String(Date.now())); } catch {}
+        get("backup-nudge")?.remove();
       } catch (error) { notify(error.message); }
+    };
+    get("export").onclick = exportarCopia;
+    if (get("backup-now")) get("backup-now").onclick = exportarCopia;
+    if (get("backup-later")) get("backup-later").onclick = () => {
+      try { localStorage.setItem(avisoCopiaKey, String(Date.now())); } catch {}
+      get("backup-nudge")?.remove();
     };
     get("import").onclick = () => get("import-file").click();
     get("import-file").onchange = async e => {
@@ -2192,9 +2261,14 @@ function questionPosition(title, current, total, trailing = "", wrapTitle = fals
 
 function questionSource(q) {
   if (!q.f) return "";
+  // U9: si el texto de origen es una URL a pelo, se lee como su dominio
+  // legible («BOE ↗») y la dirección completa queda en title.
+  const esUrl = /^https?:\/\//i.test(q.f);
+  const etiqueta = esUrl ? `${dominioFuente(q.f) || "Fuente"} ↗` : q.f;
+  const titulo = esUrl ? ` title="${esc(q.f)}"` : "";
   return q.sourceUrl?.startsWith("https://")
-    ? `<a class="source" href="${esc(q.sourceUrl)}" target="_blank" rel="noopener" aria-label="Fuente del enunciado · ${esc(q.f)} (abre en otra pestaña)">Fuente del enunciado · ${esc(q.f)}</a>`
-    : `<small class="source">Fuente · ${esc(q.f)}</small>`;
+    ? `<a class="source" href="${esc(q.sourceUrl)}"${titulo} target="_blank" rel="noopener" aria-label="Fuente del enunciado · ${esc(q.f)} (abre en otra pestaña)">Fuente del enunciado · ${esc(etiqueta)}</a>`
+    : `<small class="source">Fuente · <span${titulo}>${esc(etiqueta)}</span></small>`;
 }
 
 function bindMarkers(q) {
@@ -2415,7 +2489,11 @@ function fitExamSheet() {
   const cellHeight = cells[0].offsetHeight;
   if (!cellHeight) return;
   const rows = new Set(cells.map(cell => cell.offsetTop)).size;
-  const cap = Math.floor(innerHeight * 0.36);
+  // U9 (verificación en tablet): con 80 preguntas solo cabían 66 casillas.
+  // El tope sube de 0,36 a 0,48 del alto de ventana para que quepan todas;
+  // si aun así sobran filas, el envoltorio muestra un degradado discreto de
+  // «hay más» arriba/abajo (clases has-more-*, en estudio-extras.css).
+  const cap = Math.floor(innerHeight * 0.48);
   const fitting = Math.max(1, Math.floor((cap - padTop - padBottom + gap) / (cellHeight + gap)));
   const shown = Math.min(rows, fitting);
   grid.style.height = `${padTop + padBottom + shown * cellHeight + (shown - 1) * gap}px`;
@@ -2427,14 +2505,24 @@ function fitExamSheet() {
   } else if (activeRect.bottom > gridRect.bottom - padBottom - outline) {
     grid.scrollTop += activeRect.bottom - (gridRect.bottom - padBottom - outline);
   }
+  const wrap = grid.parentElement;
+  const pistasMas = () => {
+    if (!wrap?.classList?.contains("number-grid-wrap")) return;
+    wrap.classList.toggle("has-more-below", grid.scrollTop + grid.clientHeight < grid.scrollHeight - 4);
+    wrap.classList.toggle("has-more-above", grid.scrollTop > 4);
+  };
+  grid.onscroll = pistasMas;
+  pistasMas();
 }
 
 function examNavigation(s, answeredCount) {
   return `<details class="exam-sheet" id="exam-sheet" ${s.sheetOpen ? "open" : ""}>
     <summary>Hoja de respuestas · ${answeredCount} respondidas · ${s.questions.length - answeredCount} en blanco</summary>
+    <div class="number-grid-wrap">
     <div class="number-grid" aria-label="Ir a la pregunta">
       ${s.questions.map((_, i) => `<button type="button" data-index="${i}" aria-label="Pregunta ${i + 1}${Number.isInteger(s.answers[i]) ? ", respondida" : ", en blanco"}"
         data-answered="${Number.isInteger(s.answers[i])}" ${i === s.index ? 'aria-current="true"' : ""}>${i + 1}</button>`).join("")}
+    </div>
     </div>
     <div class="exam-sheet-actions">${button("Entregar simulacro", "submit-exam-sheet", "primary")}</div>
   </details>`;
@@ -2947,7 +3035,9 @@ function renderLibraryStatus() {
 
 async function init() {
   if (location.protocol === "file:") return;
-  directory = await json("indice.json", false);
+  // U8 (deepseek 4): la copia del service worker responde al instante y se
+  // revalida en segundo plano; sin no-cache en cada arranque.
+  directory = await json("indice.json");
   if (android) { const offlineLabel = get("offline")?.querySelector(".bar-label"); if (offlineLabel) offlineLabel.textContent = "Biblioteca"; }
   checkStudyConnection();
   window.addEventListener("online", checkStudyConnection);

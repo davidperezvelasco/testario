@@ -66,7 +66,14 @@ test("extras U4 E: simulacro en curso con tokens, hoja y selección sin solo col
 test("U7-I2 hoja (astra 3): filas completas, scroll solo de la rejilla y acciones fuera", async () => {
   const [css, mjs] = await Promise.all([app("estudio-extras.css"), app("estudio.mjs")]);
   // Sin el tope fijo de 22 rem que cortaba la fila 73–80 a 800×1280.
-  assert.match(css, /\.number-grid \{[^}]*max-height: 36dvh/);
+  // U9: 48dvh para que quepan las 80 casillas (con 36dvh solo se veían 66).
+  assert.match(css, /\.number-grid \{[^}]*max-height: 48dvh/);
+  assert.match(mjs, /const cap = Math\.floor\(innerHeight \* 0\.48\);/);
+  // U9: si aun así sobra contenido, degradado discreto de «hay más».
+  assert.match(css, /\.number-grid-wrap\.has-more-below::after \{[^}]*linear-gradient\(to bottom, transparent, var\(--of-sheet\)\)/);
+  assert.match(css, /\.number-grid-wrap\.has-more-above::before \{[^}]*linear-gradient\(to top, transparent, var\(--of-sheet\)\)/);
+  assert.match(mjs, /wrap\.classList\.toggle\("has-more-below", grid\.scrollTop \+ grid\.clientHeight < grid\.scrollHeight - 4\);/);
+  assert.match(mjs, /<div class="number-grid-wrap">/);
   assert.doesNotMatch(css, /\.number-grid \{[^}]*22rem/);
   // fitExamSheet: altura inline a filas completas (padding + filas × alto + gaps).
   assert.match(mjs, /function fitExamSheet\(\) \{/);
@@ -105,6 +112,57 @@ test("extras U5-F1: hoja visible en el primer pantallazo, kbd legible y casilla 
 test("extras U6-G2: sin hover se ocultan las pistas de teclado del examen", async () => {
   const css = await app("estudio-extras.css");
   assert.match(css, /@media \(hover: none\) \{[^}]*body\[data-sesion="examen"\] \.session-hints,[^}]*display: none; \}/);
+});
+
+test("U8 supuesto (astra 8): Tu planteamiento antes de Empezar, guía al final", async () => {
+  const mjs = await app("estudio.mjs");
+  const css = await app("estudio-extras.css");
+  const detalle = mjs.slice(mjs.indexOf("async function prepareCase"), mjs.indexOf("async function openPractice"));
+  // Planteamiento como tarjeta propia entre enunciado y acciones; la guía
+  // plegada y los PDF quedan en el lateral, tras el inicio.
+  const planteamiento = detalle.indexOf('class="panel case-draft"');
+  const empezar = detalle.indexOf('"start-case"');
+  const guia = detalle.indexOf("case-guide-fold");
+  assert.ok(planteamiento >= 0 && empezar > planteamiento, "el planteamiento precede al inicio");
+  // La guía plegada queda en el lateral (tras el planteamiento en el DOM y
+  // con orden visual posterior al inicio por el CSS de .case-workspace).
+  assert.ok(guia > planteamiento, "la guía va en el lateral, tras el planteamiento");
+  assert.match(detalle, /Tu planteamiento <small>\(opcional\)<\/small>/);
+  assert.match(detalle, /<textarea id="case-notes" rows="2"/);
+  assert.match(detalle, /const autoFilas = \(\) => \{/);
+  // En PC el enunciado ocupa dos filas junto al planteamiento y la guía.
+  assert.match(css, /\.case-workspace > section\.panel:first-child \{ grid-row: span 2; \}/);
+  assert.match(css, /\.case-draft #case-notes \{ width: 100%; min-height: 0; max-height: 38vh;/);
+});
+
+test("U8 copia (spark 7): recordatorio de una línea, descartable, sin notificar", async () => {
+  const mjs = await app("estudio.mjs");
+  const css = await app("estudio-extras.css");
+  // Una línea en Copia de seguridad solo si la última copia tiene +7 días y
+  // el aviso no se descartó hace poco; con Exportar y Descartar propios.
+  assert.match(mjs, /function avisoCopia\(\) \{/);
+  assert.match(mjs, /\$\{avisoCopia\(\)\}/);
+  assert.match(mjs, /opofuente-ultima-copia-v1/);
+  assert.match(mjs, /opofuente-aviso-copia-v1/);
+  assert.match(mjs, /id="backup-nudge"/);
+  assert.match(mjs, /id="backup-now">Exportar ahora<\/button>/);
+  assert.match(mjs, /id="backup-later" aria-label="Descartar el recordatorio">Descartar<\/button>/);
+  assert.match(mjs, /get\("backup-nudge"\)\?\.remove\(\);/);
+  assert.match(css, /\.backup-nudge \{[^}]*flex-wrap: wrap;/);
+  assert.match(css, /\.backup-nudge \.quiet \{ min-height: 44px; \}/);
+});
+
+test("U9 archivo de Simulacros: buscador visible al entrar y tarjeta oculta sin exámenes", async () => {
+  const [css, mjs] = await Promise.all([app("estudio-extras.css"), app("estudio.mjs")]);
+  // Abierta por defecto: el buscador se ve sin tocar la tarjeta.
+  assert.match(mjs, /<details class="panel exam-archive" open>/);
+  // Sin entradas, la tarjeta se retira entera en vez de quedar vacía.
+  assert.match(mjs, /if \(!entries\.length\) \{ filter\?\.closest\("details"\)\?\.remove\(\); return; \}/);
+  // Señal de despliegue pese al marcador oculto en .of-extras.
+  assert.match(css, /\.exam-archive > summary::after \{[^}]*content: "›"/);
+  assert.match(css, /\.exam-archive\[open\] > summary::after \{ transform: rotate\(90deg\) \}/);
+  // Letra del examen alineada con la primera línea de la opción (36 px).
+  assert.match(css, /\.question-workspace:has\(#clock\) \.option \.letter \{[^}]*margin-top: calc\(\(1\.45 \* 1\.1rem - 36px\) \/ 2\);/);
 });
 
 test("extras U4 E: supuestos a una columna en tablet y secundarias P2", async () => {

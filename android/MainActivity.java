@@ -81,8 +81,8 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(0xfffafaf7);
-        getWindow().setNavigationBarColor(0xfffafaf7);
+        getWindow().setStatusBarColor(0xfff5f6f1);
+        getWindow().setNavigationBarColor(0xfff5f6f1);
         getWindow().getDecorView().setSystemUiVisibility(0x00002000 | 0x00000010);
         try {
             configureServer();
@@ -92,7 +92,7 @@ public final class MainActivity extends Activity {
             throw new IllegalStateException("No se pudo leer la configuración de Opofuente", failure);
         }
         web = new WebView(this);
-        web.setBackgroundColor(0xfffafaf7);
+        web.setBackgroundColor(0xfff5f6f1);
         web.getSettings().setJavaScriptEnabled(true);
         web.getSettings().setDomStorageEnabled(true);
         web.getSettings().setAllowFileAccess(false);
@@ -121,7 +121,7 @@ public final class MainActivity extends Activity {
             }
         });
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xfffafaf7);
+        root.setBackgroundColor(0xfff5f6f1);
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
         if (Build.VERSION.SDK_INT >= 35) {
             root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -156,9 +156,12 @@ public final class MainActivity extends Activity {
     }
 
     @Override public void onBackPressed() {
-        web.evaluateJavascript("if (document.querySelector('dialog[open]')) document.querySelector('dialog[open]').close();" +
-                "else if (document.querySelector('#close-question-pdf')) document.querySelector('#close-question-pdf').click();" +
-                "else document.querySelector('.sidebar button[data-view=home]')?.click()", null);
+        // La app decide qué significa «atrás» (cerrar hoja, salir de Enfoque, volver
+        // al apartado, ir a Inicio). Solo si ya está en Inicio sin nada abierto
+        // (o la página aún no cargó) pasa la app a segundo plano, sin cerrarse.
+        web.evaluateJavascript("(function(){try{return window.opofuenteAtras?window.opofuenteAtras():false}catch(e){return false}})()", value -> {
+            if (!"true".equals(value)) moveTaskToBack(true);
+        });
     }
 
     private void configureServer() throws Exception {

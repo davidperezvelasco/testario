@@ -107,6 +107,28 @@ test("tokens U5-F1: foco programático sin rectángulo y foco de teclado conserv
   assert.match(practica, /\.insight h2:focus \{ outline: none; \}/);
 });
 
+test("U8 banco perezoso (deepseek 1): Tests no carga al abrir, solo al usar", async () => {
+  const mjs = await read("app/estudio.mjs");
+  // Sin carga en el montaje: los recuentos salen del índice (studyIndex).
+  assert.equal(/updateFilters\(\);\s*\n\s*questions\(\)\.then\(rows => \{/.test(mjs), false);
+  // El banco se pide una sola vez al personalizar o al empezar el test.
+  assert.match(mjs, /const cargarBanco = \(\) => \{/);
+  assert.match(mjs, /if \(bancoPedido\) return;/);
+  assert.match(mjs, /pool = rows;\s*\n\s*showActualCount\(\);/);
+  assert.match(mjs, /cargarBanco\(\);/);
+  assert.match(mjs, /const bank = pool \?\? await questions\(\);/);
+  // Qué estudiar: sin banco al abrir; solo con «Mis fallos y repasos».
+  assert.match(mjs, /if \(sort\.value === "mine"\) ensurePersonal\(\);/);
+  assert.equal(/if \(cards\.size\) Promise\.all\(\[questions\(\)/.test(mjs), false);
+  assert.match(mjs, /if \(personal\.cargando \|\| personal\.ready\) return;/);
+  // Mi progreso: pinta primero y rellena los pendientes después.
+  assert.match(mjs, /<dd id="progress-pending" aria-live="polite">…<\/dd>/);
+  assert.match(mjs, /if \(hasDetail\) questions\(\)\.then\(bank => \{/);
+  assert.match(mjs, /const slot = get\("progress-pending"\);/);
+  // Arranque: el catálogo sale del SW (revalidado en fondo), sin no-cache.
+  assert.match(mjs, /directory = await json\("indice\.json"\);/);
+});
+
 test("U7-I2 Tests (astra 4): programa de Inicio/Temas preseleccionado; la sesión manda", async () => {
   const mjs = await read("app/estudio.mjs");
   // Mapeo programa activo → ámbito (TAI/CyL); "" (Todos) nunca se preselecciona.
@@ -120,4 +142,12 @@ test("U7-I2 Tests (astra 4): programa de Inicio/Temas preseleccionado; la sesió
   // la guardada; la preselección se consume una vez y updateFilters recalcula.
   assert.match(mjs, /\} else if \(studyScopePreselect\) scope\.value = studyScopePreselect;/);
   assert.match(mjs, /if \(studyScopePreselect\) studyScopePreselect = "";\s*\n\s*updateFilters\(\);/);
+});
+
+test("U9 letra de la opción alineada con la primera línea (práctica)", async () => {
+  const css = await read("app/estudio-practica.css");
+  // Centro del círculo (36 px) sobre el centro de la primera línea
+  // (interlineado 1,45 × 1,1 rem), en vez de 1 px bajo el borde superior.
+  assert.match(css, /\.pr-session \.option \.letter \{[^}]*margin-top: calc\(\(1\.45 \* 1\.1rem - 36px\) \/ 2\);/);
+  assert.doesNotMatch(css, /\.pr-session \.option \.letter \{[^}]*margin-top: 1px/);
 });
