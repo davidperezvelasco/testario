@@ -33,7 +33,7 @@ documental, las fotos, los informes y los originales viven en el espacio de trab
 | Historia, decisiones y trabajo pendiente | [RELEVO-OPOFUENTE.md](RELEVO-OPOFUENTE.md) |
 | Qué quiere David de la plataforma | [ESPECIFICACION.md](ESPECIFICACION.md) |
 
-[Presentación en el portfolio](https://erdeivih.github.io/proyectos/opofuente/)
+[Presentación en el portfolio](https://davidperezvelasco.github.io/proyectos/opofuente/)
 
 ## Arranque rápido (Windows)
 
