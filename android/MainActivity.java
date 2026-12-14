@@ -59,7 +59,7 @@ public final class MainActivity extends Activity {
     private static final String INDEX = "estudio-datos/indice.json";
     private static final String STATUS = "conexion-tablet.json";
     private static final int PORT = 8767;
-    private static final String REMOTE = "(?:estudio-datos/(?:[a-z0-9-]+-[a-f0-9]{16}\\.json|figuras/[\\w.-]+\\.(?:png|jpe?g|webp|gif|svg))|biblioteca/pdf/(?:tai-2026|cyl-soporte-2026|lecturas|colecciones/telegram-tai-2026)/[a-zA-Z0-9-]+\\.pdf)";
+    private static final String REMOTE = "(?:estudio-datos/(?:[a-z0-9-]+-[a-f0-9]{16}\\.json|figuras/[\\w.-]+\\.(?:png|jpe?g|webp|gif|svg))|biblioteca/pdf/(?:tai-2026|cyl-soporte-2026|lecturas|resumenes|colecciones/telegram-tai-2026)/[a-zA-Z0-9-]+\\.pdf)";
     private static final Map<String, String> NO_CACHE = Collections.singletonMap("Cache-Control", "no-store");
     private final Set<String> initialHosts = new LinkedHashSet<>();
     private WebView web;

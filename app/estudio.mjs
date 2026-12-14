@@ -1422,6 +1422,12 @@ function pdfTopicFor(id) {
   return (directory.pdfTopics ?? []).find(topic => topic.id === id || topic.studyTopic === id);
 }
 
+// Resumen exprés (PDF corto por tema); null si el tema aún no lo tiene.
+function summaryOf(topic) {
+  const source = pdfTopicFor(topic?.id);
+  return source?.summary ? { ...source, ...source.summary, title: `${source.title} · Resumen exprés` } : null;
+}
+
 function pdfAvailable(topic) {
   if (!directory.pdfBase || !topic) return false;
   if (studyOnline() || nativeLibrary.complete) return true;
@@ -1783,7 +1789,8 @@ function bindPdfShelf() {
           <h3>${esc(t.title)}</h3>
           <div class="topic-actions">
             ${t.guided ? `<button class="button primary" type="button" data-guided-topic="${esc(t.id)}">Estudiar</button>` : ""}
-            <button class="button ${t.guided ? "" : "primary"}" type="button" data-pdf="${esc(t.id)}" title="${t.pages} páginas">Temario PDF</button>
+            ${t.summary ? `<button class="button ${t.guided ? "" : "primary"}" type="button" data-pdf="${esc(t.id)}" data-summary="true" title="${t.summary.pages} páginas">Resumen · ${t.summary.pages} pág.</button>` : ""}
+            <button class="button ${t.guided || t.summary ? "" : "primary"}" type="button" data-pdf="${esc(t.id)}" title="${t.pages} páginas">${t.summary ? `Completo · ${t.pages} pág.` : "Temario PDF"}</button>
           </div>
           <details class="topic-more"><summary>Más</summary>
             <div class="topic-actions">
@@ -1805,7 +1812,8 @@ function bindPdfShelf() {
     if (btn.dataset.guidedTopic) return guided.open(btn.dataset.guidedTopic);
     const topic = pdfTopicFor(btn.dataset.pdf || btn.dataset.practice);
     if (!topic) return;
-    if (btn.dataset.reading && topic.reading) openPdf({ ...topic, ...topic.reading, title: `${topic.title} · Lectura de estudio` });
+    if (btn.dataset.summary && topic.summary) openPdf({ ...topic, ...topic.summary, title: `${topic.title} · Resumen exprés` });
+    else if (btn.dataset.reading && topic.reading) openPdf({ ...topic, ...topic.reading, title: `${topic.title} · Lectura de estudio` });
     else if (btn.dataset.pdf) openPdf(topic, (btn.dataset.quick ? topic.quickPage || topic.overviewPage : topic.overviewPage || topic.quickPage) || 1);
     else chooseTopicPractice(topic).catch(error => notify(error.message));
   };
@@ -2001,7 +2009,7 @@ const guided = createGuidedView({
   packAvailable: topic => Boolean(guidedPack(topic) &&
     (studyOnline() || nativeLibrary.complete || savedDownloads.has(`tema-${topic.id}`))),
   esc, inline: readingInline, reading: readingText, questionPrompt, questionOptions, whyNot, questionCode,
-  questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards,
+  questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf,
 });
 
 const pages = { home, guided: guided.catalog, study: studySetup, exam: examSetup, agenda, review: reviewSetup,

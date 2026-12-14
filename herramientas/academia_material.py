@@ -88,6 +88,8 @@ def temas_pdf(root, load):
     prioridades = load(recurrencia).get("panel", {}) if recurrencia.is_file() else {}
     indice_lectura = biblioteca / "pdf" / "lecturas" / "indice.json"
     lecturas = load(indice_lectura) if indice_lectura.is_file() else {}
+    indice_resumen = biblioteca / "pdf" / "resumenes" / "indice.json"
+    resumenes = load(indice_resumen) if indice_resumen.is_file() else {}
     temas = []
     for tema in load(catalogo)["temas"].values():
         ruta = tema.get("pdf") or ""
@@ -100,6 +102,12 @@ def temas_pdf(root, load):
             lectura = {key: lectura[key] for key in ("pdf", "pages", "version")}
         else:
             lectura = None
+        resumen = resumenes.get(codigo, {})
+        pdf_resumen = resumen.get("pdf", "")
+        if pdf_resumen and re.fullmatch(r"pdf/resumenes/[a-z0-9-]+\.pdf", pdf_resumen) and (biblioteca / pdf_resumen).is_file():
+            resumen = {key: resumen[key] for key in ("pdf", "pages", "version")}
+        else:
+            resumen = None
         publicado = codigo
         if tema["programa"] == "cyl-soporte-2026":
             tipo = "comun" if codigo[4] == "c" else "especifico"
@@ -112,6 +120,7 @@ def temas_pdf(root, load):
             "directed": bool(mapa.get(codigo, {}).get("lectura_dirigida")),
             "quickPage": tema.get("pagina_repaso"), "overviewPage": tema.get("pagina_esquema"),
             "reading": lectura,
+            "summary": resumen,
             "review": fichas.get(codigo), "priority": prioridades.get(codigo),
             "sections": localizar_apartados(biblioteca / ruta, apartados.get(codigo)),
         })

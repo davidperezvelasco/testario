@@ -1,4 +1,4 @@
-const SHELL_CACHE = "opofuente-estudio-shell-v15";
+const SHELL_CACHE = "opofuente-estudio-shell-v16";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const LEGACY_CACHE = "opofuente-estudio-v1";
@@ -11,7 +11,7 @@ const SHELL = [
 const MANIFEST = "estudio-datos/indice.json";
 const CHUNK = /^estudio-datos\/(?:descarga|haddouche)-[a-z0-9-]+-[a-f0-9]{16}\.json$/;
 const FIGURE = /^estudio-datos\/figuras\/[\w.-]+\.(?:png|jpe?g|webp|gif|svg)$/;
-const PDF = /^pdf\/(?:tai-2026|cyl-soporte-2026|lecturas)\/[a-z0-9-]+\.pdf$/;
+const PDF = /^pdf\/(?:tai-2026|cyl-soporte-2026|lecturas|resumenes)\/[a-z0-9-]+\.pdf$/;
 const RECORD = id => new URL("estudio-datos/.descarga-" + id, BASE).href;
 
 self.addEventListener("install", event => {

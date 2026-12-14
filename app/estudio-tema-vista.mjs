@@ -17,7 +17,7 @@ if (typeof document !== "undefined" && !document.querySelector('link[data-gt-css
 }
 
 export function createGuidedView({ main, render, directory, loadPack, packAvailable, esc, inline, reading,
-  questionPrompt, questionOptions, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards }) {
+  questionPrompt, questionOptions, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf = () => null }) {
   const formatScore = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 1 });
   const date = new Intl.DateTimeFormat("es-ES", { dateStyle: "medium", timeStyle: "short" });
   const programs = [["tai-2026", "TAI"], ["cyl-soporte-2026", "Soporte Informático CyL"]];
@@ -704,6 +704,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         const assessed = route.sections.filter(s => latest(current, "checkpoint", s.id)).length;
         const finals = current?.history.filter(a => a.kind === "final").slice().reverse() ?? [];
         const pageLabel = esc(topic.label);
+        const resumenPdf = summaryOf(topic);
         const paso = resolverPaso();
         const tituloDe = sid => sections.get(sid)?.title ?? "";
         const pasoPrincipal = paso.tipo === "final"
@@ -725,6 +726,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           <div class="split space wrap"><span>${n} de ${route.sections.length} apartados leídos</span><span class="sub">${assessed} de ${available} controles</span></div>
           <div class="tight"><progress value="${n}" max="${route.sections.length}" aria-label="Apartados leídos"></progress></div>
           <div class="row space wrap">${pasoPrincipal}${cards.length ? button("Repaso rápido", "cards", "", false, "link gt-repaso-link") : ""}</div>
+          ${resumenPdf ? `<div class="row space wrap">${button(`Resumen exprés · ${resumenPdf.pages} pág. (PDF)`, "resumen", "", false, "soft gt-resumen")}</div>` : ""}
           <h2 class="gap">Ruta de estudio</h2>
           <div class="route panel space" role="list">
           ${(() => {
@@ -1331,6 +1333,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
 
       async function dispatch(action, value) {
         if (action === "catalog") return catalog();
+        if (action === "resumen") { const resumen = summaryOf(topic); return resumen && openPdf(resumen); }
         if (action === "pdf") {
           const section = sections.get(value);
           return openPdf(topic, section.page, { offset: section.offset });

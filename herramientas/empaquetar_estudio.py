@@ -56,6 +56,14 @@ def main():
                 if not path.is_relative_to((ROOT / "biblioteca" / "pdf" / "lecturas").resolve()):
                     raise ValueError(f"Lectura fuera de la biblioteca: {name}")
                 files.append((path, "biblioteca/" + name))
+            if summary := topic.get("summary"):
+                name = summary["pdf"]
+                if not re.fullmatch(r"pdf/resumenes/[a-z0-9-]+\.pdf", name):
+                    raise ValueError(f"Ruta de resumen inválida: {name}")
+                path = (ROOT / "biblioteca" / name).resolve()
+                if not path.is_relative_to((ROOT / "biblioteca" / "pdf" / "resumenes").resolve()):
+                    raise ValueError(f"Resumen fuera de la biblioteca: {name}")
+                files.append((path, "biblioteca/" + name))
         for doc in (manifest.get("pdfCollection") or {}).get("documents", {}).values():
             name = doc["pdf"]
             if not re.fullmatch(r"pdf/colecciones/telegram-tai-2026/[A-Za-z0-9-]+\.pdf", name):
