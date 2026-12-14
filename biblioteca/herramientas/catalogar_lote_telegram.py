@@ -1,4 +1,4 @@
-"""Compara adjuntos seleccionados y ya locales con el inventario de Opofuente."""
+"""Compara adjuntos seleccionados y ya locales con el inventario de Testario."""
 from __future__ import annotations
 
 import argparse

@@ -12,7 +12,7 @@ const database = new Promise((resolve, reject) => {
   };
   request.onerror = () => reject(request.error);
   request.onsuccess = () => resolve(request.result);
-  request.onblocked = () => reject(Error("Cierra otras pestañas de Opofuente y recarga."));
+  request.onblocked = () => reject(Error("Cierra otras pestañas de Testario y recarga."));
 });
 
 function transaction(names, mode, run) {
@@ -267,7 +267,7 @@ function validatedCard(row) {
 
 export function importProgress(data) {
   if (data?.format !== "opofuente" || data.version !== 1 || !Array.isArray(data.cards) || !Array.isArray(data.exams)) {
-    throw Error("Elige un archivo de progreso exportado por Opofuente.");
+    throw Error("Elige un archivo de progreso exportado por Testario.");
   }
   const cards = data.cards.map(validatedCard);
   const exams = data.exams.map(row => {

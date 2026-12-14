@@ -1,4 +1,4 @@
-/* Opofuente · armazón U2a: cabecera, barra inferior/sidebar, hoja «Más»,
+/* Testario · armazón U2a: cabecera, barra inferior/sidebar, hoja «Más»,
    Inicio y lista de temas (restiliza .guided-catalog* de estudio-tema-vista.mjs
    sin tocar ese fichero, que es de U2b). Se carga tras estudio.css y
    estudio-tokens.css. Selectores acotados para no romper .button antiguas. */

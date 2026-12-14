@@ -1,7 +1,7 @@
-# AGENTS.md · reglas de trabajo en Opofuente
+# AGENTS.md · reglas de trabajo en Testario
 
 Aplican a cualquier agente que trabaje en `E:\Proyectos\Opofuente`. Antes de empezar lee `README.md`,
-`ESTUDIO.md`, `DESARROLLO.md` y `RELEVO-OPOFUENTE.md`, y el último parte en `informes/seguimiento-deepseek/`.
+`ESTUDIO.md`, `DESARROLLO.md` y `RELEVO-TESTARIO.md`, y el último parte en `informes/seguimiento-deepseek/`.
 
 ## Reglas duras
 

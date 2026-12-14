@@ -1,4 +1,4 @@
-/* Biblioteca Opofuente: lector de temario en PDF, test por tema y bandeja de recursos. */
+/* Biblioteca Testario: lector de temario en PDF, test por tema y bandeja de recursos. */
 (() => {
   "use strict";
   const IND = window.OPO_INDICE || { temas: {}, programas: [] };

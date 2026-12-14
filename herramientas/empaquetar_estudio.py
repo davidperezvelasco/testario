@@ -78,8 +78,8 @@ def main():
     with ZipFile(temp, "w", compression=ZIP_DEFLATED, compresslevel=7) as zip_file:
         zip_file.writestr("index.html", """<!doctype html><html lang="es"><meta charset="utf-8">
 <link rel="icon" href="./estudio-icon-192.png">
-<meta http-equiv="refresh" content="0; url=./estudio.html"><title>Opofuente</title>
-<a href="./estudio.html">Abrir Opofuente</a></html>""")
+<meta http-equiv="refresh" content="0; url=./estudio.html"><title>Testario</title>
+<a href="./estudio.html">Abrir Testario</a></html>""")
         zip_file.writestr(index.relative_to(app).as_posix(), json.dumps(manifest, ensure_ascii=False))
         for path, name in files:
             zip_file.write(path, arcname=name)

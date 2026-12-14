@@ -89,7 +89,7 @@ public final class MainActivity extends Activity {
             currentVersion = getPreferences(MODE_PRIVATE).getString("library-version", "");
             activateLibrary();
         } catch (Exception failure) {
-            throw new IllegalStateException("No se pudo leer la configuración de Opofuente", failure);
+            throw new IllegalStateException("No se pudo leer la configuración de Testario", failure);
         }
         web = new WebView(this);
         web.setBackgroundColor(0xfff5f6f1);

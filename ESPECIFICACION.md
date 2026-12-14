@@ -1,4 +1,4 @@
-# ESPECIFICACIÓN — Cómo quiero la plataforma (Opofuente)
+# ESPECIFICACIÓN — Cómo quiero la plataforma (Testario)
 
 Recogido de lo que he ido pidiendo. Esto manda sobre cualquier otra idea.
 
@@ -47,7 +47,7 @@ se usa sobre todo para **leer resúmenes y esquemas**.
 - No duplicar preguntas: deduplicar por enunciado.
 
 ## 8. Estado actual y pendiente
-El estado vigente (cifras, fuentes y trabajo abierto) está en `RELEVO-OPOFUENTE.md` y en el último parte de
+El estado vigente (cifras, fuentes y trabajo abierto) está en `RELEVO-TESTARIO.md` y en el último parte de
 `informes/seguimiento-deepseek/`. Lo que se pidió en este documento se cumple en la edición actual: explicación
 en todas las preguntas puntuables, enlace a su apartado del temario, test por tema y por bloque, supuestos y
 bloque propio de Castilla y León. Quedan abiertos los puntos de la sección «Dónde continuar» del encargo.

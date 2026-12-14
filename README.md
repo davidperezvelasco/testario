@@ -1,4 +1,4 @@
-# Opofuente
+# Testario
 
 Academia personal para preparar Técnico Auxiliar de Informática de la Administración del Estado (TAI, C1) y
 Técnico de Soporte Informático de Castilla y León. Se estudia haciendo preguntas seguidas: cada corrección
@@ -30,10 +30,10 @@ documental, las fotos, los informes y los originales viven en el espacio de trab
 | Estudiar, publicar y probar la academia | [ESTUDIO.md](ESTUDIO.md) |
 | Arrancar el proyecto, migración y comandos | [DESARROLLO.md](DESARROLLO.md) |
 | Fuentes, inventario y flujo del fondo documental | [FONDO-ESTUDIO.md](FONDO-ESTUDIO.md) |
-| Historia, decisiones y trabajo pendiente | [RELEVO-OPOFUENTE.md](RELEVO-OPOFUENTE.md) |
+| Historia, decisiones y trabajo pendiente | [RELEVO-TESTARIO.md](RELEVO-TESTARIO.md) |
 | Qué quiere David de la plataforma | [ESPECIFICACION.md](ESPECIFICACION.md) |
 
-[Presentación en el portfolio](https://davidperezvelasco.github.io/proyectos/opofuente/)
+[Presentación en el portfolio](https://davidperezvelasco.github.io/proyectos/testario/)
 
 ## Arranque rápido (Windows)
 

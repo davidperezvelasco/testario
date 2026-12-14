@@ -388,7 +388,7 @@ def escanear(recorrer_zip=True):
 
 def generar_informe(datos):
     r = datos["resumen"]
-    lineas = ["Inventario de recursos de Opofuente", "Fecha " + datos["fecha"], "",
+    lineas = ["Inventario de recursos de Testario", "Fecha " + datos["fecha"], "",
               f'{r["archivos"]} entradas de archivos, incluidas {r["miembros_zip"]} dentro de ZIP.',
               f'{r["web"]} registros web. {r["grupos_sha256"]} grupos con SHA-256 idéntico.',
               f'{r["grupos_crc_pendientes"]} grupos candidatos por CRC32 pendientes de verificar.',

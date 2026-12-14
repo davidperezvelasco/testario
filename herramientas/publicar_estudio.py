@@ -635,7 +635,7 @@ def temario_extras(materials):
                 entry["long"] = {
                     "title": edit.get("title") or topic,
                     "text": text,
-                    "source": " · ".join(item["label"] for item in sources if item["label"]) or "Opofuente",
+                    "source": " · ".join(item["label"] for item in sources if item["label"]) or "Testario",
                     "review": True,
                 }
     return materials

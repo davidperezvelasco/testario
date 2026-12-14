@@ -1,4 +1,4 @@
-# Biblioteca de Opofuente
+# Biblioteca de Testario
 
 Temario en PDF hecho con LaTeX para **TAI 2026** (34 temas, programa del BOE-A-2026-24839) y **Técnico de
 Soporte Informático de la Junta de Castilla y León** (32 temas), con su lector en el navegador, el test de

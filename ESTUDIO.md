@@ -1,4 +1,4 @@
-# Opofuente
+# Testario
 
 ## Estudiar
 
@@ -54,7 +54,7 @@ Las convocatorias muestran las preguntas con clave oficial disponibles en esta e
 
 ## Estudiar en la tablet sin internet
 
-En Android, abre **Opofuente** mientras la tablet y el PC estén en la Wi-Fi de casa. La aplicación guarda la **biblioteca completa** y busca nuevas ediciones mientras está abierta. Puedes ver el estado en **Biblioteca sin conexión**. Tras comprobar el tamaño y la huella de la descarga, conserva la edición nueva y la aplica cuando vuelves a **Inicio**. La edición anterior sigue accesible durante la transferencia.
+En Android, abre **Testario** mientras la tablet y el PC estén en la Wi-Fi de casa. La aplicación guarda la **biblioteca completa** y busca nuevas ediciones mientras está abierta. Puedes ver el estado en **Biblioteca sin conexión**. Tras comprobar el tamaño y la huella de la descarga, conserva la edición nueva y la aplica cuando vuelves a **Inicio**. La edición anterior sigue accesible durante la transferencia.
 
 **Temario**, **Tests** y **Supuestos** son los accesos de estudio. Puedes filtrar las preguntas por tema o bloque y separar los supuestos escritos de los de tipo test. La edición del navegador ofrece además descargas individuales para iniciar una tanda de 15 preguntas, continuar el test completo o repasar las falladas.
 
@@ -64,7 +64,7 @@ En un supuesto tipo test, **Enunciado** abre el contexto junto a los apuntes y *
 
 Las aportaciones cotejadas de GitHub se integran en los repasos de TAI, en el banco común de tests y en la ficha numerada de cada supuesto. La procedencia se conserva en [el cotejo editorial](informes/aporte-haddouche.json) y la [licencia MIT de la fuente](https://github.com/ismailhaddouche/TAI_OEP_2026) se guarda con el material original.
 
-El PC tiene que estar encendido para nuevas descargas. Lo guardado se puede estudiar con el PC apagado y sin red. En Windows, **Opofuente Tablet** inicia el servidor local de la APK al entrar en la sesión. También se puede iniciar con `python -B herramientas/servir_tablet.py --wifi`. La APK está firmada en `publicacion/opofuente-tablet.apk` y se vuelve a compilar con `python -B herramientas/compilar_tablet.py --host DIRECCION_PRIVADA`, usando Android SDK 35 y Java 17. El certificado, la clave de firma y el emparejamiento se guardan en la carpeta local del usuario de Windows.
+El PC tiene que estar encendido para nuevas descargas. Lo guardado se puede estudiar con el PC apagado y sin red. En Windows, **Testario Tablet** inicia el servidor local de la APK al entrar en la sesión. También se puede iniciar con `python -B herramientas/servir_tablet.py --wifi`. La APK está firmada en `publicacion/opofuente-tablet.apk` y se vuelve a compilar con `python -B herramientas/compilar_tablet.py --host DIRECCION_PRIVADA`, usando Android SDK 35 y Java 17. El certificado, la clave de firma y el emparejamiento se guardan en la carpeta local del usuario de Windows.
 
 Para el navegador sigue disponible la [academia privada por Tailscale](https://desktop-7j6lbk4.tail4263a0.ts.net:8443/estudio.html). Sirve la misma edición de `publicacion/opofuente-estudio.zip`. Su proceso manual es `python -B herramientas/servir_tablet.py`.
 

@@ -24,7 +24,7 @@ def get(url):
     if urlsplit(url).hostname in {"www.baquedano.es", "baquedano.es"} and url.startswith("http://"):
         url = "https://" + url[7:]
     address = quote(url, safe="%:/?&=#@+")
-    with urlopen(Request(address, headers={"User-Agent": "Opofuente/1.0 (catalogo local)"}), timeout=35) as response:
+    with urlopen(Request(address, headers={"User-Agent": "Testario/1.0 (catalogo local)"}), timeout=35) as response:
         return response.read()
 
 

@@ -113,7 +113,7 @@ def descargar_enlace(url):
         if p.query:
             ruta += "?" + quote(p.query, safe="/%?&=+$,;:@!*'()~-._")
         try:
-            con.request("GET", ruta, headers={"User-Agent": "Opofuente/1.0",
+            con.request("GET", ruta, headers={"User-Agent": "Testario/1.0",
                         "Accept": "application/pdf,text/html,text/plain,text/markdown",
                         "Accept-Encoding": "identity"})
             with con.getresponse() as r:

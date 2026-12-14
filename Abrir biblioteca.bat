@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-rem Biblioteca de Opofuente: temario en PDF, test por tema y bandeja de recursos nuevos.
+rem Biblioteca de Testario: temario en PDF, test por tema y bandeja de recursos nuevos.
 pushd "%~dp0" || exit /b 1
 where py.exe >nul 2>&1
 if not errorlevel 1 (

@@ -1,6 +1,6 @@
-# Desarrollo de Opofuente
+# Desarrollo de Testario
 
-Opofuente es una aplicación privada de estudio para TAI y Técnico de Soporte Informático de Castilla y León. El repositorio público contiene el código de la web, el proyecto Android y las herramientas de construcción. Los bancos editoriales, el fondo documental, los originales y los artefactos de distribución se mantienen en el espacio de trabajo local.
+Testario es una aplicación privada de estudio para TAI y Técnico de Soporte Informático de Castilla y León. El repositorio público contiene el código de la web, el proyecto Android y las herramientas de construcción. Los bancos editoriales, el fondo documental, los originales y los artefactos de distribución se mantienen en el espacio de trabajo local.
 
 ## Abrir el proyecto completo en Windows
 
@@ -16,4 +16,4 @@ Usa Python 3.12 para la publicación y Playwright con Edge para las pruebas de n
     python -B -X utf8 herramientas/probar_descargas_tablet.py
     python -B -X utf8 herramientas/empaquetar_estudio.py --con-pdf
 
-La guía de uso está en [ESTUDIO.md](ESTUDIO.md). El [relevo del proyecto](RELEVO-OPOFUENTE.md) documenta el inventario, las decisiones editoriales y el trabajo pendiente. Sus enlaces al fondo requieren la copia local completa.
+La guía de uso está en [ESTUDIO.md](ESTUDIO.md). El [relevo del proyecto](RELEVO-TESTARIO.md) documenta el inventario, las decisiones editoriales y el trabajo pendiente. Sus enlaces al fondo requieren la copia local completa.

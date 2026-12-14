@@ -1,4 +1,4 @@
-"""Construye el temario en LaTeX/PDF de Opofuente a partir de las fuentes de biblioteca/fuentes.
+"""Construye el temario en LaTeX/PDF de Testario a partir de las fuentes de biblioteca/fuentes.
 
 Uso:
   python -B biblioteca/herramientas/construir_temario.py            # todo lo que haya cambiado

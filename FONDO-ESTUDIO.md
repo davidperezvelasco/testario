@@ -1,9 +1,9 @@
-# Opofuente · Estado y coordinación de las dos tareas
+# Testario · Estado y coordinación de las dos tareas
 
 ## Cómo comprobar la app
 
 Espacio de trabajo `E:\Proyectos\Opofuente`. En Windows se abre desde el acceso directo
-**Opofuente** del Escritorio o con `Abrir academia.bat`. La dirección local es
+**Testario** del Escritorio o con `Abrir academia.bat`. La dirección local es
 `http://127.0.0.1:8765/app/estudio.html`. El cliente moderno vive en `app/estudio.*`.
 La interfaz histórica sigue en `app/index.html`. La aplicación está pensada para estudio privado.
 

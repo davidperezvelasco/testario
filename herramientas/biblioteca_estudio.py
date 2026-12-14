@@ -16,7 +16,7 @@ def library_material(data, topics, sections, normalize, clean_text, load):
         seen = set()
         for item in items:
             title = item.get("titulo") or "Material complementario"
-            source = item.get("fuente") or "Material previo de Opofuente"
+            source = item.get("fuente") or "Material previo de Testario"
             content = clean_text(item.get("md") or "")
             if len(content) >= 120 and content not in seen:
                 rows.append({"title": title, "source": Path(source).name, "text": content})
@@ -42,7 +42,7 @@ def library_material(data, topics, sections, normalize, clean_text, load):
         if not content:
             continue
         entry = material[block].setdefault(topic, {})
-        entry["long"] = {"title": subjects[topic], "source": f"Textos anteriores de Opofuente · {path.name}", "text": content}
+        entry["long"] = {"title": subjects[topic], "source": f"Textos anteriores de Testario · {path.name}", "text": content}
 
     for topic, items in sections.items():
         if topic in topics and items:
@@ -64,6 +64,6 @@ def library_material(data, topics, sections, normalize, clean_text, load):
             if isinstance(edit.get("outline"), list) and all(isinstance(point, str) for point in edit["outline"]):
                 topics[topic]["outline"] = edit["outline"]
             material[topic.split("-", 1)[0]].setdefault(topic, {})["long"] = {
-                "title": edit.get("title") or topics[topic]["title"], "text": edit["text"], "source": source or "Opofuente",
+                "title": edit.get("title") or topics[topic]["title"], "text": edit["text"], "source": source or "Testario",
             }
     return dict(material)

@@ -11,7 +11,7 @@ set "resultado=%errorlevel%"
 popd
 if not "%resultado%"=="0" (
     echo.
-    echo Opofuente no se ha podido abrir. El detalle del error se muestra arriba.
+    echo Testario no se ha podido abrir. El detalle del error se muestra arriba.
     pause
 )
 exit /b %resultado%

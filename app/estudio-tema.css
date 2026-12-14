@@ -1,4 +1,4 @@
-/* Opofuente · U2b: flujo «Estudiar tema» (índice-ruta, lectura, pregunta, resultado).
+/* Testario · U2b: flujo «Estudiar tema» (índice-ruta, lectura, pregunta, resultado).
    Copia los tokens y componentes de propuesta/tokens.css acotados a .gt para no
    depender del orden de carga de estudio-tokens.css de U2a. Sin :root global. */
 .gt {
