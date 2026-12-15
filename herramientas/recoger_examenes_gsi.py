@@ -31,6 +31,24 @@ OCR_QUESTION_RE = re.compile(r"^([SIlOsil])\s*[\.\)]\s*(.*)$")
 OPTION_RE = re.compile(r"^([a-z]|[A-E])\s*(?:\)\s*|\.(?:\s+|$))(.*)$")
 BARE_OPTION_RE = re.compile(r"^([A-Ea-e])\t+\s*(.*)$")
 VISION_DIR = "datos/fondo/extracciones-vision/gsi"
+NUEVOS = "_nuevos-2026-12-15"
+# Documentos descargados el 15-12-2026 que aún no están en el catálogo (rutas relativas a entrada/gsi/recursos).
+# Las plantillas de academia (espejos) se marcan siempre «provisional»: no son de la sede del INAP.
+# 2009-LI y 2010-PI: ver <stem>.plantilla.txt en VISION_DIR.
+FUENTES_EXTRA = [
+    {"convocatoria": "2021-2024", "modalidad": "LI", "anio": 2024,
+     "cuestionario": f"{NUEVOS}/GSI-2024-LI-Ejercicio-1-cuestionario.pdf"},
+    {"convocatoria": "2021-2024", "modalidad": "PI", "anio": 2024,
+     "cuestionario": f"{NUEVOS}/GSI-2024-PI-Ejercicio-1-cuestionario.pdf"},
+    {"convocatoria": "2011", "modalidad": "PI", "anio": 2011,
+     "cuestionario": f"{NUEVOS}/GSI-2011-PI-Ejercicio-1-cuestionario-zonacondeduque.pdf",
+     "nota": "cuestionario tomado de un espejo de academia (cabecera INAP)"},
+    # 2009-LI y 2010-PI: plantillas de espejo en tres columnas, ordenadas a mano en
+    # datos/fondo/extracciones-vision/gsi/<stem>.plantilla.txt (provisionales)
+    {"convocatoria": "2013", "modalidad": "PI", "anio": 2013, "kind": "provisional",
+     "plantilla": f"{NUEVOS}/GSI-2013-PI-plantilla-solucion-baquedano.pdf",
+     "nota": "plantilla provisional de un espejo de academia"},
+]
 RESERVE_RE = re.compile(r"^\(?\s*(?:PREGUNTAS\s+DE\s+)?RESERVA\s*\)?\s*:?\s*$", re.I)
 BLOCK_RE = re.compile(r"^BLOQUES?\s+(.+?)\s*$", re.I)
 
@@ -762,6 +780,24 @@ def build_plan(catalog: dict[str, dict], examenes_inap: dict[str, dict] | None =
                 "se usa la copia de examenes-inap, que tiene el texto mucho más limpio que la histórica"
             )
 
+    # Documentos hallados después (carpeta _nuevos): se añaden al plan sin tocar el catálogo.
+    for extra in FUENTES_EXTRA:
+        item = get(extra["convocatoria"], extra["modalidad"])
+        if extra.get("anio"):
+            item["anio"] = extra["anio"]
+        if extra.get("cuestionario") and not item["cuestionario"]:
+            item["cuestionario"] = extra["cuestionario"]
+            item["cuestionario_entry"] = {}
+        if extra.get("plantilla"):
+            item["plantillas"].append({
+                "archivo": extra["plantilla"],
+                "entry": {},
+                "kind": extra.get("kind"),
+                "espejo": True,
+            })
+        if extra.get("nota"):
+            item["notas"].append(extra["nota"])
+
     # Deduplicar plantillas por sha256.
     for item in plan.values():
         seen = set()
@@ -1030,6 +1066,8 @@ def build_all(root: Path = ROOT, output_dir: Path | None = None, report_path: Pa
                 )
                 continue
             parsed = parse_template_text(p_text, kind_hint=candidate["archivo"])
+            if candidate.get("kind"):
+                parsed["kind"] = candidate["kind"]
             parsed["archivo"] = candidate["archivo"]
             parsed_templates.append(parsed)
 
