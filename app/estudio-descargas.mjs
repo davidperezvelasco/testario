@@ -9,7 +9,7 @@ export function enableDownloads() {
 }
 
 export async function downloadCommand(type, fields = {}, onProgress) {
-  if (!enableDownloads()) throw Error("Abre la academia mediante su dirección HTTPS para usar las descargas.");
+  if (!enableDownloads()) throw Error("Abre Testario mediante su dirección HTTPS para usar las descargas.");
   const service = await registration;
   const channel = new MessageChannel();
   return new Promise((resolve, reject) => {

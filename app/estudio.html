@@ -5,9 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#103f36">
   <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101c19">
-  <meta name="description" content="Entrena con preguntas de oposición, estudia la explicación y repasa lo aprendido.">
-  <title>Testario · Estudio</title>
+  <meta name="description" content="Testario: estudio de oposiciones con temario, tests corregidos, simulacros, supuestos prácticos y repaso espaciado. Funciona sin conexión en tu dispositivo.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Testario">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:title" content="Testario · Estudio">
+  <meta property="og:description" content="Temario, tests corregidos, simulacros y supuestos prácticos para preparar oposiciones. Tu progreso se guarda solo en tu dispositivo.">
+  <meta property="og:image" content="./estudio-icon-512.png">
+  <meta name="twitter:card" content="summary">
+  <title>Testario · Estudio de oposiciones</title>
   <link rel="icon" href="./estudio-icon-192.png">
+  <link rel="apple-touch-icon" href="./estudio-icon-192.png">
   <link rel="manifest" href="./estudio.webmanifest">
   <script>
     /* Tema claro/oscuro/automático (U2a): se aplica antes del primer pintado. */
@@ -110,6 +118,29 @@
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           </button>
         </div>
+        <div class="mas-group">
+          <h3 class="mas-group-title">Información</h3>
+          <a class="tile" href="./legal.html#aviso-legal">
+            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18H6zM9 8h6m-6 4h6m-6 4h4"/></svg></span>
+            <span class="grow"><strong>Aviso legal</strong><small>Proyecto independiente y alcance del material</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </a>
+          <a class="tile" href="./legal.html#privacidad">
+            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+            <span class="grow"><strong>Privacidad</strong><small>Tus datos se quedan en tu dispositivo</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </a>
+          <a class="tile" href="./legal.html#creditos">
+            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10m0 0 4-4m-4 4-4-4M5 20h14"/></svg></span>
+            <span class="grow"><strong>Créditos y licencias</strong><small>Fuentes, autoría y componentes</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </a>
+          <a class="tile" href="./legal.html#contacto">
+            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6"/></svg></span>
+            <span class="grow"><strong>Contacto</strong><small>Canales de comunicación y avisos</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </a>
+        </div>
       </nav>
       <div class="mas-theme">
         <p class="eyebrow">Ajustes</p>
@@ -121,15 +152,27 @@
         </div>
         <p class="sub tight">Automático sigue el modo claro u oscuro del sistema.</p>
       </div>
-      <a href="./index.html" id="legacy-link" class="mas-legacy" hidden>Academia anterior</a>
     </section>
   </div>
+  <footer class="legal-foot">
+    <nav aria-label="Información legal">
+      <a href="./legal.html#aviso-legal">Aviso legal</a>
+      <a href="./legal.html#privacidad">Privacidad</a>
+      <a href="./legal.html#creditos">Créditos y licencias</a>
+      <a href="./legal.html#contacto">Contacto</a>
+    </nav>
+  </footer>
   <div id="notification" role="status" aria-live="polite"></div>
-  <noscript>Activa JavaScript para usar Testario.</noscript>
+  <noscript>
+    <section class="panel"><h1>Testario necesita JavaScript</h1>
+      <p>Esta aplicación de estudio carga el temario, los tests y tu progreso en el propio navegador. Activa JavaScript para usarla.</p>
+      <p>Si acabas de abrir el archivo directamente, inicia el servidor local de Testario desde el ordenador y vuelve a entrar con la dirección que muestra.</p>
+    </section>
+  </noscript>
   <script>
     if (location.protocol === "file:") {
       const main = document.getElementById("principal");
-      main.innerHTML = '<section class="panel"><h1>Testario</h1><p>Abre “Abrir academia.bat” para iniciar el servidor local de estudio.</p><a href="./index.html">Abrir la academia anterior</a></section>';
+      main.innerHTML = '<section class="panel"><h1>Testario</h1><p>Inicia el servidor local de Testario desde el ordenador y abre la dirección que muestra; así el navegador puede cargar el temario y guardar tu progreso.</p></section>';
     }
   </script>
 </body>

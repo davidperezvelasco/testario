@@ -78,6 +78,11 @@ body.of[data-sesion] .page { padding-bottom: calc(24px + env(safe-area-inset-bot
 @media (min-width: 1060px) {
   .of .mas-panel { left: 50%; right: auto; bottom: 24px; width: min(560px, 92vw); transform: translateX(-50%); border-radius: var(--of-card); }
 }
+.of .legal-foot { width: min(100%, var(--of-width)); margin: var(--of-s8) auto 0; padding: var(--of-s4) var(--of-gutter) calc(var(--of-s8) + var(--of-nav)); }
+.of .legal-foot nav { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--of-s2) var(--of-s4); padding-top: var(--of-s4); border-top: 1px solid var(--of-edge); }
+.of .legal-foot a { color: var(--of-sub); font: 600 .84rem/1.4 var(--of-ui); }
+.of .legal-foot a:hover { color: var(--of-brand); text-decoration: underline; }
+body.of[data-sesion] .legal-foot { display: none; }
 
 /* Inicio: tiles como <button> y contenedor de 800 px (como .page) */
 .of .of-home { width: min(100%, var(--of-width)); margin-inline: auto; }

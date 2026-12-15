@@ -1,0 +1,265 @@
+{
+  "version": 1,
+  "descripcion": "Politica de fuentes para el build publico de Testario (web y Android). La consume herramientas/publicar_estudio.py con --publica. Es configuracion versionada, no datos: cambiar publicar_en_build_publico aqui cambia que entra en la publicacion publica sin tocar codigo.",
+  "desconocido": "error",
+  "nota_desconocido": "Toda pregunta, caso o supuesto abierto cuya familia no case con ninguna entrada de 'familias' hace fallar el build publico con un error visible que lista las firmas desconocidas. Nada desconocido se publica en silencio. Para admitirlo hay que anadir su familia aqui con su licencia revisada.",
+  "como_se_resuelve_una_familia": "Se prueban las familias en orden y gana la primera que casa. En una familia sin clausulas explicitas, cualquier campo que case basta (prefijos, ids exactos, exam, collectionAuthor, proofs y patrones son OR entre si). Si la familia declara clausulas, las clausulas son OR entre si y dentro de cada clausula todos los campos presentes deben casar (AND). Los patrones de texto se aplican sobre el texto normalizado (sin acentos, en minusculas, guiones y guiones bajos como espacios) de f, title, category, caseSource y provenance; patrones_f va solo sobre f. Por eso las familias de terceros van antes que las genericas oficiales: una pregunta p- con f de pastilla es de pastilla aunque su proof sea 'oficial'.",
+  "campos_eliminados_en_publico": ["previousId", "previousCaseId", "previousChoices", "provenance", "_from"],
+  "familias": [
+    {
+      "id": "haddouche",
+      "descripcion": "Coleccion de Ismail Haddouche Rhali: tests y apuntes con licencia MIT en el repo y supuestos con CC BY-NC-SA 4.0. Publicable con atribucion (ver 'atribuciones').",
+      "licencia": "licencia_abierta_con_atribucion",
+      "estado": "licencia_abierta_con_atribucion",
+      "publicar_en_build_publico": true,
+      "collection_author": ["haddouche"],
+      "prefijos_id": ["haddouche-"]
+    },
+    {
+      "id": "practica-propia",
+      "descripcion": "Preguntas y supuestos redactados por el proyecto (practica por tema y practica del programa).",
+      "licencia": "propio",
+      "estado": "propio",
+      "publicar_en_build_publico": true,
+      "prefijos_id": ["practica-"],
+      "proofs": ["practica"],
+      "patrones_texto": ["practica original"]
+    },
+    {
+      "id": "telegram",
+      "descripcion": "Material del canal de Telegram de una academia (autor @PERDIDO en el banco privado) y supuestos abiertos derivados de sus capturas. Sin licencia clara.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "prefijos_id": ["telegram-", "abierto-rgpd-", "abierto-sql-puestos-", "subredes-"],
+      "prefijos_exam": ["telegram-"],
+      "patrones_texto": ["@perdido"]
+    },
+    {
+      "id": "adams",
+      "descripcion": "Cuestionarios y supuestos de la academia ADAMS (ids adams-, sup3-, sup4-, sup-foto-) y supuestos abiertos a partir de sus tomos. Sin licencia clara.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "prefijos_id": ["adams-", "sup3-", "sup4-", "sup-", "abierto-adams-"],
+      "prefijos_exam": ["adams-", "sup3-", "sup4-"],
+      "patrones_texto": ["adams", "sup3", "sup4", "libro:"]
+    },
+    {
+      "id": "acid",
+      "descripcion": "Banco del repo GitHub AcidClawX41/OpoTAI-Entrenador-Oposicion-TAI, sin licencia de reutilizacion clara para publicar aqui.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "prefijos_id": ["acid-"],
+      "prefijos_exam": ["acid-"],
+      "patrones_texto": ["acidclawx"]
+    },
+    {
+      "id": "drive-preparatai",
+      "descripcion": "Materiales descargados de Drive (drive-preparatai y descargas drive-download-*): tests por bloques, simulacros y compilaciones de terceros. Sin licencia clara.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "prefijos_id": ["drive-", "abierto-diseno-"],
+      "prefijos_exam": ["drive-"],
+      "patrones_texto": ["drive", "test bloque", "simulacro tai", "test por temas", "test aragon", "examenes tai 2007", "examenes tai 2004", "test b2 examenes", "test gsi"]
+    },
+    {
+      "id": "astro",
+      "descripcion": "Cuestiones de Astrocuestion (astro- / astrocuestion-), academia de terceros sin licencia clara.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "prefijos_id": ["astro-"],
+      "prefijos_exam": ["astrocuestion-", "astro-"],
+      "patrones_texto": ["astrocuestion"]
+    },
+    {
+      "id": "pastilla",
+      "descripcion": "Cuestionarios Pastilla verde, amarilla, violeta y negra de una academia, sin licencia clara. Ojo: en el banco historico muchas llevan ids p- y proof oficial; manda la fuente (f), no el proof.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "prefijos_id": ["pastilla-"],
+      "prefijos_exam": ["pastilla-"],
+      "patrones_texto": ["pastilla"],
+      "patrones_f": ["^azul\\b", "^rojo\\b"]
+    },
+    {
+      "id": "preparador",
+      "descripcion": "Material de preparador particular (preparador-), sin licencia clara.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "prefijos_id": ["preparador-"],
+      "prefijos_exam": ["preparador-"]
+    },
+    {
+      "id": "rest28",
+      "descripcion": "Supuestos de rest28, sin licencia clara.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "prefijos_id": ["rest28-"],
+      "prefijos_exam": ["rest28-"]
+    },
+    {
+      "id": "etests",
+      "descripcion": "Preguntas atribuidas a etests en el banco historico, sin licencia clara.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "patrones_f": ["^etests$"]
+    },
+    {
+      "id": "estudiatai",
+      "descripcion": "Preguntas atribuidas a estudiatai en el banco historico, sin licencia clara.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "patrones_f": ["^estudiatai$"]
+    },
+    {
+      "id": "1600-preguntas",
+      "descripcion": "Compilacion 1600-Preguntas-Constitucion del banco historico, procedencia y licencia no acreditadas.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "patrones_texto": ["1600 preguntas"]
+    },
+    {
+      "id": "c-pre-res-mal",
+      "descripcion": "Ficheros C1/C2 pre res MAL del banco historico, procedencia y licencia no acreditadas.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "patrones_texto": ["pre res mal"]
+    },
+    {
+      "id": "tomo-fotografiado",
+      "descripcion": "Supuestos abiertos fotografiados del tomo de la academia (abierto-2/3/5/10) y el mapa de tests del encargo, sin licencia clara.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "ids_exactos": ["abierto-2", "abierto-3", "abierto-5", "abierto-10", "abierto-bloque4"]
+    },
+    {
+      "id": "propio-abierto",
+      "descripcion": "Supuestos abiertos de practica original del proyecto (SQL, ENS, canales, migraciones, solicitudes e informes) y casos de subnetting adaptados.",
+      "licencia": "propio",
+      "estado": "propio",
+      "publicar_en_build_publico": true,
+      "prefijos_id": ["abierto-sql-", "abierto-ens-", "abierto-canales-", "abierto-migracion-", "abierto-solicitudes-", "ipv4-", "caso-ipv4-"],
+      "patrones_texto": ["practica original"]
+    },
+    {
+      "id": "oficial-gsi",
+      "descripcion": "Examenes GSI/INAP de administraciones: documentos publicos.",
+      "licencia": "oficial_publico",
+      "estado": "oficial_publico",
+      "publicar_en_build_publico": true,
+      "prefijos_id": ["gsi-", "abierto-gsi-"],
+      "patrones_texto": ["inap gsi"]
+    },
+    {
+      "id": "oficial-tai",
+      "descripcion": "Examenes TAI/AGE de la Administracion General del Estado: documentos publicos.",
+      "licencia": "oficial_publico",
+      "estado": "oficial_publico",
+      "publicar_en_build_publico": true,
+      "prefijos_id": ["tai-"],
+      "prefijos_exam": ["tai-"]
+    },
+    {
+      "id": "oficial-cyl",
+      "descripcion": "Examenes y programas de Castilla y Leon: documentos publicos.",
+      "licencia": "oficial_publico",
+      "estado": "oficial_publico",
+      "publicar_en_build_publico": true,
+      "prefijos_id": ["cyl-", "abierto-soporte-"]
+    },
+    {
+      "id": "oficial-c1",
+      "descripcion": "Examenes C1 de administraciones con ids c1- que no casan con ninguna familia de terceros anterior: documentos publicos.",
+      "licencia": "oficial_publico",
+      "estado": "oficial_publico",
+      "publicar_en_build_publico": true,
+      "prefijos_id": ["c1-"]
+    },
+    {
+      "id": "oficial-organismos",
+      "descripcion": "Examenes de organismos y administraciones (ayuntamientos, universidades, diputaciones, comunidades y otros) con ids propios: documentos publicos.",
+      "licencia": "oficial_publico",
+      "estado": "oficial_publico",
+      "publicar_en_build_publico": true,
+      "prefijos_id": ["cartagena-", "diputacion-", "ivap-", "uah-", "ua-", "zaragoza-", "xunta-", "aragon-", "murcia-", "parlamento-", "madrid-", "granada-", "ayuntamiento-", "asamblea-", "csic-", "uc3m-", "uva-", "lleida-", "navarra-", "sas-", "sescam-", "sacyl-", "unizar-", "abierto-vit-", "abierto-navarra-", "abierto-jaca-", "abierto-ua-", "abierto-la-vall-", "vit-"]
+    },
+    {
+      "id": "oficial-normas",
+      "descripcion": "Preguntas del banco historico atribuidas a normas y guias oficiales (BOE, leyes, reglamentos UE, TREBEP, guias NTI/ENS): documentos publicos.",
+      "licencia": "oficial_publico",
+      "estado": "oficial_publico",
+      "publicar_en_build_publico": true,
+      "patrones_f": ["^ley\\b", "^rd\\b", "^real decreto", "^reglamento", "^boe\\b", "^trebep\\b", "^lo \\d", "^guia nti", "^guia nt\\b", "^nti\\b", "^ce \\(", "^constitucion", "carta derechos digitales", "propuesta de itinerario", "^2011 guia nt", "^2022 eni"]
+    },
+    {
+      "id": "oficial-generica",
+      "descripcion": "Banco historico con ids p-<hash>: oficial solo si ninguna familia de terceros anterior casa y ademas es un examen oficial segun proof, exam o el titulo de la fuente (ejer/ejercicio/convocatoria/modelo).",
+      "licencia": "oficial_publico",
+      "estado": "oficial_publico",
+      "publicar_en_build_publico": true,
+      "clausulas": [
+        {"prefijos_id": ["p-", "c1-"], "proofs": ["oficial"]},
+        {"prefijos_id": ["p-", "c1-"], "exam_presente": true},
+        {"prefijos_id": ["p-", "c1-"], "patrones_f": ["ejer", "ejercicio", "convocatoria", "modelo a", "modelo b"]},
+        {"prefijos_exam": ["web:"]}
+      ]
+    },
+    {
+      "id": "historico-sin-acreditar",
+      "descripcion": "Resto del banco historico p-/c1- sin examen, sin proof oficial y sin titulo de examen ni norma identificable: procedencia y licencia no acreditadas, fuera del build publico. Es una familia conocida y explicita; cualquier prefijo de id nuevo sigue siendo desconocido y hace fallar el build.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "clausulas": [
+        {"prefijos_id": ["p-", "c1-"]}
+      ]
+    },
+    {
+      "id": "material-anexos-terceros",
+      "descripcion": "Ambito materiales de temario: anexos con texto literal de webs y documentos de terceros (ampliaciones.js). En publico se retiran los anexos; el resto del temario (temario-programa) se conserva.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "aplicar_en": "materiales.annexes"
+    },
+    {
+      "id": "pdf-coleccion-telegram",
+      "descripcion": "Ambito pdfCollection: los cuatro PDF de la coleccion de Telegram TAI 2026 no entran en el build publico.",
+      "licencia": "terceros_sin_licencia_clara",
+      "estado": "terceros_sin_licencia_clara",
+      "publicar_en_build_publico": false,
+      "aplicar_en": "pdfCollection"
+    },
+    {
+      "id": "temario-programa",
+      "descripcion": "Ambito temario: titulos, resumenes, secciones y lecturas del programa elaborados por el proyecto, y programas oficiales de CyL. Se conserva en publico (con la limpieza de rastros internos).",
+      "licencia": "propio",
+      "estado": "propio",
+      "publicar_en_build_publico": true,
+      "aplicar_en": "theoryFile"
+    }
+  ],
+  "atribuciones": [
+    {
+      "familia": "haddouche",
+      "autor": "Ismail Haddouche Rhali",
+      "repo": "https://github.com/ismailhaddouche/TAI_OEP_2026",
+      "licencia_repo": "MIT",
+      "licencia_casos": "CC BY-NC-SA 4.0",
+      "licencia_casos_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/deed.es",
+      "ambito": "Tests, apuntes y supuestos de su colección, adaptados e integrados en la aplicación."
+    }
+  ]
+}

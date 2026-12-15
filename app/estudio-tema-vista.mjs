@@ -20,6 +20,8 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
   questionPrompt, questionOptions, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf = () => null }) {
   const formatScore = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 1 });
   const date = new Intl.DateTimeFormat("es-ES", { dateStyle: "medium", timeStyle: "short" });
+  const icoCheck = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
+  const icoCross = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
   // Programas registrados (indice.json → programs; reserva si el índice es viejo).
   // Se resuelve en cada render: la vista se crea antes de que cargue el índice.
   const programList = () => {
@@ -372,7 +374,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
     const meaning = document.createElement("span"); meaning.className = "sub"; meaning.textContent = row[2] ? ` · ${row[2]}` : "";
     body.append(eyebrow, title, meaning);
     const close = document.createElement("button");
-    close.type = "button"; close.setAttribute("aria-label", "Cerrar definición"); close.textContent = "×";
+    close.type = "button"; close.setAttribute("aria-label", "Cerrar definición"); close.innerHTML = icoCross;
     close.onclick = () => {
       panel.remove();
       buttonEl.setAttribute("aria-expanded", "false");
@@ -515,7 +517,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
   // no se pintan las opciones.
   function correction(q, answer, repetirEnLinea = true) {
     return `<section class="guided-correction correction panel pad" ${answer ? `data-correct="${answer.correct}"` : ""}>
-      ${answer ? `<div class="row"><span class="node ${answer.correct ? "done" : "gt-node-bad"}" aria-hidden="true">${answer.correct ? "✓" : "×"}</span>
+      ${answer ? `<div class="row"><span class="node ${answer.correct ? "done" : "gt-node-bad"}" aria-hidden="true">${answer.correct ? icoCheck : icoCross}</span>
         <h2>${answer.correct ? "¡Correcta!" : "Incorrecta."}</h2></div>` : ""}
       ${repetirEnLinea ? `<p class="space"><b>Respuesta correcta</b> ${inline(q.o[q.c])}</p>` : ""}
       <div class="space" style="font:1.16rem/1.58 var(--of-book)">${reading(q.x)}</div>
@@ -753,7 +755,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
               active: current?.active[s.id], hasQuestions: countCheckpoint(s) > 0,
               sinControl: s.sinControl, current: paso.sid === s.id });
             const node = state.done
-              ? '<span class="node done" aria-hidden="true">✓</span>'
+              ? `<span class="node done" aria-hidden="true">${icoCheck}</span>`
               : `<span class="node" aria-hidden="true">${String(i + 1).padStart(2, "0")}</span>`;
             // Sin fila resaltada: la única acción principal es el botón de arriba.
             return filas(grupoApartado(s)) + tileButton(`${node}<strong class="grow">${esc(s.title)}</strong>
@@ -861,7 +863,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
             <output id="gt-buscar-cuenta" aria-live="polite"></output>
             <button type="button" data-hallar="-1" aria-label="Anterior coincidencia">‹</button>
             <button type="button" data-hallar="1" aria-label="Siguiente coincidencia">›</button>
-            <button type="button" data-cerrar-buscar aria-label="Cerrar búsqueda">×</button>
+            <button type="button" data-cerrar-buscar aria-label="Cerrar búsqueda">${icoCross}</button>
           </div>
           <div class="page focuspage">
           <article class="guided-reading gt-prose prose" tabindex="-1">

@@ -2,13 +2,17 @@
 
 import argparse
 from datetime import datetime, timedelta, timezone
+import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 from cryptography import x509
@@ -22,6 +26,62 @@ from servir_tablet import PACKAGE, PAIRING, private_address
 
 ROOT = Path(__file__).resolve().parents[1]
 APK = ROOT / "publicacion" / "opofuente-tablet.apk"
+PUBLIC_APK = ROOT / "publicacion" / "testario-publico.apk"
+PUBLIC_PACKAGE = "es.testario.app"
+PRIVATE_PACKAGE = "es.opofuente.tablet"
+PUBLIC_MANIFEST = ROOT / "android" / "AndroidManifest.publico.xml"
+PUBLIC_SOURCE = ROOT / "android" / "publico" / "MainActivity.java"
+PUBLIC_RES = ROOT / "android" / "res-publico"
+MAX_PUBLIC_APK_MB = 200.0
+
+
+def validate_public_package(package):
+    if not re.fullmatch(r"[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+", package or ""):
+        raise ValueError("El paquete público no tiene un formato válido.")
+    if package == PRIVATE_PACKAGE or "opofuente" in package:
+        raise ValueError("El paquete público debe ser distinto del privado.")
+    return package
+
+
+def validate_update_url(url):
+    if not url:
+        return ""
+    parsed = urlsplit(url)
+    host = parsed.hostname or ""
+    if parsed.scheme != "https" or not host or parsed.username or parsed.password:
+        raise ValueError("La URL de actualizaciones debe ser HTTPS pública y sin credenciales.")
+    if host.endswith((".ts.net", ".local", ".home", ".lan", ".internal")):
+        raise ValueError("La URL de actualizaciones no puede ser una dirección privada.")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        address = None
+    if address is not None and (not address.is_global or private_address(host)):
+        raise ValueError("La URL de actualizaciones no puede ser una dirección privada.")
+    return url
+
+
+def public_manifest(package, version_code, version_name, with_network):
+    text = PUBLIC_MANIFEST.read_text(encoding="utf-8")
+    text = re.sub(r'package="[^"]+"', f'package="{package}"', text, count=1)
+    text = re.sub(r'android:versionCode="[^"]+"', f'android:versionCode="{version_code}"', text, count=1)
+    text = re.sub(r'android:versionName="[^"]+"', f'android:versionName="{version_name}"', text, count=1)
+    if not with_network:
+        text = "\n".join(line for line in text.splitlines()
+                         if "android.permission.INTERNET" not in line
+                         and "android.permission.ACCESS_NETWORK_STATE" not in line) + "\n"
+    return text
+
+
+def resolve_public_source(explicit):
+    candidates = [explicit] if explicit else [ROOT / "publicacion" / "web", ROOT / "app"]
+    for candidate in candidates:
+        if candidate and candidate.is_dir():
+            if (candidate / "estudio.html").is_file() and (candidate / "estudio-datos" / "indice.json").is_file():
+                return candidate
+            if explicit:
+                raise ValueError("El origen público debe contener estudio.html y estudio-datos/indice.json.")
+    raise ValueError("No se encontró el origen público (publicacion/web o app).")
 
 
 def prepare_pairing():
@@ -108,13 +168,130 @@ def build(host, verify_webview=False):
     print(APK)
 
 
+def build_public(package=PUBLIC_PACKAGE, version_name="1.0.0", version_code=21,
+                 update_url="", origin=None):
+    package = validate_public_package(package)
+    update_url = validate_update_url(update_url)
+    if not isinstance(version_code, int) or version_code <= 20:
+        raise ValueError("El código de versión público debe ser mayor que 20.")
+    if not version_name or not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._-]*", version_name):
+        raise ValueError("El nombre de versión público no es válido.")
+    source_dir = resolve_public_source(origin)
+    sdk = Path(os.environ["ANDROID_HOME"])
+    jdk = Path(os.environ["JAVA_HOME"])
+    build_tools = sdk / "build-tools" / "35.0.0"
+    android_jar = sdk / "platforms" / "android-35" / "android.jar"
+
+    def run(*command):
+        subprocess.run([str(part) for part in command], check=True)
+
+    with TemporaryDirectory(prefix="testario-publico-") as temporary:
+        stage = Path(temporary)
+        assets = stage / "assets"
+        web = assets / "web"
+        assets.mkdir(parents=True)
+        shutil.copytree(source_dir, web)
+        (assets / "publico.json").write_text(json.dumps({"url": update_url}), encoding="utf-8")
+        res = stage / "res"
+        shutil.copytree(PUBLIC_RES, res)
+        icon = next((source_dir / name for name in ("estudio-icon-512.png", "estudio-icon-192.png")
+                     if (source_dir / name).is_file()), None)
+        if icon is None:
+            raise ValueError("El origen público no trae estudio-icon-512.png ni estudio-icon-192.png.")
+        foreground = res / "drawable-nodpi" / "ic_launcher_foreground.png"
+        foreground.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(icon, foreground)
+        legacy = res / "mipmap-xxhdpi" / "ic_launcher.png"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(icon, legacy)
+        manifest = stage / "AndroidManifest.xml"
+        manifest.write_text(public_manifest(package, version_code, version_name, bool(update_url)),
+                            encoding="utf-8")
+        run(build_tools / "aapt2.exe", "compile", "--dir", res, "-o", stage / "res.zip")
+        resources = stage / "resources.apk"
+        run(build_tools / "aapt2.exe", "link", "-o", resources, "-I", android_jar,
+            "--manifest", manifest, "-A", assets, stage / "res.zip")
+        classes = stage / "classes"
+        classes.mkdir()
+        java_source = stage / "java" / "MainActivity.java"
+        java_source.parent.mkdir(parents=True, exist_ok=True)
+        java_source.write_text(
+            re.sub(r"^package [^;]+;", f"package {package};",
+                   PUBLIC_SOURCE.read_text(encoding="utf-8"), count=1, flags=re.M),
+            encoding="utf-8")
+        run(jdk / "bin/javac.exe", "--release", "8", "-encoding", "UTF-8", "-cp", android_jar,
+            "-d", classes, java_source)
+        run(build_tools / "d8.bat", "--lib", android_jar, "--min-api", "26", "--output", stage,
+            *sorted(classes.rglob("*.class")))
+        unsigned = stage / "unsigned.apk"
+        with ZipFile(resources) as archive, ZipFile(unsigned, "w") as output:
+            for entry in archive.infolist():
+                output.writestr(entry.filename, archive.read(entry), compress_type=entry.compress_type)
+            output.write(stage / "classes.dex", "classes.dex")
+        aligned = stage / "aligned.apk"
+        run(build_tools / "zipalign.exe", "-f", "4", unsigned, aligned)
+        signing_key = PAIRING / "tablet.p12"
+        password = PAIRING / "firma.txt"
+        debug_signing = not (signing_key.is_file() and password.is_file())
+        if debug_signing:
+            print("AVISO: no se encontró la clave de firma en el perfil local. "
+                  "Se firma con una clave de depuración temporal. NO APTO PARA TIENDA.", file=sys.stderr)
+            signing_key = stage / "depuracion.p12"
+            password = stage / "depuracion.txt"
+            password.write_text(secrets.token_hex(24), encoding="ascii")
+            run(jdk / "bin/keytool.exe", "-genkeypair", "-keystore", signing_key, "-storetype", "PKCS12",
+                "-storepass:file", password, "-alias", "testario", "-keyalg", "RSA", "-keysize", "2048",
+                "-validity", "10000", "-dname", "CN=Testario")
+        target = stage / "signed.apk"
+        run(build_tools / "apksigner.bat", "sign", "--ks", signing_key, "--ks-pass", f"file:{password}",
+            "--out", target, aligned)
+        run(build_tools / "apksigner.bat", "verify", target)
+        PUBLIC_APK.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(target, PUBLIC_APK)
+    size_mb = PUBLIC_APK.stat().st_size / 1_000_000
+    print(PUBLIC_APK)
+    print(f"Paquete: {package}  versión: {version_name} ({version_code})  origen: {source_dir}")
+    print(f"Tamaño: {size_mb:.1f} MB")
+    if size_mb > MAX_PUBLIC_APK_MB:
+        print("Aviso: supera los 200 MB del módulo base de un AAB de Play. "
+              "Para Play usa asset packs o descarga diferida; el APK directo no tiene ese límite.")
+    bundletool_search = sdk / "cmdline-tools"
+    has_bundletool = shutil.which("bundletool") is not None or (
+        bundletool_search.is_dir() and any(bundletool_search.glob("**/bundletool*")))
+    if not has_bundletool:
+        print("AAB no generado aquí: bundletool no está en este SDK. "
+              "Pasos exactos en ESTUDIO.md («Publicación pública (Android)»).")
+    return PUBLIC_APK
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", help="IP privada actual del PC. Se usa junto al descubrimiento automático.")
     parser.add_argument("--configurar", action="store_true", help="Prepara la conexión Wi-Fi sin compilar la APK.")
     parser.add_argument("--verificar-webview", action="store_true", help="Genera una compilación con depuración para pruebas USB.")
+    parser.add_argument("--publico", action="store_true", help="Compila la variante pública (biblioteca empotrada, sin servidor privado).")
+    parser.add_argument("--url-actualizaciones", default="", help="URL HTTPS pública del manifiesto de actualizaciones (opcional).")
+    parser.add_argument("--version-name", default="1.0.0", help="Nombre de versión público (defecto: 1.0.0).")
+    parser.add_argument("--version-code", type=int, default=21, help="Código de versión público, mayor que 20 (defecto: 21).")
+    parser.add_argument("--paquete", default=PUBLIC_PACKAGE, help="Paquete público (defecto: es.testario.app).")
+    parser.add_argument("--origen", type=Path, help="Directorio web público (defecto: publicacion/web si existe, si no app/).")
     args = parser.parse_args()
-    if args.configurar:
+    if args.publico:
+        if args.configurar or args.host or args.verificar_webview:
+            parser.error("--publico no admite --configurar, --host ni --verificar-webview.")
+        try:
+            validate_public_package(args.paquete)
+            validate_update_url(args.url_actualizaciones)
+            if args.version_code <= 20:
+                raise ValueError("El código de versión público debe ser mayor que 20.")
+            build_public(package=args.paquete, version_name=args.version_name,
+                         version_code=args.version_code, update_url=args.url_actualizaciones,
+                         origin=args.origen)
+        except ValueError as failure:
+            parser.error(str(failure))
+    elif args.paquete != PUBLIC_PACKAGE or args.url_actualizaciones or args.origen is not None:
+        parser.error("--paquete, --url-actualizaciones y --origen solo valen con --publico.")
+    elif args.configurar:
         prepare_pairing()
     else:
         if not args.host or not private_address(args.host):

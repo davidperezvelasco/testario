@@ -143,7 +143,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes y legacy", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v17/);
+  assert.match(sw, /opofuente-estudio-shell-v18/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];
@@ -157,7 +157,7 @@ test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes y legacy",
   };
   globalThis.caches = {
     keys: async () => ["opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9",
-      "opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
+      "opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
     delete: async name => { deleted.push(name); },
     open: async () => { throw Error("no usado en activate"); },
     match: async () => undefined,
@@ -168,7 +168,7 @@ test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes y legacy",
   handlers.activate({ waitUntil: promise => { waited = promise; } });
   await waited;
   assert.equal(claimed, true);
-  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9"]);
+  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9"]);
 });
 
 test("U8 SW v12: indice.json sirve la copia y revalida en segundo plano", async () => {

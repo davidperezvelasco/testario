@@ -51,7 +51,7 @@ test("extras U4 E: simulacro en curso con tokens, hoja y selección sin solo col
   assert.match(css, /#clock\.elapsed\.urgent/);
   // La elegida se reconoce sin color: anillo doble, letra llena y marca.
   assert.match(css, /\.option\.selected \{[^}]*box-shadow: inset 0 0 0 2px var\(--of-brand\)/);
-  assert.match(css, /\.option\.selected::after \{[^}]*content: "✓"/);
+  assert.match(css, /\.option\.selected::after \{[^}]*mask:/);
   // Hoja: respondida (anillo + barra), actual (contorno) y blanco se
   // distinguen por forma; con scroll propio, sin tapar la entrega.
   assert.match(css, /\.number-grid \{[^}]*max-height:/);

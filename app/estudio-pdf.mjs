@@ -79,7 +79,7 @@ class StudyPdf extends HTMLElement {
         <button type="button" data-text-mode>Leer texto</button>
         <button type="button" data-expand hidden>Ampliar visor</button>
       </div></details>
-      <button type="button" data-close aria-label="Cerrar PDF" title="Cerrar PDF">×</button>
+      <button type="button" data-close aria-label="Cerrar PDF" title="Cerrar PDF"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
     </form><section class="pdf-find" aria-label="Buscar en el PDF" hidden>
       <form class="pdf-controls" role="search">
         <input type="search" name="term" aria-label="Buscar palabra o frase en el PDF" minlength="2" maxlength="120" required>

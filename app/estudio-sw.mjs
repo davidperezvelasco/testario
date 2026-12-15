@@ -1,11 +1,11 @@
-const SHELL_CACHE = "opofuente-estudio-shell-v17";
+const SHELL_CACHE = "opofuente-estudio-shell-v18";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const LEGACY_CACHE = "opofuente-estudio-v1";
 const BASE = self.registration.scope;
 const SHELL = [
-  "estudio.html", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-pdf.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
-  "estudio-tema.mjs", "estudio-tema-vista.mjs", "estudio-descargas.mjs", "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-512.png",
+  "estudio.html", "legal.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-pdf.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
+  "estudio-tema.mjs", "estudio-tema-vista.mjs", "estudio-descargas.mjs", "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-512.png", "estudio-icon-maskable-192.png", "estudio-icon-maskable-512.png",
   "vendor/ts-fsrs.mjs", "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs",
 ];
 const MANIFEST = "estudio-datos/indice.json";
@@ -129,7 +129,7 @@ function packAssets(pack, manifest, withPdfs) {
   if (withPdfs && pdfBase) for (const pdf of pack.pdfs) {
     if (!PDF.test(pdf.path) || !/^[a-f0-9]+$/i.test(pdf.version)) throw Error("Ruta de PDF inválida.");
     const url = new URL(pdf.path, pdfBase);
-    if (url.origin !== self.location.origin) throw Error("El PDF tiene que pertenecer a la academia.");
+    if (url.origin !== self.location.origin) throw Error("El PDF tiene que pertenecer a la aplicación.");
     url.searchParams.set("v", pdf.version);
     assets.push({ url: url.href, bytes: pdf.bytes });
   }

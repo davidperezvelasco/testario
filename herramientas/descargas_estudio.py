@@ -11,7 +11,8 @@ from recorrido_estudio import build_routes, pdf_section_headings
 FIGURE = re.compile(r"\]\(figuras/([A-Za-z0-9._-]+)\)")
 
 
-def build_downloads(root, chunk, directory, questions, cases, open_cases, theory):
+def build_downloads(root, chunk, directory, questions, cases, open_cases, theory, out_dir=None, limpiar=None):
+    datos = out_dir or (root / "app" / "estudio-datos")
     topics = defaultdict(list)
     pdf_topics = {item[key]: item for item in directory["pdfTopics"] for key in ("id", "studyTopic")}
     bank = {}
@@ -42,23 +43,25 @@ def build_downloads(root, chunk, directory, questions, cases, open_cases, theory
     figures = set(directory["figureFiles"])
 
     def add(identifier, kind, title, payload, rows, group=None, docs=(), *, block=None, collection=None):
+        if limpiar is not None:
+            payload = limpiar(payload)
         keys = {q.get("theory") for q in rows}
         basename = f"descarga-{identifier}"
         payload["theory"] = {key: theory[key] for key in sorted(keys - {None}) if key in theory}
         file = chunk(basename, payload)
         referenced = sorted(set(FIGURE.findall(json.dumps(payload, ensure_ascii=False))) & figures)
-        files = {f"estudio-datos/{file}": (root / "app" / "estudio-datos" / file).stat().st_size}
+        files = {f"estudio-datos/{file}": (datos / file).stat().st_size}
         if kind == "tema" and directory.get("examenesFile"):
             exams_file = directory["examenesFile"]
-            files[f"estudio-datos/{exams_file}"] = (root / "app" / "estudio-datos" / exams_file).stat().st_size
+            files[f"estudio-datos/{exams_file}"] = (datos / exams_file).stat().st_size
         for name in referenced:
-            files[f"estudio-datos/figuras/{name}"] = (root / "app" / "estudio-datos" / "figuras" / name).stat().st_size
+            files[f"estudio-datos/figuras/{name}"] = (datos / "figuras" / name).stat().st_size
         if collection:
-            path = root / "app" / "estudio-datos" / collection["file"]
+            path = datos / collection["file"]
             files[f"estudio-datos/{path.name}"] = path.stat().st_size
             extra_figures = sorted(set(FIGURE.findall(path.read_text(encoding="utf-8"))) & figures)
             for name in extra_figures:
-                files[f"estudio-datos/figuras/{name}"] = (root / "app" / "estudio-datos" / "figuras" / name).stat().st_size
+                files[f"estudio-datos/figuras/{name}"] = (datos / "figuras" / name).stat().st_size
         pdfs = [{"path": doc["pdf"], "version": doc["version"],
                  "bytes": (root / "biblioteca" / doc["pdf"]).stat().st_size} for doc in docs]
         downloads.append({"id": identifier, "kind": kind, "title": title, "count": len(rows),

@@ -223,8 +223,10 @@ body[data-sesion="examen"] .option.selected .letter,
 .of .question-workspace:has(#clock) .option.selected .letter { background: var(--of-brand); color: var(--of-onbrand); }
 body[data-sesion="examen"] .option.selected::after,
 .of .question-workspace:has(#clock) .option.selected::after {
-  content: "✓"; position: absolute; inset-inline-end: 12px; top: 50%; translate: 0 -50%;
-  color: var(--of-brand); font-weight: 750;
+  content: ""; position: absolute; inset-inline-end: 12px; top: 50%; translate: 0 -50%;
+  width: 18px; height: 18px; background: var(--of-brand);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 4 4L19 6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 4 4L19 6'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 /* La hoja queda en flujo y con scroll propio: ningún número tapa el
    reloj ni la barra de entrega (fija, por encima con z-index 3). */
@@ -335,9 +337,10 @@ body[data-sesion="examen"] .option.selected::after,
 .of .of-extras .question-list > button small { display: block; margin-top: 3px; color: var(--of-sub); font-size: .92rem; }
 .of .of-extras .question-list > button.is-solved { border-color: var(--of-brand); }
 .of .of-extras .question-list > button.is-solved::after {
-  content: "✓"; position: absolute; top: 14px; right: 14px;
-  display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
-  background: var(--of-brand); color: var(--of-onbrand); font: 700 .9rem var(--of-ui);
+  content: ""; position: absolute; top: 14px; right: 14px;
+  width: 24px; height: 24px; background: var(--of-brand);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 4 4L19 6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 4 4L19 6'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 .of .of-extras .case-workspace { display: grid; gap: var(--of-s4); align-items: start; }
 .of .of-extras .case-workspace .reading { margin-top: var(--of-s3); }
@@ -505,7 +508,6 @@ body[data-sesion="examen"] .option.selected::after,
 .of .of-extras .download-row h3 { font-size: 1.02rem; line-height: 1.35; }
 .of .of-extras .download-row p { margin-top: 3px; font-size: .92rem; }
 .of .of-extras .download-row .ready-pack { color: var(--of-brand); font-weight: 700; }
-.of .of-extras .download-row.is-saved .ready-pack::before { content: "✓ "; }
 /* Guardado ya lleva texto («Listo sin conexión»); el disponible lo
    nombra también, en texto y en ambos temas (pide el plan P2). Si C lo
    pone en el marcado, basta retirar este pseudo-elemento. */

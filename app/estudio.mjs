@@ -416,7 +416,7 @@ const countOptions = (numbers, selected = numbers[0]) => numbers.map(n =>
 
 function keyTag(exam) {
   return exam.keyStatus === "definitiva" ? " · plantilla definitiva del tribunal" :
-    exam.keyStatus === "provisional" ? " · plantilla provisional" :
+    exam.keyStatus === "provisional" ? " · plantilla por confirmar" :
     exam.keyStatus === "fuente" ? (exam.keyOrigin === "editorial" ? " · solucionario editorial" : " · clave cotejada con el tribunal") :
     exam.keyStatus === "propuesta" ? " · solución propuesta (no es plantilla)" : "";
 }
@@ -494,10 +494,10 @@ function examArchive(form) {
             .filter(Boolean).map(esc).join(" · ")}</p>
         <div class="archive-links">
           ${external(exam.sourceUrl, exam.sourceUrl === exam.keyUrl
-            ? (exam.keyStatus === "provisional" ? "Cuadernillo con respuestas provisionales" : "Cuadernillo con respuestas")
+            ? (exam.keyStatus === "provisional" ? "Cuadernillo con respuestas por confirmar" : "Cuadernillo con respuestas")
             : "Cuadernillo o fuente")}
           ${exam.sourceUrl === exam.keyUrl ? "" : external(exam.keyUrl, exam.keyOrigin === "editorial" ? "Referencia de las respuestas" :
-            exam.keyStatus === "provisional" ? "Plantilla provisional" : "Plantilla")}
+            exam.keyStatus === "provisional" ? "Plantilla por confirmar" : "Plantilla")}
           ${external(exam.decisionUrl, "Resolución posterior")}
         </div></div>
         <div class="archive-actions">
@@ -636,7 +636,7 @@ function studySetup() {
     const coverage = questionCoverage(selected, questionPdfTopic, sectionForQuestion);
     get("available-count").textContent = `${number.format(remaining)} ${queue.value === "new" ? "nuevas" : "disponibles"}`;
     get("bank-coverage").textContent = coverage.total ?
-      `${number.format(coverage.pdf)} de ${number.format(coverage.total)} preguntas tienen PDF del tema · ${number.format(coverage.linked)} con apartado enlazado · ${number.format(coverage.suggested)} con salto sugerido` : "";
+      `${number.format(coverage.pdf)} de ${number.format(coverage.total)} preguntas tienen temario en PDF · ${number.format(coverage.linked)} con apartado concreto · ${number.format(coverage.suggested)} con página orientativa` : "";
     get("study-start").disabled = !remaining;
   }
   function updateFilters() {
@@ -1281,7 +1281,7 @@ function openReader(entry, start = "") {
     const show = () => {
       const index = Number(selection.value);
       const chapter = chapters[index];
-      page.innerHTML = `${entry.review ? `<p class="review-note">Texto en revisión (candidato): pendiente de cotejo; puede contener errores de OCR.</p>` : ""}<h3>${esc(chapter.title)}</h3><div class="reader-copy">${readingText(chapter.text)}</div>`;
+      page.innerHTML = `${entry.review ? `<p class="review-note">Texto pendiente de revisión final; puede contener errores de transcripción.</p>` : ""}<h3>${esc(chapter.title)}</h3><div class="reader-copy">${readingText(chapter.text)}</div>`;
       page.scrollTop = 0;
       if (previous) previous.disabled = index === 0;
       if (next) next.disabled = index === chapters.length - 1;
@@ -1318,7 +1318,7 @@ function topicSheet(entry, materials, table, info, id) {
   const source = entry.url?.startsWith("https://")
     ? `<a class="source" href="${esc(entry.url)}" rel="noopener" target="_blank">${esc(entry.source)}</a>`
     : `<small class="source">${esc(entry.source)}</small>`;
-  const badge = materials.status ? `<span class="topic-badge ${materials.status === "cotejado" ? "ok" : "review"}">${materials.status === "cotejado" ? "Cotejado" : "En revisión"}</span>` : "";
+  const badge = materials.status ? `<span class="topic-badge ${materials.status === "cotejado" ? "ok" : "review"}">${materials.status === "cotejado" ? "Contenido revisado" : "Contenido en ampliación"}</span>` : "";
   return `<div class="topic-heading">
     <h2>${esc(entry.title)} ${badge}</h2>
     ${entry.program ? `<p class="muted">${esc(entry.program)}</p>` : ""}
@@ -1328,7 +1328,7 @@ function topicSheet(entry, materials, table, info, id) {
     ${tabs.length ? `<div class="topic-tabs" aria-label="Material del tema">${tabs.map(([key, label]) =>
       `<button type="button" class="quiet" data-topic-view="${key}" aria-pressed="false">${label}</button>`).join("")}</div>
       <div id="topic-content" class="topic-content"></div>` :
-      `<p class="muted">${id.startsWith("cyl-") ? "Epígrafe del programa oficial. Desarrollo pendiente." : "Material en revisión."}</p>`}`;
+      `<p class="muted">${id.startsWith("cyl-") ? "Epígrafe del programa oficial. Desarrollo pendiente." : "Contenido en ampliación."}</p>`}`;
 }
 
 function hydrateTopicSheet(entry, materials, table, info, id) {
@@ -1340,19 +1340,19 @@ function hydrateTopicSheet(entry, materials, table, info, id) {
       const pending = materials.pending ?? [];
       const sources = materials.sourcesDetail ?? [];
       const doubts = materials.suspectPages ?? {};
-      return `${materials.reviewed === false ? `<p class="review-note">Texto en revisión (candidato): pendiente de cotejo; puede contener errores de OCR.</p>` : ""}
+      return `${materials.reviewed === false ? `<p class="review-note">Texto pendiente de revisión final; puede contener errores de transcripción.</p>` : ""}
         <p>${esc(teachingSections(content)[0]?.title ?? entry.title)}</p>
         <div class="actions">${button("Leer por apartados", "open-topic-reader")}${materials.hasCase ? button("Abrir caso práctico", "open-topic-case") : ""}</div>
         <small class="source">${esc(long?.source ?? entry.source)}${materials.updated ? ` · actualizado ${esc(materials.updated)}` : ""}</small>
         ${doubts.count ? `<details class="topic-sources suspect-pages"><summary>Páginas por verificar (${number.format(doubts.count)})</summary>
           <p class="muted">${Object.entries(doubts.byConfidence ?? {}).map(([key, value]) => `${esc(key)}: ${number.format(value)}`).join(" · ")}</p>
           ${(doubts.sample ?? []).length ? `<ul>${doubts.sample.map(page => `<li>${esc(page)}</li>`).join("")}</ul>` : ""}</details>` : ""}
-        ${materials.cotejo ? `<small class="source">Cotejo: ${number.format(materials.cotejo.checks)} comprobaciones en ${number.format(materials.cotejo.pages)} páginas${materials.coverage ? ` · cobertura ${esc(materials.coverage)}` : ""}</small>` : ""}
+        ${materials.cotejo ? `<small class="source">Revisión editorial: ${number.format(materials.cotejo.checks)} comprobaciones en ${number.format(materials.cotejo.pages)} páginas${materials.coverage ? ` · cobertura ${esc(materials.coverage)}` : ""}</small>` : ""}
         ${sources.length ? `<details class="topic-sources"><summary>Fuentes y páginas (${sources.length})</summary>
           <ul>${sources.map(item => `<li>${esc(item.label)}${item.pages ? ` · págs. ${esc(item.pages)}` : ""}${item.count ? ` (${number.format(item.count)} págs.)` : ""}${item.url ? ` · <a href="${esc(item.url)}" target="_blank" rel="noopener">fuente oficial</a>` : ""}</li>`).join("")}</ul></details>` : ""}
         ${(materials.officialSources ?? []).length ? `<details class="topic-sources"><summary>Normativa y documentos oficiales (${materials.officialSources.length})</summary>
           <ul>${materials.officialSources.map(item => `<li>${esc(item.title)}${item.edition ? ` · ${esc(item.edition)}` : ""}${item.url ? ` · <a href="${esc(item.url)}" target="_blank" rel="noopener">abrir</a>` : ""}</li>`).join("")}</ul></details>` : ""}
-        ${pending.length ? `<div class="pending"><h4>Pendiente de completar</h4><ul>${pending.map(item => `<li>${esc(item)}</li>`).join("")}</ul></div>` : ""}`;
+        ${pending.length ? `<div class="pending"><h4>Próximas ampliaciones</h4><ul>${pending.map(item => `<li>${esc(item)}</li>`).join("")}</ul></div>` : ""}`;
     },
     resumen: () => `<article class="reading">${readingText(entry.summary)}</article>`,
     esquema: () => `<ul class="topic-outline">${entry.outline.map(item => `<li>${esc(item)}</li>`).join("")}</ul>`,
@@ -1651,9 +1651,9 @@ function priorityView() {
     "b1-t07": "Reglamento europeo de inteligencia artificial",
     "b1-t08": "Guías CCN-STIC de la serie 800",
     "b2-t02": "Videoconferencia",
-    "b2-t06": "Tema nuevo · IA, riesgos, inteligencia de negocio, OLTP y OLAP",
+    "b2-t06": "Inteligencia artificial, riesgos, inteligencia de negocio, OLTP y OLAP",
     "b3-t09": "Enfoques clásicos y ágiles e integración continua",
-    "b4-t03": "Computación en la nube y modelos de servicio",
+    "b4-t03": "Computación en la nube y servicios en la nube",
   };
   setMain("priorities", heading("Qué estudiar") + `<div class="of-extras">
     <section class="panel exam-roadmap" id="tai-roadmap">
@@ -1661,7 +1661,7 @@ function priorityView() {
       <p>Hasta 80 preguntas de temario y 20 del supuesto elegido. Cada parte vale 50 puntos y exige 25.
         El bloque II entra en ambos itinerarios. Practica tu itinerario y usa tandas de preguntas para localizar los artículos y excepciones del bloque I que te cuestan.</p>
       <div class="actions">
-        <button type="button" class="button primary" data-roadmap-topic="b2-t06">Practicar IA e inteligencia de negocio</button>
+        <button type="button" class="button primary" data-roadmap-topic="b2-t06">Practicar inteligencia artificial e inteligencia de negocio</button>
         <button type="button" class="button" data-roadmap-track="desarrollo">Supuestos II + III</button>
         <button type="button" class="button" data-roadmap-track="sistemas">Supuestos II + IV</button>
         ${external("https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-24839", "Convocatoria oficial")}
@@ -2217,7 +2217,7 @@ function questionPdfAction(q, beforeAnswer = false) {
   }
   const section = sectionForQuestion(q, topic);
   const label = beforeAnswer ? "Consultar apuntes" : "Temario del test";
-  const page = section?.suggested ? `p. ${section.page} sugerida` : section ? `p. ${section.page}` : "";
+  const page = section ? `p. ${section.page}` : "";
   return `<button type="button" class="button quiet answer-pdf" id="answer-pdf" aria-controls="question-pdf"
     aria-keyshortcuts="P" title="${esc(beforeAnswer ? topic.title : section?.label || section?.heading || topic.title)}">${page ? `${label} · ${page}` : label}</button>`;
 }
@@ -2229,7 +2229,7 @@ function questionCode(q, open = false) {
 
 function answerBody(q, choice, compact = false, context) {
   if (!gradable(q)) return '<section><h2>Plantilla pendiente</h2></section>';
-  const labels = { definitiva: "Clave definitiva del tribunal", provisional: "Clave provisional",
+  const labels = { definitiva: "Clave definitiva del tribunal", provisional: "Clave por confirmar",
     cotejada_fuente: "Clave cotejada con fuente", fuente: "Clave de la fuente", propuesta: "Respuesta propuesta",
     oficial_sin_etiqueta: "Evidencia heredada, sin plantilla", "sin verificar": "Clave sin verificar", oficial: "Clave oficial",
     practica: "Ejercicio de práctica", ampliacion: "Ampliación original del supuesto (no oficial)" };
@@ -2297,7 +2297,7 @@ function questionMeta(q, allowMarks) {
   const card = cards.get(q.id);
   const topic = questionPdfTopic(q);
   return `<div class="question-meta"><span>${esc(topic?.label || blockNames[q.b] || "Supuesto práctico")}</span>
-    ${allowMarks ? `<details class="mark-menu"><summary>Marcar${card?.doubt || card?.errata ? " · ✓" : ""}</summary><div class="marking">
+    ${allowMarks ? `<details class="mark-menu"><summary>Marcar${card?.doubt || card?.errata ? " · con aviso" : ""}</summary><div class="marking">
       <button type="button" class="quiet ${card?.doubt ? "marked" : ""}" id="doubt" aria-label="Marcar como duda" aria-pressed="${Boolean(card?.doubt)}">Duda</button>
       <button type="button" class="quiet ${card?.errata ? "marked" : ""}" id="report" aria-label="Marcar como errata" aria-pressed="${Boolean(card?.errata)}">Errata</button></div></details>` : ""}</div>`;
 }
@@ -2328,9 +2328,9 @@ function bindMarkers(q) {
       btn.classList.toggle("marked", card[field]);
       btn.setAttribute("aria-pressed", card[field]);
       const markMenu = btn.closest(".mark-menu");
-      if (markMenu) markMenu.querySelector("summary").textContent = card.doubt || card.errata ? "Marcar · ✓" : "Marcar";
+      if (markMenu) markMenu.querySelector("summary").textContent = card.doubt || card.errata ? "Marcar · con aviso" : "Marcar";
       const markLabel = get("mark-label");
-      if (markLabel) markLabel.textContent = card.doubt || card.errata ? "Marcar · ✓" : "Marcar";
+      if (markLabel) markLabel.textContent = card.doubt || card.errata ? "Marcar · con aviso" : "Marcar";
       notify(card[field] ? `${label} guardada.` : `${label} retirada.`);
     } catch (error) { notify(error.message); }
     finally { btn.disabled = false; }
@@ -2370,7 +2370,7 @@ function renderSession(focus = true, afterAnswer = false) {
   const questionMore = !exam && !reveal ? `<details class="session-more question-more" id="question-more">
       <summary aria-label="Más acciones de la pregunta"><span aria-hidden="true">⋯</span><span class="sr-only">Más acciones de la pregunta</span></summary>
       <div class="session-more-list">
-        <span class="session-more-label" id="mark-label">Marcar${markCard?.doubt || markCard?.errata ? " · ✓" : ""}</span>
+        <span class="session-more-label" id="mark-label">Marcar${markCard?.doubt || markCard?.errata ? " · con aviso" : ""}</span>
         <div class="marking session-more-marking">
           <button type="button" class="button quiet ${markCard?.doubt ? "marked" : ""}" id="doubt" aria-label="Marcar como duda" aria-pressed="${Boolean(markCard?.doubt)}">Duda</button>
           <button type="button" class="button quiet ${markCard?.errata ? "marked" : ""}" id="report" aria-label="Marcar como errata" aria-pressed="${Boolean(markCard?.errata)}">Errata</button>
@@ -3056,7 +3056,7 @@ function downloadsView() {
 
   if (!enableDownloads()) {
     loadedPacks = true;
-    area.innerHTML = '<p>Abre la academia mediante su dirección HTTPS para descargar en la tablet.</p>';
+    area.innerHTML = '<p>Abre Testario mediante su dirección HTTPS para descargar en la tablet.</p>';
     list.querySelectorAll('[data-pack-action="download"]').forEach(btn => { btn.disabled = true; });
     return;
   }
@@ -3165,7 +3165,6 @@ async function init() {
     updateDownloads(data);
     if (activeView === "home") home();
   }).catch(() => {});
-  if (location.hostname === "127.0.0.1" && location.pathname === "/app/estudio.html") get("legacy-link").hidden = false;
   session = await progress.activeExam();
   if (session?.paused) {
     pausedExam = session;

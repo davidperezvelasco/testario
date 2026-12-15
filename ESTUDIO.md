@@ -115,6 +115,81 @@ El generador `herramientas/completar_estudio.py` acepta `claude`, `codex` o `glm
 `--lotes`. Cada proveedor recibe un tramo reproducible y escribe en su propio JSON. El publicador
 contrasta las claves y vuelve a generar solo los fragmentos que cambiaron.
 
+## Publicación pública (web y Android)
+
+El build privado (`python -B herramientas/publicar_estudio.py`, sin opciones) no cambia: escribe en
+`app/estudio-datos/` con todas las fuentes, para uso privado. Para publicar fuera de casa se genera
+otra edición, filtrada por la política de fuentes de `herramientas/politica_publica.json`:
+
+```powershell
+python -B herramientas/publicar_estudio.py --publica
+python -B herramientas/empaquetar_web.py
+```
+
+El primer comando aplica la política y escribe solo en `publicacion/web/estudio-datos/` (carpeta
+gitignored, regenerable). El segundo copia a `publicacion/web/` los activos estáticos de `app/`
+(sin el `estudio-datos` privado), crea la redirección `index.html` y falla si queda algún rastro
+interno en los JSON públicos. La raíz `publicacion/web/` se sirve tal cual con cualquier servidor
+de archivos estáticos HTTPS. El índice público lleva `pdfBase: null`, sin `pdfCollection` y con las
+descargas sin PDF: los PDF de biblioteca no forman parte de la edición pública.
+
+La política (`politica_publica.json`, configuración versionada, no datos) declara cada familia de
+fuente con su `licencia`/`estado` (`oficial_publico`, `licencia_abierta_con_atribucion`, `propio` o
+`terceros_sin_licencia_clara`) y su `publicar_en_build_publico`. Se resuelve por prefijo de id, de
+`exam`, campo `proof`, `collectionAuthor` y textos de `f`/`title`/`category`/`caseSource`/
+`provenance`, en el orden de la lista: las familias de terceros van antes que las genéricas, así que
+una pregunta `p-…` atribuida a una academia es de esa academia aunque su `proof` sea «oficial». Por
+defecto entran las administraciones (GSI, TAI, CyL, organismos), las normas oficiales, la práctica
+propia y la colección de Haddouche con atribución. Quedan fuera Telegram, Drive/preparatai, ADAMS
+(sup3/sup4 incluidos), AcidClawX, Astrocuestion, Pastilla, preparador, rest28 y el resto histórico
+sin licencia acreditada; también quedan fuera, en su ámbito, los anexos de temario con texto literal
+de terceros (`material-anexos-terceros`) y la colección de PDF de Telegram (`pdfCollection`). Cambiar
+una decisión es cambiar `publicar_en_build_publico` en ese JSON, sin tocar código. **Un prefijo o
+firma que no casa con ninguna familia hace fallar el build público** con un error que la lista: nada
+desconocido se publica en silencio. Los supuestos de Haddouche que en privado viven dentro de casos
+de Telegram se rescatan en público con su id de autor (sin `previousId`).
+
+En el build público se retiran además los rastros internos de los campos visibles: rutas
+`datos/…`, `informes/…` o `entrada/<ruta>`, lotes internos, `previousId`/`previousCaseId`/
+`previousChoices`, `provenance` de los supuestos abiertos, URLs del repo privado de AcidClawX, el
+handle `@PERDIDO` y la coletilla «Plantilla de academia (espejo…)» (pasa a «Clave de referencia»).
+La terminología legítima se conserva («entrada/salida», «una sola pastilla», `C:\Windows\…` de
+ejemplo). Las claves no cambian: `keyState` se conserva tal cual y, cuando es `provisional`, se añade
+el campo neutro `keyStateLabel: "Clave por confirmar"` para que la interfaz lo muestre si está.
+
+**Contrato de créditos.** La página de créditos debe leer `estudio-datos/creditos.json` (el índice
+lleva `creditosFile: "creditos.json"`). Forma del JSON:
+
+```json
+{
+  "version": 1,
+  "atribuciones": [
+    {"familia": "haddouche", "autor": "Ismail Haddouche Rhali",
+     "repo": "https://github.com/ismailhaddouche/TAI_OEP_2026",
+     "licencia_repo": "MIT", "licencia_casos": "CC BY-NC-SA 4.0",
+     "licencia_casos_url": "https://creativecommons.org/licenses/by-nc-sa/4.0/deed.es",
+     "ambito": "…", "licencia_repo_texto": "MIT License\n\nCopyright…"}
+  ],
+  "familias_publicadas": ["haddouche", "oficial-tai", "…"]
+}
+```
+
+`atribuciones` solo trae las familias publicables que de verdad entraron en esta edición;
+`familias_publicadas` es su lista de ids. Las cifras de cada modo están en
+`publicacion/web/cobertura-publica.json` (`counts` y desglose por familia en `familias`) y en
+`counts` del `indice.json` público. La comprobación automática es
+`python -B -X utf8 -m pytest -q herramientas/test_publica.py -p no:cacheprovider`
+(sin build público previo, sus test de integración se omiten).
+
+Primera medición con esta política (build privado entre paréntesis): 13.243 preguntas en bloques
+(26.540), 11.108 con clave (21.516), 66 supuestos de test con 1.354 preguntas con clave (117 y
+3.049) y 66 supuestos abiertos (77). Por familia quedan, entre otras, GSI 4.235, genéricas oficiales
+`p-` 2.778, C1 2.303, organismos 1.316, Haddouche 1.107, TAI 850, Cyl 299, normas 270, práctica
+propia 85 e histórico sin acreditar 66 (este último, fuera). Los 287 temas del índice se mantienen
+en ambos modos, y los 128 temas con preguntas con clave son los mismos: lo que sale son las copias
+de terceros, no cobertura nueva. El detalle completo por familia queda en
+`cobertura-publica.json` de cada generación.
+
 ## Servidor privado
 
 `publicacion/opofuente-estudio.zip` contiene los archivos web, figuras, bancos y los PDF para
@@ -128,3 +203,100 @@ tailscale serve --bg 8080
 
 Al instalar una versión posterior, copia primero los fragmentos con nombre hash y después el
 índice. El acceso offline utiliza HTTPS en el servidor o localhost durante el uso local.
+
+## Android público: compilación y tiendas
+
+La variante pública es una aplicación distinta de la privada: paquete `es.testario.app`,
+etiqueta **Testario**, biblioteca empotrada en los `assets` y funcionamiento sin conexión.
+Se compila sin servidor de casa, sin direcciones privadas y sin la sincronización por Wi-Fi
+de la APK privada, que sigue compilando igual con sus opciones actuales (`--host`,
+`--configurar`).
+
+```powershell
+$env:ANDROID_HOME = 'C:/Users/David/AppData/Local/Android/Sdk'
+$env:JAVA_HOME = 'C:/Program Files/Java/jdk-17'
+python -B -X utf8 herramientas/compilar_tablet.py --publico
+python -B -X utf8 herramientas/compilar_tablet.py --publico `
+  --url-actualizaciones https://actualizaciones.example.org/testario/manifest.json `
+  --version-name 1.0.0 --version-code 21 --paquete es.testario.app
+```
+
+El resultado va a `publicacion/testario-publico.apk` (nunca pisa
+`publicacion/opofuente-tablet.apk`). El origen web es `--origen` si se indica; por defecto
+`publicacion/web/` si existe con `estudio.html` y `estudio-datos/indice.json`, y en su
+defecto `app/`. Opciones: `--url-actualizaciones`, `--version-name` (defecto `1.0.0`),
+`--version-code` (defecto `21`, debe ser mayor que 20), `--paquete`
+(defecto `es.testario.app`, distinto del privado para poder coexistir) y `--origen`.
+`targetSdkVersion` es 35, con iconos adaptativos (`ic_launcher`/`ic_launcher_round`).
+
+Permisos: sin URL de actualizaciones la APK no pide ningún permiso y no hace red. Con URL
+lleva solo `INTERNET` y `ACCESS_NETWORK_STATE` (este último únicamente para comprobar que
+la red es Wi-Fi sin coste). En ambos casos: `usesCleartextTraffic=false`,
+`allowBackup=false`, configuración de seguridad de red sin texto claro.
+
+Seguridad de la WebView: `setAllowFileAccess(false)`, contenido `file://` y contenido de
+proveedores bloqueados, mezcla de contenido bloqueada
+(`MIXED_CONTENT_NEVER_ALLOW`), sin interfaz JavaScript para Java, y ninguna navegación
+exterior salvo enlaces `https` explícitos, que se abren con `ACTION_VIEW` en el navegador.
+Todo lo demás se sirve desde los `assets` empotrados mediante la interceptación de
+peticiones al origen `appassets.androidplatform.net` (equivalente manual a configurar
+`WebViewAssetLoader`, sin añadir dependencias). El origen incrustado se comprueba antes de
+servir cada recurso y las rutas con `..` se rechazan.
+
+Actualizaciones de la biblioteca (solo si el build lleva `--url-actualizaciones`): al
+abrir la app, solo con Wi-Fi sin coste y como máximo una vez cada cinco minutos, descarga
+el manifiesto JSON de esa URL con la verificación TLS normal del sistema (sin verificadores
+propios ni redirecciones). El manifiesto es
+`{"version": "...", "zipUrl": "https://…", "sha256": "<64 hex>", "size": 123}`. Límites:
+manifiesto de 64 KiB, biblioteca de 320 MB máximo, descarga por bloques con huella SHA-256
+y tamaño comprobados, ZIP válido con `estudio-datos/indice.json`, guardado atómico tras
+comprobarlo y hasta tres intentos con espera de 1 y 2 segundos. La edición empotrada sigue
+sirviendo hasta que la nueva está verificada. Sin URL no hay red. Pendiente de decidir:
+dónde se aloja el manifiesto y con qué frecuencia se publica (en esta pasada no hay
+interruptor en pantalla: Wi-Fi sin coste o nada).
+
+Firma: el script busca la clave local del perfil de Windows
+(`%LOCALAPPDATA%\Opofuente\tablet\tablet.p12` con su contraseña en un fichero aparte, nunca
+en el repo) y firma con ella si existe. Si no existe, firma con una clave de depuración
+temporal y avisa en grande: **no apto para tienda** (cada compilación saldría con otra
+firma). Para publicar hay que generar y guardar fuera del repo una clave de subida para
+Play y activar la firma de aplicaciones de Play; es una decisión de titularidad y copia de
+seguridad de David.
+
+AAB para Google Play: en este SDK (build-tools 35.0.0) no hay `bundletool`, así que aquí
+solo se genera el APK y **no** un `.aab` fingido. Pasos exactos para el AAB: crear un
+módulo Gradle de aplicación con `applicationId "es.testario.app"`, `compileSdk 35`,
+`minSdk 26`, `targetSdk 35` y el mismo `versionCode`/`versionName`; apuntar los `assets`
+a la carpeta web pública generada; declarar la clave de subida en `signingConfigs` leyendo
+el keystore y su contraseña desde fuera del repo; y ejecutar
+`.\gradlew.bat bundleRelease`. El `.aab` resultante va a
+`app/build/outputs/bundle/release/`. Ese mismo módulo es la vía para asset packs si el
+tamaño supera el módulo base.
+
+Tamaño: `app/estudio-datos` ocupa unos 161 MB sin comprimir, pero el JSON se comprime
+muy bien: con `app/` como origen de prueba el APK resultante mide 44,2 MB, así que cabe
+en el módulo base de 200 MB de un AAB de Play. El script imprime el tamaño de cada
+compilación. Si el origen público final crece (por ejemplo con PDF), habrá que vigilar
+ese límite de 200 MB. Para adelgazar: no empotrar
+los PDF (la web pública sin PDF ya trabaja con `pdfBase` nulo), comprimir las figuras a
+WebP, deduplicar fragmentos y, si aun así no basta, mover `estudio-datos` a un asset pack
+entregado al instalar o bajo demanda (en ese caso la lectura desde `AssetPackManager`
+sustituye a `assets`) o descargar los bloques por necesidad.
+
+Checklist de ficha de Google Play: nombre **Testario**; descripción breve sin jerga, por
+ejemplo: «Tests y temario para oposiciones de Técnico Auxiliar de Informática y de
+Soporte Informático de Castilla y León, con explicaciones y repaso de fallos. Funciona sin
+conexión.»; categoría Educación; sin anuncios; público objetivo y clasificación de
+contenido por cuestionario (aplicación educativa, sin violencia, apuestas ni compras);
+seguridad de los datos: «no se recogen datos» (sin cuentas, sin analítica y sin
+publicidad; el progreso queda en el dispositivo); política de privacidad con la URL de la
+página legal de la app (decisión y publicación pendientes); correo de contacto, capturas,
+icono de la ficha y textos de novedades (pendientes). Para APK directo o F-Droid: publicar
+el mismo `testario-publico.apk` con su huella pública, conservar la misma clave de firma
+entre versiones y, para F-Droid, aportar además la receta de compilación reproducible
+(pendiente: hoy la compilación no se anuncia reproducible).
+
+Decisiones pendientes de David: URL pública de actualizaciones y su alojamiento, si la
+comprobación debe ser solo Wi-Fi sin coste o con interruptor en pantalla, cuenta de Play y
+titularidad/copia de la clave de firma, URL de la política de privacidad, correo de
+contacto de la ficha y si el tamaño final pide asset packs o una versión web más ligera.

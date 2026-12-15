@@ -20,10 +20,15 @@ from programas import PROGRAMAS, cargar_programa, etiqueta_tema
 from importar_haddouche import import_collection
 from sugerir_paginas import suggest_pages
 from examenes_en_temario import examenes_en_temario
+from limpieza_publica import (limpiar_banco_publico, limpiar_casos_abiertos,
+                              quitar_fugas_visibles)
 
 ROOT = Path(__file__).resolve().parents[1]
 D = ROOT / "datos"
 OUT = ROOT / "app" / "estudio-datos"
+PUBLIC_OUT = ROOT / "publicacion" / "web" / "estudio-datos"
+POLITICA_PATH = ROOT / "herramientas" / "politica_publica.json"
+PUBLIC_MODE = False
 REPORT = ROOT / "informes" / "cobertura-estudio.json"
 LIMITE_CONTEXTO_BANCO = 5000
 
@@ -266,6 +271,243 @@ def key_state(proof, key_status):
     if proof == "oficial":
         return "oficial_sin_etiqueta"
     return "sin_verificar"
+
+
+def _norm_busqueda(value):
+    """Texto comparable para la politica publica: sin acentos, minusculas, guiones como espacios."""
+    text = unicodedata.normalize("NFKD", str(value or "").casefold())
+    text = "".join(ch for ch in text if not unicodedata.combining(ch))
+    return " ".join(text.replace("_", " ").replace("-", " ").split())
+
+
+def cargar_politica(path=POLITICA_PATH):
+    """Carga y valida herramientas/politica_publica.json; compila los patrones una vez."""
+    politica = json.loads(Path(path).read_text(encoding="utf-8"))
+    familias = politica.get("familias") or []
+    if not familias:
+        raise ValueError("La politica publica no declara familias.")
+    ids = set()
+    for familia in familias:
+        for campo in ("id", "licencia", "estado", "publicar_en_build_publico"):
+            if campo not in familia:
+                raise ValueError(f"Familia de la politica publica sin {campo}: {familia.get('id')}")
+        if familia["id"] in ids:
+            raise ValueError(f"Familia duplicada en la politica publica: {familia['id']}")
+        ids.add(familia["id"])
+        explicitas = familia.get("clausulas")
+        clausulas = explicitas or [familia]
+        compiladas = []
+        for clausula in clausulas:
+            compiladas.append({
+                **clausula,
+                # Sin clausulas explicitas, cualquier campo que case basta (OR);
+                # con clausulas explicitas, todos los campos de la clausula deben casar (AND).
+                "_modo": "and" if explicitas else "or",
+                "_patrones_texto": [re.compile(p) for p in clausula.get("patrones_texto") or []],
+                "_patrones_f": [re.compile(p) for p in clausula.get("patrones_f") or []],
+            })
+        familia["_clausulas"] = compiladas
+    return politica
+
+
+def _campos_item(item):
+    return {
+        "id": str(item.get("id") or ""),
+        "exam": str(item.get("exam") or ""),
+        "f": _norm_busqueda(item.get("f")),
+        "texto": _norm_busqueda(" ".join(str(item.get(k) or "") for k in
+                                         ("f", "title", "category", "caseSource", "provenance"))),
+        "proof": item.get("proof"),
+        "collectionAuthor": item.get("collectionAuthor"),
+    }
+
+
+def _clausula_casa(clausula, campos):
+    grupos = {}
+    if clausula.get("prefijos_id"):
+        grupos["prefijos_id"] = campos["id"].lower().startswith(
+            tuple(p.lower() for p in clausula["prefijos_id"]))
+    if clausula.get("ids_exactos"):
+        grupos["ids_exactos"] = campos["id"] in clausula["ids_exactos"]
+    if clausula.get("prefijos_exam"):
+        grupos["prefijos_exam"] = campos["exam"].lower().startswith(
+            tuple(p.lower() for p in clausula["prefijos_exam"]))
+    if clausula.get("exam_presente"):
+        grupos["exam_presente"] = bool(campos["exam"])
+    if clausula.get("collection_author"):
+        grupos["collection_author"] = campos["collectionAuthor"] in clausula["collection_author"]
+    if clausula.get("proofs"):
+        grupos["proofs"] = campos["proof"] in clausula["proofs"]
+    if clausula.get("_patrones_texto"):
+        grupos["patrones_texto"] = any(p.search(campos["texto"]) for p in clausula["_patrones_texto"])
+    if clausula.get("_patrones_f"):
+        grupos["patrones_f"] = any(p.search(campos["f"]) for p in clausula["_patrones_f"])
+    if not grupos:
+        return False
+    return any(grupos.values()) if clausula.get("_modo") == "or" else all(grupos.values())
+
+
+def familia_de(item, politica):
+    """Primera familia de la politica que casa con el item, o None si es desconocido."""
+    campos = _campos_item(item)
+    for familia in politica["familias"]:
+        if any(_clausula_casa(clausula, campos) for clausula in familia["_clausulas"]):
+            return familia
+    return None
+
+
+def firma_desconocida(item):
+    exam = str(item.get("exam") or "")
+    return (f"id={str(item.get('id') or '')[:40]} exam={exam[:40]} "
+            f"f={str(item.get('f') or item.get('title') or '')[:60]} proof={item.get('proof')} "
+            f"collectionAuthor={item.get('collectionAuthor')}")
+
+
+def familia_caso(case, politica):
+    """Familia de un supuesto: manda collectionAuthor si todas sus preguntas son de un autor."""
+    autores = {q.get("collectionAuthor") for q in case.get("questions") or [] if q.get("collectionAuthor")}
+    if len(autores) == 1:
+        for familia in politica["familias"]:
+            if familia["id"] in autores:
+                return familia
+    return familia_de(case, politica)
+
+
+_URL_PROHIBIDA = ("acidclawx",)
+
+
+def _limpiar_texto_publico(texto):
+    texto = re.sub(r"\(\s*@PERDIDO\s*\)", "", texto)
+    texto = texto.replace("@PERDIDO", "Ismail Haddouche Rhali")
+    texto = re.sub(r"Plantilla de academia\s*\(espejo[^)]*\)", "Clave de referencia", texto, flags=re.I)
+    texto = re.sub(r"Plantilla de academia[^,.;\n)]*", "Clave de referencia", texto, flags=re.I)
+    texto = re.sub(r"ADAMS, cuestionario[^.]*\.", "Cuestionario de referencia.", texto)
+    texto = re.sub(r"\(ADAMS, (p\. \d+)\)", r"(\1)", texto)
+    texto = texto.replace("Drive y Telegram · Síntesis de material cotejado",
+                          "Síntesis de material cotejado")
+    texto = re.sub(r"\b(?:datos|informes|borrar)/[^\s\"'<>]+", "", texto)
+    # Ojo: entrada/salida es terminologia legitima; solo se retira entrada/<ruta> interna.
+    texto = re.sub(r"\bentrada/(?!salida\b|internos\b)[^\s\"'<>]+", "", texto)
+    texto = re.sub(r"[A-Za-z]:\\[^\s\"'<>]*?(?:Opofuente|Proyectos)[^\s\"'<>]*", "", texto)
+    texto = re.sub(r"\s*\(lote\s+[^)]+\)", "", texto)
+    texto = re.sub(r"\blote\s+(?:bloque\d+y\d+|bloque\d+)\b", "", texto, flags=re.I)
+    texto = re.sub(r"\s+del lote\b", "", texto)
+    texto = re.sub(r"\s+en este lote\b", "", texto)
+    return texto
+
+
+def limpiar_publico(valor, campos_borrar, _campo=None):
+    """Copia recursiva sin rastros internos; anade keyStateLabel a las claves provisionales.
+
+    Las fugas cosméticas de limpieza_publica se aplican a toda cadena
+    visible EXCEPTO a e/x/w/context/o/code de las preguntas: entran en
+    las huellas al aplicar revisiones y opciones, y tocarlos aquí
+    descartaría explicaciones ya cotejadas (y las opciones no se tocan
+    nunca). Su limpieza va después, en limpiar_banco_publico (público).
+    """
+    if isinstance(valor, dict):
+        salida = {}
+        for clave, contenido in valor.items():
+            if clave in campos_borrar:
+                continue
+            if clave in ("sourceUrl", "keyUrl", "url", "decisionUrl") and isinstance(contenido, str) \
+                    and any(p in contenido.casefold() for p in _URL_PROHIBIDA):
+                continue
+            if clave == "links" and isinstance(contenido, list):
+                contenido = [e for e in contenido if not (isinstance(e, dict) and any(
+                    p in str(e.get("url") or "").casefold() for p in _URL_PROHIBIDA))]
+            limpio = limpiar_publico(contenido, campos_borrar, clave)
+            if clave == "proof" and isinstance(limpio, str) and \
+                    ("espejo" in limpio.casefold() or "plantilla de academia" in limpio.casefold()):
+                limpio = "fuente"
+            if clave == "fuente" and isinstance(limpio, str) and not limpio.strip():
+                continue
+            salida[clave] = limpio
+        if valor.get("keyState") == "provisional":
+            salida["keyStateLabel"] = "Clave por confirmar"
+        return salida
+    if isinstance(valor, list):
+        return [limpiar_publico(e, campos_borrar, _campo) for e in valor]
+    if isinstance(valor, str):
+        texto = _limpiar_texto_publico(valor)
+        if _campo not in ("e", "x", "w", "context", "o", "code"):
+            texto = quitar_fugas_visibles(texto)
+        return texto
+    return valor
+
+
+def aplicar_politica_publica(politica, questions, cases, topics, sections, concept_notes, materials):
+    """Filtra bancos y supuestos por familia, limpia rastros y devuelve el resumen por familia.
+
+    Falla con ValueError si aparece alguna firma sin familia en la politica.
+    """
+    campos_borrar = set(politica.get("campos_eliminados_en_publico") or []) | {"provenance"}
+    resumen = {"preguntas_por_familia": Counter(), "casos_por_familia": Counter(),
+               "preguntas_casos_por_familia": Counter()}
+    desconocidos = set()
+
+    def cuenta(contador, familia):
+        contador[familia["id"]] += 1
+
+    for bloque, filas in list(questions.items()):
+        conservadas = []
+        for q in filas:
+            familia = familia_de(q, politica)
+            if familia is None:
+                desconocidos.add(firma_desconocida(q))
+                continue
+            cuenta(resumen["preguntas_por_familia"], familia)
+            if familia["publicar_en_build_publico"]:
+                conservadas.append(limpiar_publico(q, campos_borrar))
+        questions[bloque] = conservadas
+    conservados = []
+    for case in cases:
+        familia = familia_caso(case, politica)
+        if familia is None:
+            desconocidos.add(firma_desconocida(case))
+            continue
+        cuenta(resumen["casos_por_familia"], familia)
+        if not familia["publicar_en_build_publico"]:
+            continue
+        preguntas = []
+        for q in case.get("questions") or []:
+            familia_q = familia_de(q, politica)
+            if familia_q is None:
+                desconocidos.add(firma_desconocida(q))
+                continue
+            cuenta(resumen["preguntas_casos_por_familia"], familia_q)
+            if not familia_q["publicar_en_build_publico"]:
+                continue
+            limpia = limpiar_publico(q, campos_borrar)
+            if q.get("previousId") and familia_q["id"] == "haddouche":
+                limpia["id"] = q["previousId"]
+            preguntas.append(limpia)
+        if not preguntas:
+            continue
+        limpio = limpiar_publico({**case, "questions": preguntas}, campos_borrar)
+        if case.get("previousCaseId") and familia["id"] == "haddouche":
+            limpio["id"] = case["previousCaseId"]
+        conservados.append(limpio)
+    if desconocidos:
+        raise ValueError("Firmas sin familia en herramientas/politica_publica.json "
+                         "(build publico abortado, nada desconocido se publica):\n"
+                         + "\n".join(sorted(desconocidos)[:80]))
+    cases[:] = conservados
+    for clave, entrada in list(topics.items()):
+        topics[clave] = limpiar_publico(entrada, campos_borrar)
+    for clave, filas in list(sections.items()):
+        sections[clave] = [limpiar_publico(f, campos_borrar) for f in filas]
+    for clave, entrada in list(concept_notes.items()):
+        concept_notes[clave] = limpiar_publico(entrada, campos_borrar)
+    familia_anexos = next((f for f in politica["familias"] if f["id"] == "material-anexos-terceros"), None)
+    for entradas in materials.values():
+        for clave, entrada in list(entradas.items()):
+            if familia_anexos is not None and not familia_anexos["publicar_en_build_publico"]:
+                entrada.pop("annexes", None)
+            if isinstance(entrada.get("suspectPages"), dict):
+                entrada["suspectPages"] = {k: v for k, v in entrada["suspectPages"].items() if k != "sample"}
+            entradas[clave] = limpiar_publico(entrada, campos_borrar)
+    return {k: dict(v) for k, v in resumen.items()}
 
 
 def signature(question):
@@ -720,6 +962,9 @@ def publish_case_figures(targets):
         return published[asset]
 
     def linked(match):
+        if PUBLIC_MODE:
+            # En publico no se copian imagenes del repo privado de AcidClawX.
+            return ""
         asset = (bank_assets / match[0].removeprefix("assets/")).resolve()
         if not asset.is_relative_to(bank_assets) or not asset.is_file():
             return match[0]
@@ -762,9 +1007,19 @@ def supplement_rows():
 
 
 def main():
+    global OUT, PUBLIC_MODE
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sin-publicar", action="store_true", help="actualiza la auditoría sin generar datos web")
+    parser.add_argument("--publica", action="store_true",
+                        help="aplica herramientas/politica_publica.json y escribe en publicacion/web/estudio-datos")
     args = parser.parse_args()
+    politica = cargar_politica() if args.publica else None
+    campos_borrar_publico = set()
+    resumen_publico = None
+    if args.publica:
+        PUBLIC_MODE = True
+        OUT = PUBLIC_OUT
+        campos_borrar_publico = set(politica.get("campos_eliminados_en_publico") or []) | {"provenance"}
     original = load(D / "preguntas.js")
     verified = {}
     for row in load(D / "estudio-ocr-cotejado.json"):
@@ -1131,7 +1386,7 @@ def main():
     corto = sorted(c["id"] for c in cases if 0 < len(c["questions"]) < 20)
     if corto:
         issues["supuestos_con_menos_de_20_preguntas"] = corto
-    if repo_report:
+    if repo_report and not args.publica:
         atomic_json(ROOT / "informes" / "aporte-haddouche.json", encode(repo_report))
         for tid, meta in repository["topics"].items():
             topic_counts[tid] += meta["count"]
@@ -1177,6 +1432,19 @@ def main():
                 rows.remove(q)
                 q["b"] = ficha["bloque"]
                 questions[q["b"]].append(q)
+    if args.publica:
+        resumen_publico = aplicar_politica_publica(politica, questions, cases, topics, sections,
+                                                   concept_notes, materials)
+        topic_counts.clear()
+        topic_counts.update(Counter(q["t"] for rows in questions.values() for q in rows
+                                    if "c" in q and q.get("t")))
+        exam_counts.clear()
+        exam_names.clear()
+        for rows in questions.values():
+            for q in rows:
+                if "c" in q and q.get("exam"):
+                    exam_counts[q["exam"]] += 1
+                    exam_names.setdefault(q["exam"], q.get("f") or q["exam"])
     test_rows = [q for rows in questions.values() for q in rows]
     case_rows = [q for case in cases for q in case["questions"]]
     if edits:
@@ -1193,6 +1461,10 @@ def main():
         for case in cases:
             for q in case["questions"]:
                 aplicar_opciones(q, motivos, case.get("context") or "")
+    if args.publica:
+        # Pasada cosmética segura (solo textos visibles; nunca c/o/id/proof):
+        # etiquetas, aperturas, negritas, viñetas, enlaces y fuga de letras.
+        limpiar_banco_publico(list(questions.values()), cases)
     previous_topics = [q.get("t") for q in test_rows]
     pdf_coverage, pdf_pending = asignar_pdf(test_rows, case_rows, catalogo_pdf, signature, normalize)
     suggest_pages(ROOT, catalogo_pdf, [*test_rows, *case_rows], normalize)
@@ -1224,8 +1496,9 @@ def main():
                                        "label": etiqueta_tema(pid, t),
                                        "title": t["epigrafe"][:160],
                                        "block": t.get("bloque")})
-    atomic_json(ROOT / "informes" / "cobertura-temario-preguntas.json",
-                encode({"resumen": pdf_coverage, "pendientes": pdf_pending}))
+    if not args.publica:
+        atomic_json(ROOT / "informes" / "cobertura-temario-preguntas.json",
+                    encode({"resumen": pdf_coverage, "pendientes": pdf_pending}))
     counts = {
         "origen": len(original), "altas_ocr": len(verified.keys() - canonical_ids), "altas_examen_cyl": exam_additions,
         "registros_ocr_cotejados": sum(q.get("proof") == "fuente" and not q.get("collectionAuthor")
@@ -1239,7 +1512,12 @@ def main():
         "con_temario": sum("theory" in q for rows in questions.values() for q in rows),
         "casos": len(cases), "preguntas_de_casos_con_clave": sum("c" in q for case in cases for q in case["questions"]),
     }
-    atomic_json(REPORT, encode({"counts": counts, "issues": dict(issues)}))
+    if args.publica:
+        atomic_json(ROOT / "publicacion" / "web" / "cobertura-publica.json",
+                    encode({"counts": counts, "resumen": pdf_coverage, "pendientes": pdf_pending,
+                            "familias": resumen_publico}))
+    else:
+        atomic_json(REPORT, encode({"counts": counts, "issues": dict(issues)}))
     print(json.dumps(counts, ensure_ascii=False))
     if args.sin_publicar:
         return
@@ -1261,17 +1539,29 @@ def main():
                     for question in (case.get("questions") or []) if question.get("e")]
             if not case.get("context") or (not rows and not case.get("guide")):
                 continue
-            open_cases.append({"id": case["id"], "title": case.get("title") or "Supuesto abierto",
-                               "context": case["context"], "questions": rows,
-                               "topic": case.get("topic"),
-                               **({"tipo": case["tipo"]} if case.get("tipo") else {}),
-                               **({"minutos": case["minutos"]} if case.get("minutos") else {}),
-                               "guide": [item for item in (case.get("guide") or []) if isinstance(item, str)],
-                               "sources": [{"label": item.get("label"), "url": item.get("url")}
-                                           for item in (case.get("sources") or [])
-                                           if str(item.get("url") or "").startswith("https://")],
-                               "provenance": case.get("provenance")})
+            abierta = {"id": case["id"], "title": case.get("title") or "Supuesto abierto",
+                       "context": case["context"], "questions": rows,
+                       "topic": case.get("topic"),
+                       **({"tipo": case["tipo"]} if case.get("tipo") else {}),
+                       **({"minutos": case["minutos"]} if case.get("minutos") else {}),
+                       "guide": [item for item in (case.get("guide") or []) if isinstance(item, str)],
+                       "sources": [{"label": item.get("label"), "url": item.get("url")}
+                                   for item in (case.get("sources") or [])
+                                   if str(item.get("url") or "").startswith("https://")],
+                       "provenance": case.get("provenance")}
+            if args.publica:
+                familia = familia_de({**abierta, "provenance": case.get("provenance")}, politica)
+                if familia is None:
+                    raise ValueError("Supuesto abierto sin familia en herramientas/politica_publica.json: "
+                                     + firma_desconocida({**case, "title": abierta["title"]}))
+                resumen_publico.setdefault("supuestos_abiertos_por_familia", Counter())[familia["id"]] += 1
+                if not familia["publicar_en_build_publico"]:
+                    continue
+                abierta = limpiar_publico(abierta, campos_borrar_publico)
+            open_cases.append(abierta)
     number_cases(cases, open_cases)
+    if args.publica:
+        limpiar_casos_abiertos(open_cases)
     figure_targets = [*cases, *open_cases, *(q for case in cases for q in case["questions"]),
                       *(q for rows in questions.values() for q in rows)]
     figure_files = sorted(set(publish_figures(figures) + publish_case_figures(figure_targets) + repository_figures))
@@ -1377,7 +1667,7 @@ def main():
         # El nombre empieza por «descarga-» porque el service worker solo admite en un paquete
         # los ficheros que siguen ese patrón (estudio-sw.mjs, CHUNK).
         "examenesFile": chunk("descarga-examenes-temario", examenes_temario) if examenes_temario else None,
-        "pdfCollection": coleccion_pdf(ROOT, load),
+        "pdfCollection": None if args.publica else coleccion_pdf(ROOT, load),
         "repositoryCollection": repository,
         "pdfBase": "../biblioteca/",
         "glossary": load(D / "estudio-glosario.json"),
@@ -1390,10 +1680,33 @@ def main():
         "figureFiles": figure_files,
     }
     directory["downloads"] = build_downloads(ROOT, chunk, directory, questions, cases, open_cases,
-                                             topics | concept_notes | {s["id"]: s for ss in sections.values() for s in ss})
+                                             topics | concept_notes | {s["id"]: s for ss in sections.values() for s in ss},
+                                             out_dir=OUT,
+                                             limpiar=(lambda v: limpiar_publico(v, campos_borrar_publico)) if args.publica else None)
+    if args.publica:
+        directory = limpiar_publico(directory, campos_borrar_publico)
+        directory.pop("pdfCollection", None)
+        directory["pdfBase"] = None
+        for pack in directory.get("downloads") or []:
+            pack["pdfs"] = []
+        publicables = {f["id"] for f in politica["familias"] if f["publicar_en_build_publico"]}
+        familias_conservadas = ({fid for fid, n in resumen_publico["preguntas_por_familia"].items() if n}
+                                | {fid for fid, c in resumen_publico["casos_por_familia"].items() if c}) & publicables
+        atribuciones = [{**a, "licencia_repo_texto": (repository or {}).get("license")}
+                        for a in politica.get("atribuciones") or []
+                        if a.get("familia") in familias_conservadas]
+        atomic_json(OUT / "creditos.json",
+                    encode({"version": 1, "atribuciones": atribuciones,
+                            "familias_publicadas": sorted(familias_conservadas)}))
+        directory["creditosFile"] = "creditos.json"
+        resumen_json = {k: (dict(v) if isinstance(v, Counter) else v) for k, v in resumen_publico.items()}
+        atomic_json(ROOT / "publicacion" / "web" / "cobertura-publica.json",
+                    encode({"counts": counts, "resumen": pdf_coverage, "pendientes": pdf_pending,
+                            "familias": resumen_json}))
+        print(json.dumps({"modo": "publico", "familias": resumen_json}, ensure_ascii=False))
     atomic_json(OUT / "indice.json", encode(directory))
     keep = {"indice.json", directory.get("caseFile"), directory.get("theoryFile"), directory.get("openFile"),
-            directory.get("examenesFile")}
+            directory.get("examenesFile"), directory.get("creditosFile")}
     keep.update(block.get("file") for block in directory.get("blocks") or [])
     keep.update((directory.get("materialFiles") or {}).values())
     keep.update(item["file"] for item in repository.get("topics", {}).values())
