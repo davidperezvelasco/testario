@@ -11,7 +11,6 @@ o una lista de casos. El esquema válido está en
 """
 
 import json
-import re
 import sys
 import unicodedata
 from pathlib import Path
@@ -24,10 +23,15 @@ BLOQUES_TEST = {"b1", "b2", "b3", "b4"}
 PUNTOS_POR_PREGUNTA_DESARROLLO = 10
 
 
-def normaliza(texto):
+def clave_opcion(texto):
+    """Forma para comparar opciones: sin tildes ni mayúsculas, espacios colapsados.
+
+    Conserva la puntuación y los signos (`<?php` ≠ `<php`, `0 0,12 * * *` ≠ `0 0-12 * * *`):
+    una opción solo se considera repetida si es igual texto a texto.
+    """
     plano = "".join(c for c in unicodedata.normalize("NFKD", texto.casefold())
                     if not unicodedata.combining(c))
-    return " ".join(re.findall(r"\w+", plano))
+    return " ".join(plano.split())
 
 
 def validar_pregunta(q, pid, temas):
@@ -42,7 +46,7 @@ def validar_pregunta(q, pid, temas):
         errores.append(f"{qid}: enunciado vacío")
     opciones = q.get("o") or []
     if (len(opciones) != 4 or not all(isinstance(o, str) and o.strip() for o in opciones)
-            or len({normaliza(o) or o.strip() for o in opciones}) != 4):
+            or len({clave_opcion(o) for o in opciones}) != 4):
         errores.append(f"{qid}: necesita 4 opciones distintas no vacías")
     if type(q.get("c")) is not int or not 0 <= q["c"] <= 3:
         errores.append(f"{qid}: clave fuera de 0-3")

@@ -3,6 +3,8 @@
 import json
 
 from recoger_examenes_gsi import (
+    _desentrelazar_plantilla,
+    _unir_bloques_i_ii,
     apply_template_keys,
     join_parts,
     parse_exam_text,
@@ -241,3 +243,29 @@ def test_write_json_utf8_sin_bom(tmp_path):
     datos = ruta.read_bytes()
     assert not datos.startswith(b"\xef\xbb\xbf")
     assert json.loads(datos.decode("utf-8"))["preguntas"][0]["enunciado"] == "¿Español?"
+
+
+
+def test_unir_bloques_i_ii_de_las_transcripciones():
+    texto = "BLOQUE I\n1.\nEnunciado\nBLOQUE II\n2.\nOtro\nBLOQUE III\n"
+    unido = _unir_bloques_i_ii(texto)
+    assert "BLOQUES I Y II" in unido
+    assert "BLOQUE II\n" not in unido.replace("BLOQUES I Y II", "")
+    assert "BLOQUE III" in unido
+
+
+def test_desentrelazar_plantilla_de_tres_columnas():
+    # El PDF entrega las filas de tres tablas (I-II, III, IV) mezcladas: 1-I, 1-III, 1-IV, 2-I...
+    texto = "\n".join([
+        "PLANTILLA", "BLOQUES I Y II", "BLOQUE III", "BLOQUE IV",
+        "1. A", "1. B", "1. C", "2. D", "2. A", "2. ANULADA",
+    ]) + "\n"
+    lineas = _desentrelazar_plantilla(texto).splitlines()
+    assert lineas[0] == "PLANTILLA"
+    assert lineas[1:] == ["BLOQUES I Y II", "1. A", "2. D", "BLOQUE III", "1. B", "2. A",
+                          "BLOQUE IV", "1. C", "2. ANULADA"]
+
+
+def test_desentrelazar_deja_intacta_una_plantilla_normal():
+    texto = "BLOQUES I Y II\n1. A\n2. B\nBLOQUE III\n1. C\n"
+    assert _desentrelazar_plantilla(texto) == texto

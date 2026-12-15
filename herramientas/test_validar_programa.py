@@ -57,6 +57,17 @@ def test_pregunta_gsi_rechaza_fallos():
     assert validar_preguntas([pregunta(), pregunta()], "gsi-2026")
 
 
+def test_opciones_solo_se_repiten_si_son_iguales_texto_a_texto():
+    # Opciones que solo difieren en puntuación o signos son distintas (ADSL2+, <?php, 0 0,12 ...)
+    assert validar_preguntas([pregunta(o=["ADSL2", "ADSL2+", "ADSL", "VDSL"])], "gsi-2026") == []
+    assert validar_preguntas([pregunta(o=["<?php", "<php", "<%php", "<?"])], "gsi-2026") == []
+    assert validar_preguntas([pregunta(o=["0 0,12 * * *", "0 0-12 * * *", "0 0/12 * * *", "0 12 * * *"])],
+                             "gsi-2026") == []
+    # La misma opción con otras mayúsculas, tildes o espacios sí cuenta como repetida
+    assert validar_preguntas([pregunta(o=["Preventivo.", "preventivo.", "Correctivo", "Adaptativo"])], "gsi-2026")
+    assert validar_preguntas([pregunta(o=["Pagina  web", "Página web", "Correctivo", "Adaptativo"])], "gsi-2026")
+
+
 def test_pregunta_gsi_acepta_dict_indexado():
     assert validar_preguntas({"gsi-2026-1-001": {k: v for k, v in pregunta().items() if k != "id"}},
                              "gsi-2026") == []

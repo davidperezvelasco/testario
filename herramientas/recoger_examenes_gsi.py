@@ -30,6 +30,7 @@ DECIMAL_RE = re.compile(r"^\d{1,3}\.\d")
 OCR_QUESTION_RE = re.compile(r"^([SIlOsil])\s*[\.\)]\s*(.*)$")
 OPTION_RE = re.compile(r"^([a-z]|[A-E])\s*(?:\)\s*|\.(?:\s+|$))(.*)$")
 BARE_OPTION_RE = re.compile(r"^([A-Ea-e])\t+\s*(.*)$")
+VISION_DIR = "datos/fondo/extracciones-vision/gsi"
 RESERVE_RE = re.compile(r"^\(?\s*(?:PREGUNTAS\s+DE\s+)?RESERVA\s*\)?\s*:?\s*$", re.I)
 BLOCK_RE = re.compile(r"^BLOQUES?\s+(.+?)\s*$", re.I)
 
@@ -445,8 +446,40 @@ def parse_exam_text(text: str) -> list[dict]:
     return questions
 
 
+def _desentrelazar_plantilla(text: str) -> str:
+    """Plantillas con tres tablas en columnas (bloques I-II, III y IV) que el PDF entrega fila a fila.
+
+    Se detecta por tres cabeceras seguidas y claves cuya numeración se repite de tres en tres;
+    se devuelve el texto reordenado por bloque (y las reservas de III y IV, en parejas).
+    """
+    lines = [l.strip() for l in text.replace("\r", "\n").splitlines()]
+    heads = [i for i, l in enumerate(lines) if re.match(r"^BLOQUES?\s+(I\s*Y\s*II|III|IV)\b", l, re.I)]
+    if len(heads) != 3 or heads[2] - heads[0] > 8:
+        return text
+    key_re = re.compile(r"^(\d{1,3})\s*\.\s*(ANULADA|[A-Da-d])\b", re.I)
+    reserva_idx = next((i for i, l in enumerate(lines) if i > heads[2] and re.match(r"^RESERVA", l, re.I)), len(lines))
+    main = [key_re.match(l) for l in lines[heads[2] + 1:reserva_idx] if key_re.match(l)]
+    if not main or len(main) % 3:
+        return text
+    if any(int(m.group(1)) != k // 3 + 1 for k, m in enumerate(main)):
+        return text
+    cols = [[f"{m.group(1)}. {m.group(2)}" for m in main[c::3]] for c in range(3)]
+    reserve = [key_re.match(l) for l in lines[reserva_idx:] if key_re.match(l)]
+    out = list(lines[:heads[0]])
+    for head, col in zip(("BLOQUES I Y II", "BLOQUE III", "BLOQUE IV"), cols):
+        out.append(head)
+        out.extend(col)
+    if reserve and len(reserve) % 2 == 0:
+        for offset, head in ((0, "BLOQUE III"), (1, "BLOQUE IV")):
+            out.append(head)
+            out.append("RESERVA:")
+            out.extend(f"{m.group(1)}. {m.group(2)}" for m in reserve[offset::2])
+    return "\n".join(out) + "\n"
+
+
 def parse_template_text(text: str, kind_hint: str | None = None) -> dict:
     """Devuelve claves por (bloque, reserva, numero), y el tipo de plantilla."""
+    text = _desentrelazar_plantilla(text)
     keys: dict[tuple, dict] = {}
     modificadas: set[tuple] = set()
     block = None
@@ -895,6 +928,21 @@ def _fmt_percent(part: int, total: int) -> str:
     return f"{100 * part / total:.1f} %"
 
 
+def _unir_bloques_i_ii(text: str) -> str:
+    """Las transcripciones separan «BLOQUE I» y «BLOQUE II»; el cuestionario los numera seguidos (1-50)."""
+    lines = text.splitlines()
+    out = []
+    for line in lines:
+        head = line.strip().upper()
+        if head == "BLOQUE I":
+            out.append("BLOQUES I Y II")
+        elif head == "BLOQUE II":
+            continue
+        else:
+            out.append(line)
+    return "\n".join(out) + "\n"
+
+
 def build_all(root: Path = ROOT, output_dir: Path | None = None, report_path: Path | None = None) -> dict:
     root = Path(root)
     output_dir = Path(output_dir) if output_dir else root / SALIDA
@@ -939,7 +987,12 @@ def build_all(root: Path = ROOT, output_dir: Path | None = None, report_path: Pa
             without_exam.append(base | {"motivo": "fichero de cuestionario no encontrado"})
             continue
         entry = item["cuestionario_entry"] or catalog.get(rel, {})
-        if entry.get("escaneado_sin_texto"):
+        transcripcion = root / VISION_DIR / f"{Path(rel).stem}.txt"
+        if transcripcion.exists():
+            # PDF escaneado transcrito por visión (cotejado aparte contra OCR)
+            text = _unir_bloques_i_ii(transcripcion.read_text(encoding="utf-8-sig"))
+            base["transcripcion"] = transcripcion.relative_to(root).as_posix()
+        elif entry.get("escaneado_sin_texto"):
             pending_ocr.append(
                 base
                 | {
@@ -948,7 +1001,8 @@ def build_all(root: Path = ROOT, output_dir: Path | None = None, report_path: Pa
                 }
             )
             continue
-        text = read_source_text(source_path)
+        else:
+            text = read_source_text(source_path)
         if len(re.sub(r"\s+", "", text)) < 120:
             pending_ocr.append(
                 base
@@ -979,6 +1033,13 @@ def build_all(root: Path = ROOT, output_dir: Path | None = None, report_path: Pa
             parsed["archivo"] = candidate["archivo"]
             parsed_templates.append(parsed)
 
+        plantilla_vision = root / VISION_DIR / f"{Path(rel).stem}.plantilla.txt"
+        if plantilla_vision.exists():
+            parsed = parse_template_text(plantilla_vision.read_text(encoding="utf-8-sig"),
+                                         kind_hint=plantilla_vision.name)
+            parsed["archivo"] = plantilla_vision.relative_to(root).as_posix()
+            parsed_templates.append(parsed)
+
         key_report = apply_template_keys(questions, parsed_templates)
         used_plantilla = key_report["used_template"]["archivo"] if key_report["used_template"] else None
         discarded = [t["archivo"] for t in parsed_templates if not t["oficial"]]
@@ -989,7 +1050,8 @@ def build_all(root: Path = ROOT, output_dir: Path | None = None, report_path: Pa
         raw = {
             "fuente": {
                 "cuestionario": f"{source_base}/{rel}",
-                "plantilla": f"entrada/gsi/recursos/{used_plantilla}" if used_plantilla else None,
+                "plantilla": (used_plantilla if used_plantilla and used_plantilla.startswith("datos/")
+                              else f"entrada/gsi/recursos/{used_plantilla}") if used_plantilla else None,
                 "url": entry.get("url"),
                 "sha256": entry.get("sha256") or hashlib.sha256(source_path.read_bytes()).hexdigest(),
                 "anio": anio,
