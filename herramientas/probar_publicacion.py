@@ -3,6 +3,9 @@
 import json, os, re, sys, glob, collections
 import pymupdf
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from programas import PATRON_PROGRAMAS_PDF, ids_registrados, ids_tema
+
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(BASE, "app", "estudio-datos")
 INDEX = os.path.join(OUT, "indice.json")
@@ -60,14 +63,21 @@ if {"c1-00328", "c1-00333"} & historical.keys():
 # Biblioteca oficial y acceso directo a los repasos
 pdf_topics = index.get("pdfTopics") or []
 pdf_programs = collections.Counter(t["program"] for t in pdf_topics)
-if pdf_programs != {"tai-2026": 34, "cyl-soporte-2026": 32}:
-    fail("biblioteca", f"cobertura de programas inesperada: {pdf_programs}")
+esperados = {pid: len(ids_tema(pid)) for pid in ids_registrados()}
+if dict(pdf_programs) != esperados:
+    fail("biblioteca", f"cobertura de programas inesperada: {dict(pdf_programs)} (registrados: {esperados})")
 for topic in pdf_topics:
     file = topic["pdf"]
-    if not re.fullmatch(r"pdf/(?:tai-2026|cyl-soporte-2026)/[a-z0-9-]+\.pdf", file):
+    if not re.fullmatch(r"pdf/" + PATRON_PROGRAMAS_PDF + r"/[a-z0-9-]+\.pdf", file):
         fail("biblioteca", f"ruta de PDF inválida: {file}")
     elif not os.path.isfile(os.path.join(BASE, "biblioteca", file)):
         fail("biblioteca", f"falta el PDF: {file}")
+# Todo tema con fuente redactada (tema.tex) debe tener su PDF publicado.
+for pid in ids_registrados():
+    publicados = {t["id"] for t in pdf_topics if t["program"] == pid}
+    for tid in sorted(ids_tema(pid) - publicados):
+        if os.path.isfile(os.path.join(BASE, "biblioteca", "tex", pid, tid, "tema.tex")):
+            fail("biblioteca", f"tema con fuente pero sin PDF: {pid}/{tid}")
     if not 1 <= (topic.get("quickPage") or 0) <= topic["pages"]:
         fail("biblioteca", f"página de repaso inválida: {file}")
     if not 1 <= (topic.get("overviewPage") or 0) <= topic["pages"]:

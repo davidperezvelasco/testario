@@ -20,8 +20,14 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
   questionPrompt, questionOptions, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf = () => null }) {
   const formatScore = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 1 });
   const date = new Intl.DateTimeFormat("es-ES", { dateStyle: "medium", timeStyle: "short" });
-  const programs = [["tai-2026", "TAI"], ["cyl-soporte-2026", "Soporte Informático CyL"]];
-  let version = 0, observer = null, scrollTimer, program = programs[0][0];
+  // Programas registrados (indice.json → programs; reserva si el índice es viejo).
+  // Se resuelve en cada render: la vista se crea antes de que cargue el índice.
+  const programList = () => {
+    const registered = (typeof directory === "function" ? directory() : directory)?.programs;
+    return registered?.length ? registered.map(p => [p.id, p.short ?? p.id])
+      : [["tai-2026", "TAI"], ["cyl-soporte-2026", "Soporte Informático CyL"]];
+  };
+  let version = 0, observer = null, scrollTimer, program = "tai-2026";
 
   // Señal de sesión (contrato U4) y modo Enfoque. B pone lectura/enfoque en
   // sus vistas y retira la señal al salir; la preferencia vive en
@@ -600,7 +606,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         ${recentTopic && packAvailable(recentTopic) ? actions(button(
           `${pasoReciente?.etiqueta ?? "Continuar lectura"} · ${recentTopic.label}`, "read", recentTopic.id, true)) : ""}</header>
         <div class="guided-filters"><label class="field">Programa<select id="guided-program">
-          ${programs.map(([id, title]) => `<option value="${id}" ${program === id ? "selected" : ""}>${title}</option>`).join("")}
+          ${programList().map(([id, title]) => `<option value="${id}" ${program === id ? "selected" : ""}>${title}</option>`).join("")}
           </select></label><label class="field">Buscar tema<input id="guided-search" type="search" placeholder="Título o número"></label></div>
         <div id="guided-topics" class="guided-topics"></div>`, (action, id) => open(id, action === "read"));
       const search = host.querySelector("#guided-search");

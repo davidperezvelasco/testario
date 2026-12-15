@@ -131,9 +131,10 @@ test("U8 banco perezoso (deepseek 1): Tests no carga al abrir, solo al usar", as
 
 test("U7-I2 Tests (astra 4): programa de Inicio/Temas preseleccionado; la sesión manda", async () => {
   const mjs = await read("app/estudio.mjs");
-  // Mapeo programa activo → ámbito (TAI/CyL); "" (Todos) nunca se preselecciona.
-  assert.match(mjs, /const studyScopeForProgram = program => program === "cyl-soporte-2026" \? "cyl" :/);
-  assert.match(mjs, /program === "tai-2026" \? "tai" : "";/);
+  // Mapeo programa activo → ámbito desde directory.programs; "" (Todos) nunca se preselecciona.
+  assert.match(mjs, /const studyScopeForProgram = program => programScope\(program\);/);
+  assert.match(mjs, /const programScope = id => programEntry\(id\)\?\.scope \?\? "";/);
+  assert.match(mjs, /if \(scope === "gsi"\) return/);
   assert.match(mjs, /option\("", "Todos los programas"\)/);
   // Solo al entrar a Tests desde Inicio/Temas; en Temas manda su selector visible.
   assert.match(mjs, /const guidedProgram = activeView === "guided" \? document\.querySelector\("#guided-program"\)\?\.value : "";/);

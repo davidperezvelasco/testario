@@ -25,6 +25,20 @@ let cards = new Map();
 let studyFilters;
 let studyScopePreselect = "";
 let libraryChoice = { program: "tai-2026", blocks: {} };
+// Programas registrados (indice.json → programs; reserva si el índice es viejo).
+const fallbackPrograms = [
+  { id: "tai-2026", short: "TAI", name: "TAI 2026", scope: "tai", exam: { questions: 80, minutes: 120, denom: 3 } },
+  { id: "cyl-soporte-2026", short: "Soporte CyL", name: "Soporte informático · Castilla y León", scope: "cyl", exam: { questions: 80, minutes: 97, denom: 4 } },
+];
+const directoryPrograms = () => directory?.programs?.length ? directory.programs : fallbackPrograms;
+const programEntry = id => directoryPrograms().find(p => p.id === id);
+const programShort = id => programEntry(id)?.short ?? id;
+const programName = id => programEntry(id)?.name ?? id;
+const nextProgram = id => {
+  const all = directoryPrograms().map(p => p.id);
+  return all[(all.indexOf(id) + 1 + all.length) % all.length] ?? all[0];
+};
+const programScope = id => programEntry(id)?.scope ?? "";
 let launchVersion = 0;
 let busy = false;
 let savedDownloads = new Map(), legacyDownload = false, packSelection = "", loadedPacks = false;
@@ -311,7 +325,7 @@ async function home() {
   const guidedPrimary = Boolean(paso.temaId) && (!saved || (saved.savedAt ?? 0) <= guidedTs);
   const now = new Date();
   const fecha = civilDate.format(now).replace(/^\p{L}/u, c => c.toUpperCase());
-  const programLabel = libraryChoice.program === "cyl-soporte-2026" ? "Soporte CyL" : "TAI · C1";
+  const programLabel = programShort(libraryChoice.program);
   const icoBookmark = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>`;
   const icoArrow = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>`;
   const icoList = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1"/></svg>`;
@@ -371,7 +385,7 @@ async function home() {
   </div>`);
   if (due) get("home-review").onclick = () => go("review");
   if (get("home-program")) get("home-program").onclick = () => {
-    libraryChoice.program = libraryChoice.program === "cyl-soporte-2026" ? "tai-2026" : "cyl-soporte-2026";
+    libraryChoice.program = nextProgram(libraryChoice.program);
     home();
   };
   if (pausedExam && get("resume-exam")) get("resume-exam").onclick = resumeExam;
@@ -545,12 +559,12 @@ function startPaperStudy(exam) {
 /* U7-I2 (consenso astra 4): programa activo (Inicio/Temas) → ámbito del
    selector de Tests. «Todos los programas» ("") no se preselecciona nunca:
    solo vale como elección expresa dentro de Tests. */
-const studyScopeForProgram = program => program === "cyl-soporte-2026" ? "cyl" :
-  program === "tai-2026" ? "tai" : "";
+const studyScopeForProgram = program => programScope(program);
 
 function matchesStudyScope(block, topic, scope) {
-  if (scope === "tai") return /^b[1-4]$/.test(block);
+  if (scope === "tai") return /^b[1-4]$/.test(block) && !/^(?:gsi-2026-|g[1-4]-)/.test(topic ?? "");
   if (scope === "cyl") return topic?.startsWith("cyl-soporte-2026-");
+  if (scope === "gsi") return /^(?:gsi-2026-|g[1-4]-)/.test(topic ?? "");
   if (scope === "technical") return block === "c1" && /^b[2-4]-/.test(topic ?? "");
   return true;
 }
@@ -560,8 +574,10 @@ function studyTopicOptions(available) {
   for (const entry of directory.topics) {
     if (!available.has(entry.id)) continue;
     const pdf = pdfTopicFor(entry.id);
+    const entryProgram = programEntry(pdf?.program);
     const group = pdf?.program === "tai-2026" ? `TAI 2026 · Bloque ${entry.id[1]}` :
-      pdf?.program === "cyl-soporte-2026" ? "Soporte informático · Castilla y León" : "Otras convocatorias";
+      pdf?.program === "cyl-soporte-2026" ? "Soporte informático · Castilla y León" :
+      entryProgram ? entryProgram.name : "Otras convocatorias";
     if (!groups.has(group)) groups.set(group, []);
     groups.get(group).push(option(entry.id, pdf ? `${pdf.label} · ${pdf.title}` : entry.title));
   }
@@ -573,8 +589,7 @@ function studySetup() {
   setMain("study", heading("Tests") + `
     <form id="study-form" class="panel pr-setup">
       <div class="form-grid">
-        <label class="field">Programa<select name="scope">${option("", "Todos los programas")}${option("tai", "TAI 2026")}
-          ${option("cyl", "Soporte informático · Castilla y León")}${option("technical", "Tecnología de otros exámenes C1")}</select></label>
+        <label class="field">Programa<select name="scope">${option("", "Todos los programas")}${directoryPrograms().map(p => option(p.scope, p.name)).join("")}${option("technical", "Tecnología de otros exámenes C1")}</select></label>
         <label class="field">Tema<select name="topic">${option("", "Todos los temas")}</select></label>
         <label class="field">Cantidad<select name="count">${[15, 30, 50, 80].map(n =>
           option(n, `${n} preguntas`)).join("")}${option("continua", "Todas las pendientes")}</select></label>
@@ -721,9 +736,12 @@ function studySetup() {
   };
 }
 
-/* Defecto por programa (indice.json → convocatorias: TAI 120 min −1/3; CyL 97 min −1/4). */
-const formatoSimulacro = () => libraryChoice.program === "cyl-soporte-2026"
-  ? { minutes: 97, denom: 4 } : { minutes: 120, denom: 3 };
+/* Defecto por programa (indice.json → programs: TAI 80 en 120 min −1/3;
+   CyL 97 min −1/4; GSI 100 en 100 min −1/3). */
+const formatoSimulacro = () => {
+  const exam = programEntry(libraryChoice.program)?.exam;
+  return exam ? { questions: exam.questions, minutes: exam.minutes, denom: exam.denom } : { questions: 80, minutes: 120, denom: 3 };
+};
 
 function examSetup() {
   const formato = formatoSimulacro();
@@ -735,7 +753,7 @@ function examSetup() {
           <optgroup label="Convocatorias · preguntas disponibles">${directory.exams.map(e => option(e.id, `${e.title} (${e.count})${keyTag(e)}${e.programTopics ? ` · programa de ${e.programTopics} temas` : ""}`)).join("")}</optgroup>
         </select></label>
         <label class="field" id="exam-block">Bloque<select name="block">${blockOptions()}</select></label>
-        <label class="field" id="exam-length">Preguntas<select name="count">${countOptions([15, 30, 50, 80], 80)}</select></label>
+        <label class="field" id="exam-length">Preguntas<select name="count">${countOptions([15, 30, 50, 80, 100], formato.questions ?? 80)}</select></label>
         <label class="field">Duración (minutos)<input name="minutes" type="number" min="1" max="240" value="${formato.minutes}" required></label>
         <label class="field">Penalización por fallo<select name="denom">${[[3, "−1/3 de un acierto"], [4, "−1/4 de un acierto"], [2, "−1/2 de un acierto"], [0, "Sin penalización"]].map(([value, label]) => `<option value="${value}"${value === formato.denom ? " selected" : ""}>${label}</option>`).join("")}</select></label>
       </div>
@@ -888,7 +906,7 @@ function caseSetup() {
     }
     results.innerHTML = rows.length ? `<div class="question-list">${rows.map(item =>
       `<button type="button" class="case-row${solved(item) ? " is-solved" : ""}" data-case="${esc(item.id)}"><strong>${esc(displayCase(item))}</strong>
-      <small>${item.count} ${written ? "ejercicios" : "preguntas"}${item.track ? ` · ${esc(item.track)}` : ""}${item.partial ? " · fragmento" : ""}${solved(item) ? " · resuelto" : ""}</small></button>`).join("")}</div>` :
+      <small>${item.count} ${written ? (item.tipo === "desarrollo" ? "preguntas" : "ejercicios") : "preguntas"}${item.tipo === "desarrollo" ? ` · desarrollo · ${esc(String(item.minutos ?? 180))} min · GSI` : ""}${item.track ? ` · ${esc(item.track)}` : ""}${item.partial ? " · fragmento" : ""}${solved(item) ? " · resuelto" : ""}</small></button>`).join("")}</div>` :
       '<p class="muted">No hay supuestos en esta selección.</p>';
   };
   const pick = mode => {
@@ -1072,11 +1090,15 @@ async function openPractice(id, pack = undefined) {
     return pdfAvailable(target) ? { target, section: sectionForQuestion(question, target) } : null;
   });
   const practiceBlocks = [...new Set(found.questions.map(question => question.practiceBlock).filter(Boolean))];
+  const rubricPoints = question => (question.criterios ?? []).reduce((sum, item) => sum + (Number(item.puntos) || 0), 0);
+  const totalRubric = found.questions.reduce((sum, question) => sum + rubricPoints(question), 0);
+  const desarrollo = found.tipo === "desarrollo";
   setQuestionMain("open-practice", heading(esc(displayCase(found))) + `<div class="of-extras">
     <section class="panel">
       <div class="actions written-actions">${button("Salir del supuesto", "open-practice-back", "quiet")}
       <button type="button" class="button" id="written-complete" aria-pressed="false">Marcar resuelto</button>
       ${pdfAvailable(topic) ? questionPdfAction({ t: topic.id, e: "" }) : ""}</div>
+      ${desarrollo ? `<p class="case-dev-meta"><strong>Supuesto de desarrollo</strong> · ${esc(String(found.minutos ?? 180))} min · ${found.questions.length} preguntas · ${totalRubric} puntos${totalRubric ? " · rúbrica orientativa de 10 puntos por pregunta" : ""}</p>` : ""}
       <div class="case-context reading">${readingText(found.context)}</div>
       ${glossaryDetails(glossary, "topic-sources", "Términos del enunciado")}
       ${(found.guide ?? []).length ? `<details class="topic-sources"><summary>Cómo abordar el supuesto</summary>
@@ -1088,6 +1110,10 @@ async function openPractice(id, pack = undefined) {
         <div class="practice-prompt">${readingText(question.e)}</div>
         ${question.o?.length ? `<ul>${question.o.map((option, index) => `<li>${"ABCD"[index]}) ${esc(option)}</li>`).join("")}</ul>` : ""}
         ${glossaryDetails(definitions(question.e, readings[index]?.target?.id || topic?.id), "topic-sources", "Términos de la pregunta")}
+        ${question.criterios?.length ? `<section class="case-rubric" aria-label="Rúbrica de corrección">
+          <strong>Rúbrica de corrección · ${rubricPoints(question)} puntos</strong>
+          <ul>${question.criterios.map(item => `<li><span>${esc(item.criterio)}</span><b>${Number(item.puntos) || 0} ${(Number(item.puntos) || 0) === 1 ? "pto" : "ptos"}</b></li>`).join("")}</ul>
+        </section>` : ""}
         ${readings[index] ? `<button type="button" class="button quiet" data-practice-pdf="${index}" title="${esc(readings[index].section?.label || readings[index].target.title)}">${readings[index].section ? `Temario PDF · p. ${readings[index].section.page}` : "Temario PDF"}</button>` : ""}
         ${question.solution ? `<details class="case-solution"><summary>Ver solución orientativa</summary>
           <div class="reading">${readingText(question.solution)}</div>
@@ -1610,7 +1636,7 @@ function pdfShelf() {
   if (!directory.pdfBase || !directory.pdfTopics?.length) return "";
   return `<section class="panel pdf-shelf" aria-label="Temarios en PDF">
     <div class="form-grid">
-      <label class="field">Programa<select id="pdf-program">${option("tai-2026", "TAI 2026")}${option("cyl-soporte-2026", "Soporte informático · Castilla y León")}</select></label>
+      <label class="field">Programa<select id="pdf-program">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>
       <label class="field">Buscar tema<input id="pdf-search" type="search" placeholder="Ej. normalización o redes"></label>
     </div>
     <nav id="pdf-blocks" class="block-picker" aria-label="Bloques del temario"></nav>
@@ -1643,8 +1669,7 @@ function priorityView() {
     </section>
     <section class="panel priority-filters">
       <div class="form-grid">
-        <label class="field">Programa<select id="priority-program">${option("tai-2026", "TAI 2026")}
-          ${option("cyl-soporte-2026", "Soporte informático · Castilla y León")}</select></label>
+        <label class="field">Programa<select id="priority-program">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>
         <label class="field">Orden<select id="priority-sort">${option("exams", "Más presencia en exámenes")}
           ${option("recent", `Más presencia desde ${since ?? "el corte reciente"}`)}
           ${option("changes", "Cambios en la convocatoria")}${option("mine", "Mis fallos y repasos")}</select></label>
@@ -1775,6 +1800,13 @@ function bindPdfShelf() {
       const content = fold(`${t.label} ${t.title} ${t.scope}`);
       return terms.every(word => content.includes(word) || (word.length >= 5 && word.endsWith("s") && content.includes(word.slice(0, -1))));
     });
+    // Temas oficiales del programa sin PDF: se muestran como «En preparación»,
+    // sin ningún botón que abra material (evita botones rotos).
+    const pendingShown = (directory.pendingTopics ?? []).filter(t => {
+      if (t.program !== program.value) return false;
+      const content = fold(`${t.label} ${t.title}`);
+      return terms.every(word => content.includes(word) || (word.length >= 5 && word.endsWith("s") && content.includes(word.slice(0, -1))));
+    });
     blocks.onclick = event => {
       const button = event.target.closest("[data-pdf-block]");
       if (!button) return;
@@ -1803,6 +1835,14 @@ function bindPdfShelf() {
             ${t.related.map(id => pdfTopicFor(id)).filter(Boolean).map(source =>
               `<button type="button" class="quiet" data-pdf="${esc(source.id)}">${esc(source.label)} · ${esc(source.title)}</button>`).join("")}
             </div></details>` : ""}</article>`).join("")}</div>` : '<p class="muted">No hay temas con esa búsqueda.</p>';
+    if (!terms.length && pendingShown.length) {
+      shelf.innerHTML += `<h2 class="pdf-block-heading">En preparación (${pendingShown.length})</h2>
+        <p class="muted">Estos temas del programa aún no tienen PDF ni práctica.</p>
+        <div class="pdf-rows">${pendingShown.map(t => `<article class="pdf-topic">
+          <small>${esc(t.label)}</small>
+          <h3>${esc(t.title)}</h3>
+        </article>`).join("")}</div>`;
+    }
   }
   program.onchange = () => { libraryChoice.program = program.value; render(); };
   search.oninput = render;
@@ -1897,7 +1937,7 @@ async function progressView() {
     const resolved = [...directory.cases, ...directory.openCases].filter(item => completions[item.id] > 0).length;
     const rows = exams.sort((a, b) => b.date - a.date).slice(0, 12);
     const programa = libraryChoice.program;
-    const programaLabel = programa === "cyl-soporte-2026" ? "Soporte CyL" : "TAI · C1";
+    const programaLabel = programShort(programa);
     const temas = (directory.pdfTopics ?? []).filter(t => t.program === programa && t.guided);
     const porId = new Map(temas.map(t => [t.id, t]));
     const filas = (estudios ?? []).filter(row => porId.has(row?.id));
@@ -2814,7 +2854,7 @@ async function openDownload(pack, action) {
 }
 
 const downloadPreferences = { tab: "tema", modes: {}, groups: {}, blocks: {} };
-const downloadGroups = { "tai-2026": "TAI 2026", "cyl-soporte-2026": "Soporte CyL", "otros-c1": "Otros exámenes C1",
+const downloadGroups = { "tai-2026": "TAI 2026", "cyl-soporte-2026": "Soporte CyL", "gsi-2026": "GSI 2026", "otros-c1": "Otros exámenes C1",
   "II + III": "Bloques II + III · Desarrollo", "II + IV": "Bloques II + IV · Sistemas",
   III: "Bloque III · Desarrollo", IV: "Bloque IV · Sistemas", "other-cases": "Otros supuestos" };
 const downloadGroupName = id => downloadGroups[id] ?? id;

@@ -16,6 +16,7 @@ from academia_material import (PREFIJOS_ADAMS, ampliar_casos, coleccion_pdf, com
 from cobertura_pdf import asignar_pdf
 from explicaciones_revision import aplicar_opciones, aplicar_revision
 from descargas_estudio import build_downloads
+from programas import PROGRAMAS, cargar_programa, etiqueta_tema
 from importar_haddouche import import_collection
 from sugerir_paginas import suggest_pages
 from examenes_en_temario import examenes_en_temario
@@ -483,6 +484,46 @@ def merge_aportes(bank, issues):
             Path(str(row.get("f", "")).lower().removeprefix("web:")).stem not in superseded_stems], exam_meta
 
 
+def merge_program_batches(bank, issues):
+    """Injerta lotes de preguntas de programa con registro completo (p. ej. gsi-2026)."""
+    existentes = {row["id"] for row in bank}
+    additions = []
+    for path in sorted((APORTES / "preguntas").glob("gsi-2026-*.json")):
+        data = load(path)
+        if isinstance(data, dict):
+            records = [{"id": qid, **row} if "id" not in row else row for qid, row in data.items()]
+        else:
+            records = data or []
+        for q in records:
+            qid = q.get("id")
+            if not qid or qid in existentes:
+                continue
+            state = q.get("keyState")
+            cl = {"definitiva": "oficial", "provisional": "fuente"}.get(state, "fuente")
+            source = str(q.get("f") or "")
+            meta = q.get("exam") or {}
+            exam_id = re.sub(r"\s*·\s*pregunta\s+.*$", "", source).strip() or source
+            row = {
+                "id": qid, "e": q["e"], "o": q["o"], "c": q.get("c"),
+                "b": q.get("b"), "t": q.get("t"), "topicFixed": True,
+                "xa": q.get("x") or q.get("xa") or "",
+                "cl": cl, "keyStatus": state, "f": source,
+                "exam": exam_id, "examOrder": meta.get("numero") or q.get("examOrder"),
+                "program": "gsi-2026",
+            }
+            if q.get("year") or meta.get("convocatoria"):
+                row["y"] = str(q.get("year") or meta.get("convocatoria") or "")[:4]
+            if q.get("reference"):
+                row["reference"] = q["reference"]
+            if q.get("pdfSection"):
+                row["pdfSection"] = q["pdfSection"]
+            if q.get("context"):
+                row["context"] = q["context"]
+            additions.append(row)
+            existentes.add(qid)
+    return bank + additions
+
+
 FIGURES = {}
 
 
@@ -762,6 +803,7 @@ def main():
     issues = defaultdict(list)
     hold_file = D / "fondo" / "cotejo-hold.json"
     bank, aportes_exams = merge_aportes(bank, issues)
+    bank = merge_program_batches(bank, issues)
     if hold_file.exists():
         held = set(load(hold_file).get("ids") or [])
         if held:
@@ -912,9 +954,10 @@ def main():
             if constitution not in tags:
                 tags.append(constitution)
         targets = {target for _, _, _, target in tags if target}
-        exact_topic = next(iter(targets)) if len(targets) == 1 else None
+        tema_fijo = bool(p.get("topicFixed")) and str(p.get("t") or "").startswith("g")
+        exact_topic = None if tema_fijo else (next(iter(targets)) if len(targets) == 1 else None)
         old = anchors.get(qid, {})
-        theory = (p.get("t") if moved or editorial_topic else
+        theory = (p.get("t") if tema_fijo or moved or editorial_topic else
                   None if p.get("outsideProgram") else choose_theory(p, old, tags, topics, sections, concept_notes))
         if theory in topics and not (topics[theory].get("text") or topics[theory].get("summary")
                                      or topics[theory].get("url") or topics[theory].get("program")):
@@ -1162,6 +1205,25 @@ def main():
                 topic_counts[old] -= 1
             topic_counts[q["t"]] += 1
     pdf_ids = {key for topic in catalogo_pdf for key in (topic["id"], topic["studyTopic"])}
+    publicados = {t["id"] for t in catalogo_pdf}
+    program_entries, pending_topics = [], []
+    for meta in PROGRAMAS:
+        pid = meta["id"]
+        definicion = cargar_programa(pid)
+        temas = definicion["temas"]
+        program_entries.append({"id": pid, "title": definicion["titulo"], "short": meta["corto"],
+                         "name": meta["nombre"], "url": definicion.get("url"), "scope": meta["alcance"],
+                         "exam": {"questions": meta["examen"]["preguntas"],
+                                  "minutes": meta["examen"]["minutos"],
+                                  "denom": meta["examen"]["denominador"]},
+                         "topics": [t["id"] for t in temas],
+                         "published": sum(t["id"] in publicados for t in temas)})
+        for t in temas:
+            if t["id"] not in publicados:
+                pending_topics.append({"id": t["id"], "program": pid,
+                                       "label": etiqueta_tema(pid, t),
+                                       "title": t["epigrafe"][:160],
+                                       "block": t.get("bloque")})
     atomic_json(ROOT / "informes" / "cobertura-temario-preguntas.json",
                 encode({"resumen": pdf_coverage, "pendientes": pdf_pending}))
     counts = {
@@ -1194,13 +1256,16 @@ def main():
             rows = [{"number": question.get("number"), "e": question.get("e"), "o": question.get("o") or [],
                      "solution": question.get("solution"), "topic": question.get("topic"),
                      **({"practiceBlock": question["practiceBlock"]} if question.get("practiceBlock") else {}),
-                     **({"pdfSection": question["pdfSection"]} if question.get("pdfSection") else {})}
+                     **({"pdfSection": question["pdfSection"]} if question.get("pdfSection") else {}),
+                     **({"criterios": question["criterios"]} if question.get("criterios") else {})}
                     for question in (case.get("questions") or []) if question.get("e")]
             if not case.get("context") or (not rows and not case.get("guide")):
                 continue
             open_cases.append({"id": case["id"], "title": case.get("title") or "Supuesto abierto",
                                "context": case["context"], "questions": rows,
                                "topic": case.get("topic"),
+                               **({"tipo": case["tipo"]} if case.get("tipo") else {}),
+                               **({"minutos": case["minutos"]} if case.get("minutos") else {}),
                                "guide": [item for item in (case.get("guide") or []) if isinstance(item, str)],
                                "sources": [{"label": item.get("label"), "url": item.get("url")}
                                            for item in (case.get("sources") or [])
@@ -1301,9 +1366,14 @@ def main():
         "caseFile": chunk("casos", cases),
         "openFile": chunk("practica-abierta", open_cases) if open_cases else None,
         "openCases": [{"id": case["id"], "title": case["title"], "number": case["number"], "studyTitle": case["studyTitle"], "count": len(case["questions"]),
-                       "solutionCount": sum(bool(row["solution"]) for row in case["questions"])} for case in open_cases],
+                       "solutionCount": sum(bool(row["solution"]) for row in case["questions"]),
+                       "tipo": case.get("tipo"), "minutos": case.get("minutos"),
+                       "program": ("gsi-2026" if str(case.get("topic") or "").startswith("g") else
+                                   "cyl-soporte-2026" if str(case.get("topic") or "").startswith("cyl-") else None)} for case in open_cases],
         "theoryFile": chunk("temario", topics | concept_notes | {s["id"]: s for ss in sections.values() for s in ss}),
         "pdfTopics": catalogo_pdf,
+        "programs": program_entries,
+        "pendingTopics": pending_topics,
         # El nombre empieza por «descarga-» porque el service worker solo admite en un paquete
         # los ficheros que siguen ese patrón (estudio-sw.mjs, CHUNK).
         "examenesFile": chunk("descarga-examenes-temario", examenes_temario) if examenes_temario else None,

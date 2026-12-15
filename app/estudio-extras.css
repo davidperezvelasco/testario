@@ -380,6 +380,19 @@ body[data-sesion="examen"] .option.selected::after,
   color: var(--of-brand); font-weight: 700;
 }
 .of .of-extras .case-solution .reading { margin-top: 4px; }
+.of .of-extras .case-dev-meta {
+  margin: 0 0 var(--of-s4); padding: 10px 14px; border-radius: var(--of-r);
+  border: 1px solid var(--of-edge); background: var(--of-soft); color: var(--of-ink);
+  font-size: .92rem; line-height: 1.45;
+}
+.of .of-extras .case-rubric {
+  margin-top: var(--of-s4); padding: 12px 14px; border-radius: var(--of-r);
+  border: 1px solid var(--of-edge); background: var(--of-sheet); color: var(--of-ink);
+}
+.of .of-extras .case-rubric > strong { display: block; color: var(--of-brand); font-size: .92rem; }
+.of .of-extras .case-rubric ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.of .of-extras .case-rubric li { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; font-size: .9rem; line-height: 1.45; }
+.of .of-extras .case-rubric li b { flex: none; white-space: nowrap; color: var(--of-ink); }
 
 /* Diálogo del enunciado durante las preguntas de un supuesto */
 .of .case-reader {

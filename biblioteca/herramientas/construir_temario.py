@@ -25,6 +25,9 @@ from pathlib import Path
 
 from archivo_fuentes import guardar_json
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "herramientas"))
+from programas import ids_registrados as programas_registrados
+
 BIB = Path(__file__).resolve().parents[1]
 ROOT = BIB.parent
 FUENTES = BIB / "fuentes"
@@ -675,7 +678,7 @@ def main():
     tai["corto"] = "TAI · AGE 2026"
     cyl["corto"] = "Soporte Informático · Junta de CyL"
     cyl_por_tai = {}
-    for cid, m in mapa["cyl-soporte-2026"].items():
+    for cid, m in mapa.get("cyl-soporte-2026", {}).items():
         if cid.startswith("_"):
             continue
         for t in m.get("tai", []):
@@ -706,7 +709,7 @@ def main():
             if pid == "tai-2026":
                 tex, info = componer_tai(tai, tema, mapa["tai-2026"].get(tid, {}), cyl_por_tai.get(tid, []))
             else:
-                tex, info = componer_cyl(cyl, tema, mapa["cyl-soporte-2026"].get(tid, {}), tai_por_id, mapa["tai-2026"])
+                tex, info = componer_cyl(cyl, tema, mapa.get("cyl-soporte-2026", {}).get(tid, {}), tai_por_id, mapa.get("tai-2026", {}))
         except Exception as e:
             return pid, tid, {"estado": "error", "error": f"composición: {e}"[:1500]}
         dirt = TEX / pid / tid
@@ -752,6 +755,13 @@ def main():
          "bloques": tai["bloques"], "temas": [t["id"] for t in tai["temas"]]},
         {"id": "cyl-soporte-2026", "titulo": cyl["titulo"], "fuente": cyl["fuente"], "url": cyl["url"],
          "temas": [t["id"] for t in cyl["temas"]]}]
+    for pid in programas_registrados():
+        if pid in ("tai-2026", "cyl-soporte-2026"):
+            continue
+        prog = leer_json(BIB / "programas" / f"{pid}.json")
+        indice["programas"].append({"id": pid, "titulo": prog["titulo"], "fuente": prog["fuente"],
+                                    "url": prog.get("url"), "examen": prog.get("examen"),
+                                    "bloques": prog.get("bloques"), "temas": [t["id"] for t in prog["temas"]]})
     indice["actualizado"] = time.strftime("%Y-%m-%d %H:%M")
     guardar_json(indice_p, indice, indent=1)
     (BIB / "lector" / "indice.js").write_text("window.OPO_INDICE = " + json.dumps(indice, ensure_ascii=False) + ";\n",

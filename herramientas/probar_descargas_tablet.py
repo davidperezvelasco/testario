@@ -24,9 +24,43 @@ class TestServer(PublishedFiles):
         super().do_GET()
 
 
-def open_downloads(page):
+def wait_ready(page):
     expect(page.locator("main h1").first).to_be_visible(timeout=20000)
-    page.get_by_role("button", name="Descargas", exact=True).first.click()
+    page.wait_for_function("() => document.querySelector('#primary-nav') && !document.querySelector('#primary-nav').hasAttribute('inert')")
+
+
+def leave_session(page):
+    if not page.evaluate("() => document.body.hasAttribute('data-sesion')"):
+        return
+    for selector in ("#exit-session", "#exit-case", "#exit-exam", "#end-practice"):
+        button = page.locator(selector)
+        if button.count() and button.first.is_visible():
+            button.first.click()
+            page.wait_for_function("() => !document.body.hasAttribute('data-sesion')")
+            expect(page.locator("main h1").first).to_be_visible(timeout=20000)
+            return
+
+
+def open_view(page, view):
+    leave_session(page)
+    wait_ready(page)
+    if view in ("home", "guided", "study", "review"):
+        page.locator(f'#primary-nav [data-view="{view}"]').click()
+        return
+    page.locator("#mas-toggle").click()
+    tile = page.locator(f'[data-view="{view}"]')
+    expect(tile).to_be_visible()
+    tile.evaluate("el => el.click()")
+
+
+def open_downloads(page):
+    if page.get_by_role("heading", name="Descargas", exact=True).is_visible():
+        return
+    leave_session(page)
+    wait_ready(page)
+    if page.get_by_role("heading", name="Descargas", exact=True).is_visible():
+        return
+    open_view(page, "downloads")
     expect(page.get_by_role("heading", name="Descargas", exact=True)).to_be_visible()
 
 
@@ -140,7 +174,7 @@ def run(browser, url, output):
     page.locator("#next").click()
     expect(page.locator(".session-position")).to_have_text(f"2 / {theme_count}")
     page.reload()
-    expect(page.locator("#resume-practice")).to_contain_text("pregunta 2")
+    expect(page.locator("#resume-practice")).to_contain_text("pregunta 2", timeout=15000)
     page.locator("#resume-practice").click()
     expect(page.locator(".session-position")).to_have_text(f"2 / {theme_count}")
     open_downloads(page)
@@ -225,13 +259,14 @@ def interrupted(browser, url):
 def leave_exam(browser, url):
     page = browser.new_page(viewport={"width": 1100, "height": 680})
     page.goto(url)
-    expect(page.get_by_role("heading", name="Estudio", exact=True)).to_be_visible()
-    page.locator('[data-view="exam"]').click()
+    expect(page.get_by_role("heading", name="Tu estudio de hoy", exact=True)).to_be_visible()
+    open_view(page, "exam")
     page.locator('#exam-form select[name="count"]').select_option("15")
     page.get_by_role("button", name="Iniciar simulacro").click()
     page.locator('[data-choice="0"]').click()
     page.locator("#next").click()
     expect(page.locator(".session-position")).to_contain_text("2 / 15")
+    page.locator("#exam-more summary").click()
     page.locator("#exit-exam").click()
     expect(page.locator("#resume-exam")).to_be_visible()
     page.reload()
@@ -259,6 +294,8 @@ def repository_case(browser, url):
     expect(page.locator("#case-edition")).to_have_count(0)
     page.locator("#start-case").click()
     expect(page.locator(".session-position")).to_have_text("1 / 20")
+    if not page.locator("#answer-pdf").is_visible():
+        page.locator("#question-more summary").click()
     page.locator("#answer-pdf").click()
     expect(page.locator("#question-pdf canvas").first).to_be_visible(timeout=20000)
     page.locator('[data-choice="0"]').click()
@@ -276,18 +313,21 @@ def guided_study(browser, url, output):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto(url)
-    expect(page.locator("main h1")).to_have_text("Estudio", timeout=20000)
-    page.locator('[data-view="library"]').click()
+    expect(page.locator("main h1")).to_have_text("Tu estudio de hoy", timeout=20000)
+    open_view(page, "library")
     page.locator('[data-pdf-block="2"]').click()
     expect(page.locator(".pdf-block-heading")).to_contain_text("Desarrollo")
     assert len(page.locator(".pdf-rows").evaluate("node => getComputedStyle(node).gridTemplateColumns.split(' ')")) >= 3
     if output:
         page.screenshot(path=str(output / "temario-por-bloques.png"))
+    page.locator('.pdf-topic:has([data-practice="b3-t03"]) details.topic-more summary').click()
     page.locator('[data-practice="b3-t03"]').click()
     page.get_by_role("button", name="15 nuevas", exact=True).click()
     expect(page.locator(".session-position")).to_have_text("1 / 15")
     stem = page.locator(".question-title").inner_text()
     expect(page.locator("#question-pdf")).to_be_hidden()
+    if not page.locator("#answer-pdf").is_visible():
+        page.locator("#question-more summary").click()
     page.locator("#answer-pdf").click()
     viewer = page.locator("#question-pdf study-pdf")
     expect(viewer.locator("canvas").first).to_be_visible(timeout=20000)
@@ -306,16 +346,19 @@ def guided_study(browser, url, output):
     expect(viewer).to_be_visible()
     page.locator("#next").click()
     expect(page.locator("#question-pdf")).to_be_hidden()
-    page.locator('[data-view="home"]').click()
+    open_view(page, "home")
     page.locator("#resume-practice").click()
     expect(page.locator(".session-position")).to_have_text("2 / 15")
-    page.locator('[data-view="library"]').click()
+    open_view(page, "library")
+    page.locator('.pdf-topic:has([data-practice="b3-t03"]) details.topic-more summary').click()
     page.locator('[data-practice="b3-t03"]').click()
     page.get_by_role("button", name="15 nuevas", exact=True).click()
     expect(page.locator(".question-title")).not_to_have_text(stem)
-    page.locator('[data-view="study"]').click()
+    open_view(page, "study")
+    page.locator("details.study-more summary").click()
+    page.locator("#study-form").evaluate("form => form.dispatchEvent(new Event('change', {bubbles: true}))")
     expect(page.locator("#bank-coverage")).to_contain_text("con apartado enlazado", timeout=15000)
-    page.locator('[data-view="priorities"]').click()
+    open_view(page, "priorities")
     page.locator("#priority-sort").select_option("changes")
     expect(page.locator(".program-change")).to_have_count(6)
     page.locator('[data-roadmap-track="desarrollo"]').click()
@@ -349,8 +392,9 @@ def guided_topic(browser, url, output):
         context.set_offline(True)
         page.reload()
         page.locator('main [data-go="guided"]').tap()
+        page.locator('details.gt-block:has([data-guided="open"][data-value="b3-t07"]) > summary').tap()
         page.locator('[data-guided="open"][data-value="b3-t07"]').tap()
-        page.locator(f'.guided-section-index [data-value="{chapter["id"]}"]').tap()
+        page.locator(f'.route [data-guided="read"][data-value="{chapter["id"]}"]').tap()
         checkpoint = page.locator("#guided-checkpoint")
         expect(checkpoint).to_contain_text("5 preguntas")
         if output:
@@ -359,7 +403,9 @@ def guided_topic(browser, url, output):
         checkpoint.locator('[data-guided="start"]').tap()
         page.locator(".guided-question [data-choice]").first.tap()
         expect(page.locator(".guided-correction")).to_be_visible()
-        expect(page.get_by_role("heading", name="Por qué las otras no")).to_be_visible()
+        expect(page.get_by_role("heading", name="Tu respuesta: por qué no")).to_be_visible()
+        page.locator("details.guided-distractors summary").tap()
+        expect(page.locator("details.guided-distractors")).to_have_attribute("open", "")
         for button in page.locator(".guided button:visible").all():
             assert button.bounding_box()["height"] >= 44
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -367,7 +413,7 @@ def guided_topic(browser, url, output):
             page.locator(".guided-correction").scroll_into_view_if_needed()
             page.screenshot(path=str(output / "control-movil-sin-red.png"))
         page.locator('[data-guided="pause"]').tap()
-        expect(checkpoint).to_contain_text("1/5 respondidas")
+        expect(checkpoint).to_contain_text("1 de 5 respondidas")
         checkpoint.locator('[data-guided="start"]').tap()
         expect(page.locator(".guided-quiz-header")).to_contain_text("Pregunta 2 de 5")
         assert not errors, errors

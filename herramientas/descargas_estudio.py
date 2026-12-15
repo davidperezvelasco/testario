@@ -4,6 +4,7 @@ from collections import defaultdict
 import json
 import re
 
+from programas import ALCANCES_EXTRA, POR_ALCANCE
 from recorrido_estudio import build_routes, pdf_section_headings
 
 
@@ -81,7 +82,7 @@ def build_downloads(root, chunk, directory, questions, cases, open_cases, theory
         identifier = block["id"]
         rows = bank[identifier]
         if rows and identifier != "sin":
-            programme = {"cyl": "cyl-soporte-2026", "c1": "otros-c1"}.get(identifier, "tai-2026")
+            programme = POR_ALCANCE.get(identifier, ALCANCES_EXTRA.get(identifier, "tai-2026"))
             add(f"bloque-{identifier}", "bloque", block["name"], {"rows": rows}, rows, programme)
 
     for case in cases:
@@ -100,7 +101,8 @@ def build_downloads(root, chunk, directory, questions, cases, open_cases, theory
         rows = case["questions"]
         if rows:
             topic = pdf_topics.get(case.get("topic")) or {}
-            group = "cyl-soporte-2026" if case["id"].startswith("abierto-soporte-") else topic.get("program")
+            group = next((pid for prefijo, pid in (("abierto-soporte-", "cyl-soporte-2026"), ("abierto-gsi-", "gsi-2026"))
+                              if case["id"].startswith(prefijo)), topic.get("program"))
             ids = [case.get("topic"), *(q.get("topic") for q in rows)]
             docs = {pdf_topics[key]["id"]: pdf_topics[key] for key in ids if key in pdf_topics}
             add(f'escrito-{case["id"]}', "escrito", f'Supuesto {case["number"]} · {case["studyTitle"]}',

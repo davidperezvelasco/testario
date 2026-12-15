@@ -231,8 +231,10 @@ test("U6-G1 Más: inert al abrir, foco contenido y backdrop fuera del tabulador"
 
 test("U6-G1 simulacro: defecto por programa, Anterior en el pie y reloj 1 s/250 ms", async () => {
   const mjs = await read("estudio.mjs");
-  // Defecto por programa (indice.json → convocatorias) y aviso sin dato oficial.
-  assert.match(mjs, /cyl-soporte-2026"[\s\S]*?\{ minutes: 97, denom: 4 \} : \{ minutes: 120, denom: 3 \}/);
+  // Defecto por programa (indice.json → programs) y aviso sin dato oficial.
+  assert.match(mjs, /const exam = programEntry\(libraryChoice\.program\)\?\.exam;/);
+  assert.match(mjs, /\{ questions: exam\.questions, minutes: exam\.minutes, denom: exam\.denom \}/);
+  assert.match(mjs, /countOptions\(\[15, 30, 50, 80, 100\], formato\.questions \?\? 80\)/);
   assert.match(mjs, /chosen\?\.minutes \?\? formato\.minutes/);
   assert.match(mjs, /chosen\?\.denom \?\? formato\.denom/);
   assert.match(mjs, /Los campos sin dato oficial usan valores ajustables\./);
@@ -250,7 +252,8 @@ test("U6-G1 Inicio: pastilla-botón de programa y texto del control veraz", asyn
   const [mjs, shell] = await Promise.all([read("estudio.mjs"), read("estudio-shell.css")]);
   assert.match(mjs, /<button type="button" class="label" id="home-program" aria-label="Cambiar de programa/);
   assert.doesNotMatch(mjs, /<span class="label">\$\{esc\(programLabel\)\}<\/span>/);
-  assert.match(mjs, /libraryChoice\.program = libraryChoice\.program === "cyl-soporte-2026" \? "tai-2026" : "cyl-soporte-2026";\s*\n\s*home\(\);/);
+  assert.match(mjs, /libraryChoice\.program = nextProgram\(libraryChoice\.program\);\s*\n\s*home\(\);/);
+  assert.match(mjs, /const nextProgram = id => \{/);
   assert.match(mjs, /Lectura guiada con un control con preguntas del apartado\./);
   assert.match(shell, /\.of-home button\.label \{[^}]*min-height: 44px/);
 });
@@ -333,6 +336,26 @@ test("U8 títulos (lista y cabeceras): se leen enteros en dos líneas", async ()
   assert.equal(/\.session-head strong \{[^}]*white-space: nowrap/.test(css), false);
   // Lista de temas: la fila ya limita a dos líneas (U5).
   assert.match(tema, /\.gt-row-title \{[^}]*-webkit-line-clamp: 2;[^}]*line-clamp: 2;/);
+});
+
+test("GSI programas: rutas del SW, lista única y temas en preparación sin botones", async () => {
+  const [mjs, sw, vista] = await Promise.all([
+    read("estudio.mjs"), read("estudio-sw.mjs"), read("estudio-tema-vista.mjs"),
+  ]);
+  // El SW sirve los PDF del tercer programa.
+  assert.match(sw, /tai-2026\|cyl-soporte-2026\|gsi-2026/);
+  // Fuente única: el índice manda, con reserva de dos programas si es viejo.
+  assert.match(mjs, /const directoryPrograms = \(\) => directory\?\.programs\?\.length/);
+  assert.match(mjs, /const programScope = id => programEntry\(id\)\?\.scope \?\? "";/);
+  assert.match(vista, /const programList = \(\) => \{/);
+  // Temas sin PDF: aviso «En preparación» y filas sin ningún botón de material.
+  assert.match(mjs, /En preparación \(\$\{pendingShown\.length\}\)/);
+  assert.match(mjs, /Estos temas del programa aún no tienen PDF ni práctica\./);
+  const pending = mjs.match(/pendingShown\.map\(t => `<article[\s\S]*?join\(""\)/)?.[0] ?? "";
+  assert.ok(pending.length, "bloque En preparación localizable");
+  assert.equal(pending.includes("data-pdf"), false);
+  assert.equal(pending.includes("data-practice"), false);
+  assert.equal(pending.includes("data-guided-topic"), false);
 });
 
 test("U7-I2 avisos (astra 9): #notification sobre la barra inferior real, sin taparla", async () => {

@@ -39,7 +39,21 @@ def main():
         destino = ct.PDF / pid / f"{tid}.pdf"
         destino.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(dirt / "tema.pdf", destino)
-        return pid, tid, {"estado": "ok", "kb": destino.stat().st_size // 1024, **ct.datos_pdf(destino)}
+        return pid, tid, {"estado": "ok", "pdf": destino.relative_to(ct.BIB).as_posix(),
+                          "kb": destino.stat().st_size // 1024, **ct.datos_pdf(destino)}
+
+    def metadatos(pid, tid, dirt):
+        prog = json.loads((ct.BIB / "programas" / f"{pid}.json").read_text(encoding="utf-8"))
+        tema = next(t for t in prog["temas"] if t["id"] == tid)
+        bloques = {b["bloque"]: b["titulo"] for b in prog.get("bloques", [])} if isinstance(prog.get("bloques"), list) else {}
+        etiqueta = f"B{tema['bloque']} · T{tema['n']}" if pid == "tai-2026" else (
+            f"G{tema['bloque']} · T{tema['n']}" if pid == "gsi-2026" else tid.upper())
+        bloque = (f"Bloque {tema['bloque']}: {bloques[tema['bloque']]}" if tema.get("bloque") in bloques
+                  else str(tema.get("bloque") or "Parte común"))
+        huella = ct.huella((dirt / "tema.tex").read_text(encoding="utf-8"),
+                           (ct.PLANTILLA / "opo.sty").read_text(encoding="utf-8"))
+        return {"programa": pid, "id": tid, "titulo": ct.titulo_corto(tema["epigrafe"]),
+                "etiqueta": etiqueta, "epigrafe": tema["epigrafe"], "bloque": bloque, "huella": huella}
 
     errores = []
     with ThreadPoolExecutor(max_workers=args.hilos) as ex:
@@ -47,6 +61,9 @@ def main():
             key = f"{pid}/{tid}"
             if res["estado"] == "ok":
                 previo = indice["temas"].get(key, {})
+                if not previo.get("id"):
+                    dirt = next(d for p, t, d in trabajos if p == pid and t == tid)
+                    previo.update(metadatos(pid, tid, dirt))
                 for campo in ("pagina_repaso", "pagina_esquema"):
                     previo.pop(campo, None)
                 previo.update(res)

@@ -3,6 +3,8 @@ from collections import defaultdict
 import re
 import unicodedata
 
+from programas import PATRON_PROGRAMAS_PDF, bloque_de_practica
+
 # Supuestos de los dos tomos ADAMS: Desarrollo de sistemas (III) y Sistemas y comunicaciones (IV).
 PREFIJOS_ADAMS = ("sup3-supuesto-", "sup4-supuesto-")
 
@@ -79,7 +81,7 @@ def temas_pdf(root, load):
     catalogo = biblioteca / "pdf" / "indice.json"
     if not catalogo.is_file():
         return []
-    mapa = load(biblioteca / "programas" / "fuentes-por-tema.json").get("cyl-soporte-2026", {})
+    mapas = load(biblioteca / "programas" / "fuentes-por-tema.json")
     repaso = biblioteca / "programas" / "repaso-por-tema.json"
     fichas = load(repaso) if repaso.is_file() else {}
     enlaces = biblioteca / "programas" / "enlaces-temario.json"
@@ -93,7 +95,7 @@ def temas_pdf(root, load):
     temas = []
     for tema in load(catalogo)["temas"].values():
         ruta = tema.get("pdf") or ""
-        if not re.fullmatch(r"pdf/(?:tai-2026|cyl-soporte-2026)/[a-z0-9-]+\.pdf", ruta) or not (biblioteca / ruta).is_file():
+        if not re.fullmatch(r"pdf/" + PATRON_PROGRAMAS_PDF + r"/[a-z0-9-]+\.pdf", ruta) or not (biblioteca / ruta).is_file():
             continue
         codigo = tema["id"]
         lectura = lecturas.get(codigo, {})
@@ -116,8 +118,8 @@ def temas_pdf(root, load):
             "id": codigo, "program": tema["programa"], "title": tema["titulo"],
             "scope": tema["epigrafe"], "block": tema["bloque"], "label": tema["etiqueta"],
             "pdf": ruta, "pages": tema["paginas"], "version": tema["huella"],
-            "studyTopic": publicado, "related": mapa.get(codigo, {}).get("tai", []),
-            "directed": bool(mapa.get(codigo, {}).get("lectura_dirigida")),
+            "studyTopic": publicado, "related": mapas.get(tema["programa"], {}).get(codigo, {}).get("tai", []),
+            "directed": bool(mapas.get(tema["programa"], {}).get(codigo, {}).get("lectura_dirigida")),
             "quickPage": tema.get("pagina_repaso"), "overviewPage": tema.get("pagina_esquema"),
             "reading": lectura,
             "summary": resumen,
@@ -149,7 +151,7 @@ def incorporar_practica_por_tema(preguntas, temas, raiz, load, options_valid, ke
     incorporadas = []
     for tid, lote in load(archivo).items():
         tema = catalogo[tid]
-        bloque = "cyl" if tema["program"] == "cyl-soporte-2026" else tid.split("-")[0]
+        bloque = bloque_de_practica(tema["program"], tid)
         for numero, pregunta in enumerate(lote, 1):
             if not options_valid(pregunta) or not key_valid(pregunta.get("c")) or not pregunta.get("x"):
                 raise ValueError(f"Pregunta de práctica inválida en {tid}, número {numero}")

@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from programas import PATRON_PROGRAMAS_PDF
 from publicar_estudio import OUT, ROOT, load
 
 ASSETS = [
@@ -42,7 +43,7 @@ def main():
         manifest["pdfBase"] = "./biblioteca/"
         for topic in manifest.get("pdfTopics", []):
             name = topic["pdf"]
-            if not re.fullmatch(r"pdf/(?:tai-2026|cyl-soporte-2026)/[a-z0-9-]+\.pdf", name):
+            if not re.fullmatch(r"pdf/" + PATRON_PROGRAMAS_PDF + r"/[a-z0-9-]+\.pdf", name):
                 raise ValueError(f"Ruta de PDF inválida: {name}")
             path = (ROOT / "biblioteca" / name).resolve()
             if not path.is_relative_to((ROOT / "biblioteca" / "pdf").resolve()):

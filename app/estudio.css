@@ -543,7 +543,7 @@ kbd { padding: .12rem .32rem; border-radius: .26rem; background: var(--soft); co
 @media (min-width: 760px) {
   .layout:has(.question-pdf:not([hidden])) { height: 100dvh; min-height: 0; overflow: hidden; }
   .workspace:has(.question-pdf:not([hidden])) { height: 100dvh; }
-  main:has(.question-pdf:not([hidden])) { width: 100%; min-height: 0; padding: .75rem; overflow: hidden; }
+  main:has(.question-pdf:not([hidden])) { width: 100%; height: 100dvh; min-height: 0; padding: .75rem; overflow: hidden; }
   .question-workspace:has(.question-pdf:not([hidden])) {
     grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
     align-items: stretch; height: 100%; gap: .65rem;
