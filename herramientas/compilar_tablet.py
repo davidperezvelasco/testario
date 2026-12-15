@@ -13,7 +13,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
-from zipfile import ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -27,6 +27,7 @@ from servir_tablet import PACKAGE, PAIRING, private_address
 ROOT = Path(__file__).resolve().parents[1]
 APK = ROOT / "publicacion" / "opofuente-tablet.apk"
 PUBLIC_APK = ROOT / "publicacion" / "testario-publico.apk"
+PUBLIC_AAB = ROOT / "publicacion" / "testario-publico.aab"
 PUBLIC_PACKAGE = "es.testario.app"
 PRIVATE_PACKAGE = "es.opofuente.tablet"
 PUBLIC_MANIFEST = ROOT / "android" / "AndroidManifest.publico.xml"
@@ -82,6 +83,59 @@ def resolve_public_source(explicit):
             if explicit:
                 raise ValueError("El origen público debe contener estudio.html y estudio-datos/indice.json.")
     raise ValueError("No se encontró el origen público (publicacion/web o app).")
+
+
+def bundletool_candidates(directory):
+    directory = Path(directory)
+    if not directory.is_dir():
+        return []
+    found = set(directory.glob("bundletool-all-*.jar")) | set(directory.glob("**/bundletool-all-*.jar"))
+    return sorted(found)
+
+
+def bundletool_version_key(path):
+    match = re.search(r"(\d+(?:\.\d+)+)", Path(path).name)
+    return tuple(int(part) for part in match.group(1).split(".")) if match else ()
+
+
+def latest_bundletool_jar(paths):
+    jars = [Path(path) for path in paths]
+    return max(jars, key=bundletool_version_key) if jars else None
+
+
+def find_bundletool(home=None, sdk=None):
+    profile = Path(home).expanduser() if home else Path.home()
+    bases = [profile / ".android" / "bundletool"]
+    if sdk:
+        bases.append(Path(sdk) / "cmdline-tools")
+    return latest_bundletool_jar([jar for base in bases for jar in bundletool_candidates(base)])
+
+
+def base_module_entry(name):
+    if name == "AndroidManifest.xml":
+        return "manifest/AndroidManifest.xml"
+    if name == "resources.pb" or name.startswith(("res/", "assets/", "lib/")):
+        return name
+    return "root/" + name
+
+
+def build_base_module(proto_apk, dex_files, output):
+    with ZipFile(proto_apk) as archive, ZipFile(output, "w", compression=ZIP_DEFLATED) as module:
+        for name in archive.namelist():
+            if not name.endswith("/"):
+                module.writestr(base_module_entry(name), archive.read(name))
+        for dex in dex_files:
+            module.write(dex, "dex/" + Path(dex).name)
+    return output
+
+
+def signing_alias_from_keytool(output):
+    for line in (output or "").splitlines():
+        if "PrivateKeyEntry" in line:
+            alias = line.split(",", 1)[0].strip()
+            if alias:
+                return alias
+    return None
 
 
 def prepare_pairing():
@@ -185,6 +239,11 @@ def build_public(package=PUBLIC_PACKAGE, version_name="1.0.0", version_code=21,
     def run(*command):
         subprocess.run([str(part) for part in command], check=True)
 
+    def run_capture(*command):
+        return subprocess.run([str(part) for part in command], check=True, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace").stdout
+
+    bundle_generated = False
     with TemporaryDirectory(prefix="testario-publico-") as temporary:
         stage = Path(temporary)
         assets = stage / "assets"
@@ -210,6 +269,10 @@ def build_public(package=PUBLIC_PACKAGE, version_name="1.0.0", version_code=21,
         run(build_tools / "aapt2.exe", "compile", "--dir", res, "-o", stage / "res.zip")
         resources = stage / "resources.apk"
         run(build_tools / "aapt2.exe", "link", "-o", resources, "-I", android_jar,
+            "--manifest", manifest, "-A", assets, stage / "res.zip")
+        # En aapt2 35 la entrada para bundletool es --proto-format (sin --output-format).
+        proto_resources = stage / "resources-proto.apk"
+        run(build_tools / "aapt2.exe", "link", "--proto-format", "-o", proto_resources, "-I", android_jar,
             "--manifest", manifest, "-A", assets, stage / "res.zip")
         classes = stage / "classes"
         classes.mkdir()
@@ -248,19 +311,48 @@ def build_public(package=PUBLIC_PACKAGE, version_name="1.0.0", version_code=21,
         run(build_tools / "apksigner.bat", "verify", target)
         PUBLIC_APK.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(target, PUBLIC_APK)
+        bundletool = find_bundletool(sdk=sdk)
+        if bundletool is None:
+            print("AAB no generado: no se encontró bundletool-all-*.jar en el perfil local "
+                  "(%USERPROFILE%\\.android\\bundletool) ni en el SDK. "
+                  "Descarga oficial y pasos en ESTUDIO.md («Android público: compilación y tiendas»).")
+        else:
+            base_module = stage / "base.zip"
+            build_base_module(proto_resources, sorted(stage.glob("classes*.dex")), base_module)
+            unsigned_bundle = stage / "unsigned.aab"
+            run(jdk / "bin/java.exe", "-jar", bundletool, "build-bundle",
+                f"--modules={base_module}", f"--output={unsigned_bundle}")
+            listing = run_capture(jdk / "bin/keytool.exe", "-list", "-keystore", signing_key,
+                                  "-storetype", "PKCS12", "-storepass:file", password)
+            alias = signing_alias_from_keytool(listing)
+            if not alias:
+                raise ValueError("No se pudo determinar el alias de la clave de firma para el AAB.")
+            signed_bundle = stage / "signed.aab"
+            run(jdk / "bin/jarsigner.exe", "-keystore", signing_key, "-storetype", "PKCS12",
+                "-storepass:file", password, "-digestalg", "SHA-256", "-sigalg", "SHA256withRSA",
+                "-signedjar", signed_bundle, unsigned_bundle, alias)
+            run_capture(jdk / "bin/java.exe", "-jar", bundletool, "validate", f"--bundle={signed_bundle}")
+            run(jdk / "bin/java.exe", "-jar", bundletool, "build-apks", f"--bundle={signed_bundle}",
+                f"--output={stage / 'derivado.apks'}", "--mode=universal", f"--ks={signing_key}",
+                f"--ks-key-alias={alias}", f"--ks-pass=file:{password}")
+            PUBLIC_AAB.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(signed_bundle, PUBLIC_AAB)
+            bundle_generated = True
+            print(f"Bundletool: {bundletool.name}")
     size_mb = PUBLIC_APK.stat().st_size / 1_000_000
     print(PUBLIC_APK)
     print(f"Paquete: {package}  versión: {version_name} ({version_code})  origen: {source_dir}")
-    print(f"Tamaño: {size_mb:.1f} MB")
+    print(f"Tamaño APK: {size_mb:.1f} MB")
     if size_mb > MAX_PUBLIC_APK_MB:
         print("Aviso: supera los 200 MB del módulo base de un AAB de Play. "
               "Para Play usa asset packs o descarga diferida; el APK directo no tiene ese límite.")
-    bundletool_search = sdk / "cmdline-tools"
-    has_bundletool = shutil.which("bundletool") is not None or (
-        bundletool_search.is_dir() and any(bundletool_search.glob("**/bundletool*")))
-    if not has_bundletool:
-        print("AAB no generado aquí: bundletool no está en este SDK. "
-              "Pasos exactos en ESTUDIO.md («Publicación pública (Android)»).")
+    if bundle_generated:
+        bundle_mb = PUBLIC_AAB.stat().st_size / 1_000_000
+        print(PUBLIC_AAB)
+        print(f"Tamaño AAB: {bundle_mb:.1f} MB")
+        if bundle_mb > MAX_PUBLIC_APK_MB:
+            print("Aviso: el módulo base supera los 200 MB de Play. "
+                  "Para Play usa asset packs o descarga diferida; el APK directo no tiene ese límite.")
     return PUBLIC_APK
 
 

@@ -221,13 +221,14 @@ python -B -X utf8 herramientas/compilar_tablet.py --publico `
   --version-name 1.0.0 --version-code 21 --paquete es.testario.app
 ```
 
-El resultado va a `publicacion/testario-publico.apk` (nunca pisa
-`publicacion/opofuente-tablet.apk`). El origen web es `--origen` si se indica; por defecto
+El resultado va a `publicacion/testario-publico.apk` y, si bundletool está
+disponible en el perfil local, también a `publicacion/testario-publico.aab`
+(nunca pisa `publicacion/opofuente-tablet.apk`). El origen web es `--origen` si se indica; por defecto
 `publicacion/web/` si existe con `estudio.html` y `estudio-datos/indice.json`, y en su
 defecto `app/`. Opciones: `--url-actualizaciones`, `--version-name` (defecto `1.0.0`),
 `--version-code` (defecto `21`, debe ser mayor que 20), `--paquete`
 (defecto `es.testario.app`, distinto del privado para poder coexistir) y `--origen`.
-`targetSdkVersion` es 35, con iconos adaptativos (`ic_launcher`/`ic_launcher_round`).
+`targetSdkVersion` es 36, con iconos adaptativos (`ic_launcher`/`ic_launcher_round`).
 
 Permisos: sin URL de actualizaciones la APK no pide ningún permiso y no hace red. Con URL
 lleva solo `INTERNET` y `ACCESS_NETWORK_STATE` (este último únicamente para comprobar que
@@ -263,15 +264,42 @@ firma). Para publicar hay que generar y guardar fuera del repo una clave de subi
 Play y activar la firma de aplicaciones de Play; es una decisión de titularidad y copia de
 seguridad de David.
 
-AAB para Google Play: en este SDK (build-tools 35.0.0) no hay `bundletool`, así que aquí
-solo se genera el APK y **no** un `.aab` fingido. Pasos exactos para el AAB: crear un
-módulo Gradle de aplicación con `applicationId "es.testario.app"`, `compileSdk 35`,
-`minSdk 26`, `targetSdk 35` y el mismo `versionCode`/`versionName`; apuntar los `assets`
-a la carpeta web pública generada; declarar la clave de subida en `signingConfigs` leyendo
-el keystore y su contraseña desde fuera del repo; y ejecutar
-`.\gradlew.bat bundleRelease`. El `.aab` resultante va a
-`app/build/outputs/bundle/release/`. Ese mismo módulo es la vía para asset packs si el
-tamaño supera el módulo base.
+AAB para Google Play, sin Gradle: el mismo `--publico` genera también
+`publicacion/testario-publico.aab` **solo si** encuentra bundletool en el perfil
+local; si no está, genera solo el APK y avisa (nunca un `.aab` fingido). Herramienta
+usada: **bundletool 1.18.3** (`bundletool-all-1.18.3.jar`, 32.520.401 bytes) de la
+release oficial de GitHub `google/bundletool`, guardado fuera del repo en
+`%USERPROFILE%\.android\bundletool\`. Su SHA-256,
+`a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29`, es el que publica
+la propia release y coincide con el del fichero descargado (comprobado con
+`Get-FileHash -Algorithm SHA256`); `java -jar … version` devuelve `1.18.3`. Para
+reinstalarla basta descargar ese fichero de la release `1.18.3` a esa carpeta y
+repetir la comprobación de huella; la suite de tests no depende de la descarga.
+
+Procedimiento real en `compilar_tablet.py` (build-tools 35.0.0 y JDK 17 a mano):
+
+1. `aapt2 compile --dir res` y dos enlaces como hasta ahora: el binario para el APK
+   y `aapt2 link --proto-format` para el paquete (en esta versión de aapt2 la
+   bandera es `--proto-format`; no existe `--output-format`).
+2. Módulo base `base.zip` desde la salida proto: `manifest/AndroidManifest.xml`,
+   `resources.pb`, `res/`, `assets/` (la biblioteca pública), `dex/classes.dex`;
+   cualquier otra entrada del proto va a `root/`.
+3. `java -jar bundletool-all-1.18.3.jar build-bundle --modules=base.zip
+   --output=unsigned.aab`, sin `--config`: los valores por defecto comprimen los
+   assets JSON y el resultado valida (no hizo falta `uncompressedGlob`).
+4. Firma del AAB con `jarsigner` (`-digestalg SHA-256 -sigalg SHA256withRSA`,
+   contraseña solo por `-storepass:file` desde el fichero local) usando **la misma
+   clave local del perfil** que firma el APK; el alias se lee con
+   `keytool -list -storepass:file …` (nunca se imprime la contraseña). Sin clave
+   local rige el mismo aviso de firma de depuración temporal: **no apto para tienda**.
+5. Comprobaciones en la propia compilación: `bundletool validate --bundle=…` sobre
+   el AAB firmado y `bundletool build-apks --mode=universal` para demostrar que se
+   deriva un APK; su `aapt2 dump badging` da `es.testario.app`, versión
+   `1.0.0` (`21`) y `targetSdkVersion 36`, igual que el APK directo.
+
+Tamaños verificados: APK público 25.301.096 bytes (25,3 MB) y AAB 25.242.892 bytes
+(25,2 MB), muy por debajo del límite de 200 MB del módulo base de Play; el script
+avisa si alguna compilación los supera.
 
 Tamaño: `app/estudio-datos` ocupa unos 161 MB sin comprimir, pero el JSON se comprime
 muy bien: con `app/` como origen de prueba el APK resultante mide 44,2 MB, así que cabe
