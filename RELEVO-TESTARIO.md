@@ -615,6 +615,10 @@ Quería los PDF en LaTeX.
   permitidas.
 - `app/estudio-sw.mjs`: `SHELL_CACHE` a `opofuente-estudio-shell-v19` para que
   los clientes con la edición anterior renueven el índice y sus PDF.
+- `app/estudio-tema-vista.mjs`: la vista de un tema muestra ahora **Temario
+  completo · N pág. (PDF)** junto a **Resumen breve (PDF)** en la cabecera del
+  tema, sin tener que entrar en un apartado ni buscar el PDF en Temario;
+  `dispatch("pdf")` con valor vacío abre el PDF en su ficha inicial.
 - `politica_publica.json`: documentada la familia `pdf-temario-programa`
   (propio, publicable). `ESTUDIO.md` actualizado.
 - Pruebas: `test_publica.py` y `test_verificar_web.py` actualizados al nuevo
