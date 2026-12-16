@@ -105,6 +105,18 @@
 .gt .prose h1 { font-family: var(--of-ui) }
 .gt .prose h2 { font: 700 1.45rem/1.28 var(--of-ui) }
 .gt .prose h4 { font: 700 1.15rem/1.35 var(--of-ui); margin-top: 6px }
+.gt .guided-copy > h4:not(:first-child) {
+  margin-top: 1.35rem; padding-bottom: 6px; border-bottom: 1px solid var(--of-edge);
+  color: var(--of-brand); font-size: 1.05rem; letter-spacing: .01em;
+}
+.gt .guided-copy > h4 + p { margin-top: .35rem; color: var(--of-ink) }
+.gt .guided-copy .tabla, .gt .guided-copy > table {
+  margin: 10px 0 14px; border: 1px solid var(--of-edge); border-radius: 12px;
+  border-collapse: separate; border-spacing: 0; overflow: hidden; background: var(--of-sheet);
+}
+.gt .guided-copy .tabla :is(td, th), .gt .guided-copy > table :is(td, th) { padding: 10px 12px; border-bottom: 1px solid var(--of-edge) }
+.gt .guided-copy .tabla tbody tr:last-child td, .gt .guided-copy > table tbody tr:last-child td { border-bottom: 0 }
+.gt .guided-copy .tabla tbody tr:nth-child(even), .gt .guided-copy > table tbody tr:nth-child(even) { background: var(--of-bg) }
 .gt .prose ul, .gt .prose ol { padding-inline-start: 26px }
 .gt .prose li + li { margin-top: 8px }
 .gt .prose code { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: .92em; background: var(--of-bg); padding: 1px 6px; border-radius: 6px }
@@ -205,13 +217,44 @@
 /* Selector de apartado y esenciales/tarjetas heredadas */
 .gt .field { display: flex; align-items: center; gap: 10px; font-weight: 650 }
 .gt .field select, .gt .field input { min-height: 48px; padding: 8px 12px; border: 1px solid var(--of-edge); border-radius: var(--of-r); background: var(--of-sheet); color: var(--of-ink); font: inherit }
-.gt .guided-essentials { background: var(--of-soft); color: var(--of-ink); border-radius: var(--of-card); padding: var(--of-s5) var(--of-s6) }
+.gt .guided-essentials {
+  background: var(--of-sheet); color: var(--of-ink); border: 1px solid var(--of-edge);
+  border-top: 3px solid var(--of-brand); border-radius: var(--of-card);
+  padding: var(--of-s5) var(--of-s6) var(--of-s6); box-shadow: 0 1px 2px rgba(13, 40, 30, .05);
+}
+.gt .guided-essentials .ge-head { display: flex; flex-direction: column; gap: 2px; margin-bottom: 4px }
+.gt .guided-essentials .ge-kicker { font: 700 .72rem/1.3 var(--of-ui); letter-spacing: .09em; text-transform: uppercase; color: var(--of-sub) }
+.gt .guided-essentials h2 { font: 700 1.12rem/1.35 var(--of-ui); color: var(--of-ink) }
 .gt .guided-essentials strong { color: var(--of-brand) }
 
 .gt .guided-essentials li strong { margin-inline-end: 0 }
 .gt .correction { color: var(--of-ink) }
 .gt .guided-card { color: var(--of-ink) }
-.gt .guided-essentials ul { padding-inline-start: 22px; display: grid; gap: 8px; margin-top: 10px }
+.gt .guided-essentials ul.ge-list { list-style: none; padding: 0; display: grid; gap: 10px; margin-top: 12px; counter-reset: ge-item }
+.gt .guided-essentials .ge-list li {
+  counter-increment: ge-item; display: grid; grid-template-columns: 28px minmax(0, 1fr);
+  column-gap: 10px; row-gap: 2px; align-items: start; padding: 11px 13px;
+  background: var(--of-bg); border: 1px solid var(--of-edge); border-radius: 12px;
+}
+.gt .guided-essentials .ge-list li::before {
+  content: counter(ge-item); grid-column: 1; grid-row: 1 / span 2; align-self: start;
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--of-brand); color: var(--of-onbrand); font: 700 .8rem/1 var(--of-ui);
+}
+.gt .guided-essentials .ge-list li > strong { grid-column: 2; font: 700 .76rem/1.35 var(--of-ui); letter-spacing: .04em; text-transform: uppercase }
+.gt .guided-essentials .ge-list li > span { grid-column: 2; font: 1.02rem/1.55 var(--of-book); color: var(--of-ink) }
+.gt .guided-essentials .ge-more { margin-top: 8px; border-top: 1px solid var(--of-edge); padding-top: 4px }
+.gt .gt-idea-group { counter-reset: idea; background: var(--of-sheet); border: 1px solid var(--of-edge); border-inline-start: 4px solid var(--of-brand); padding: 16px 18px }
+.gt .gt-idea-group .gt-idea {
+  counter-increment: idea; position: relative; margin-top: 10px; padding: 10px 12px 10px 38px;
+  background: var(--of-bg); border: 1px solid var(--of-edge); border-radius: 12px;
+}
+.gt .gt-idea-group .gt-idea + .gt-idea { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--of-edge) }
+.gt .gt-idea-group .gt-idea::before {
+  content: counter(idea); position: absolute; left: 10px; top: 11px; display: grid; place-items: center;
+  width: 22px; height: 22px; border-radius: 50%; background: var(--of-brand); color: var(--of-onbrand);
+  font: 700 .72rem/1 var(--of-ui);
+}
 .gt .guided-card { background: var(--of-sheet); border: 1px solid var(--of-edge); border-radius: var(--of-card); padding: var(--of-s5) var(--of-s6) }
 .gt .guided-card-prompt { font: 1.15rem/1.6 var(--of-book) }
 .gt .guided-card-answer summary { color: var(--of-brand); font-weight: 650; margin-top: 12px }
@@ -224,7 +267,6 @@
 .gt .gt-revelar > summary::after { content: "›"; margin-inline-start: 8px; font-size: 1.3rem; line-height: 1; transition: transform .16s ease }
 .gt .gt-revelar[open] > summary::after { transform: rotate(90deg) }
 .gt .gt-respuesta { display: grid; gap: 12px; margin-top: var(--of-s2) }
-.gt .gt-idea-group .gt-idea + .gt-idea { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--of-edge) }
 
 .gt .guided-correction, .gt #guided-fallos, .gt #guided-checkpoint { scroll-margin-top: var(--gt-bar-offset, 0px) }
 .gt .gt-corr-actions { margin-top: var(--of-s4) }

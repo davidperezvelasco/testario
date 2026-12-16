@@ -431,22 +431,80 @@ class StudyPdf extends HTMLElement {
       if (this.outline.value === "") return;
       const selected = destinations[this.outline.value];
       this.outline.value = "";
-      const navigation = ++this.navigation;
-      try {
-        const destination = typeof selected === "string" ? await this.document.getDestination(selected) : selected;
-        if (!destination) return;
-        const [reference, view, leftOrTop, top] = destination;
-        const index = Number.isInteger(reference) ? reference : await this.document.getPageIndex(reference);
-        const page = await this.document.getPage(index + 1);
-        if (navigation !== this.navigation || !this.isConnected) return;
-        const y = view.name === "XYZ" ? top : view.name === "FitH" || view.name === "FitBH" ? leftOrTop : null;
-        const offset = Number.isFinite(y) ? Math.max(0, Math.min(1, (page.view[3] - y) / (page.view[3] - page.view[1]))) : 0;
-        this.go(index + 1, offset);
       this.menu.open = false;
-      } catch {
-        if (this.isConnected && navigation === this.navigation) this.output.textContent = "Apartado no disponible";
-      }
+      await this.goToDestination(selected);
     };
+  }
+
+  async goToDestination(selected) {
+    if (!selected || !this.document) return false;
+    const navigation = ++this.navigation;
+    try {
+      const destination = typeof selected === "string"
+        ? await this.document.getDestination(selected) : Array.isArray(selected) ? selected : null;
+      if (!destination) return false;
+      const [reference, view, leftOrTop, top] = destination;
+      const index = Number.isInteger(reference) ? reference : await this.document.getPageIndex(reference);
+      const page = await this.document.getPage(index + 1);
+      if (navigation !== this.navigation || !this.isConnected) return false;
+      const name = view?.name;
+      const y = name === "XYZ" ? top : name === "FitH" || name === "FitBH" ? leftOrTop : null;
+      const offset = Number.isFinite(y)
+        ? Math.max(0, Math.min(1, (page.view[3] - y) / (page.view[3] - page.view[1]))) : 0;
+      this.go(index + 1, offset);
+      return true;
+    } catch {
+      if (this.isConnected && navigation === this.navigation) this.output.textContent = "Apartado no disponible";
+      return false;
+    }
+  }
+
+  // Enlaces internos y externos dibujados sobre la pagina: el indice del PDF
+  // (y cualquier referencia cruzada) es clicable dentro del visor web.
+  async addLinkLayer(page, view, holder, number) {
+    let annotations = [];
+    try { annotations = await page.getAnnotations({ intent: ["display"] }); } catch { return; }
+    const links = annotations.filter(annotation => annotation.subtype === "Link" &&
+      (annotation.dest || annotation.url || annotation.unsafeUrl || annotation.action?.dest));
+    if (!links.length) return;
+    const layer = document.createElement("div");
+    layer.className = "pdf-links";
+    const [a, b, c, d, e, f] = view.transform;
+    for (const annotation of links) {
+      const rect = annotation.rect;
+      if (!Array.isArray(rect)) continue;
+      const points = [[rect[0], rect[1]], [rect[2], rect[1]], [rect[0], rect[3]], [rect[2], rect[3]]]
+        .map(([x, y]) => [a * x + c * y + e, b * x + d * y + f]);
+      const xs = points.map(point => point[0]), ys = points.map(point => point[1]);
+      const left = Math.min(...xs), top = Math.min(...ys);
+      const width = Math.max(...xs) - left, height = Math.max(...ys) - top;
+      if (width < 2 || height < 2) continue;
+      const external = annotation.url || annotation.unsafeUrl;
+      const dest = annotation.dest ?? annotation.action?.dest;
+      const node = document.createElement(external ? "a" : "button");
+      if (external) {
+        node.href = external;
+        node.target = "_blank";
+        node.rel = "noopener";
+        node.title = "Abrir enlace externo";
+      } else {
+        node.type = "button";
+        node.title = "Ir al apartado enlazado en el PDF";
+        node.setAttribute("aria-label", `Ir al apartado enlazado de la página ${number}`);
+        node.onclick = event => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (dest) this.goToDestination(dest);
+        };
+      }
+      node.className = "pdf-link";
+      node.style.left = `${left / view.width * 100}%`;
+      node.style.top = `${top / view.height * 100}%`;
+      node.style.width = `${width / view.width * 100}%`;
+      node.style.height = `${height / view.height * 100}%`;
+      layer.append(node);
+    }
+    if (layer.children.length) holder.append(layer);
   }
 
   readingPosition() {
@@ -664,7 +722,10 @@ class StudyPdf extends HTMLElement {
       canvas.setAttribute("aria-label", `Página ${number}`);
       state.task = page.render({ canvas, viewport: view, transform: [scale, 0, 0, scale, 0, 0] });
       await state.task.promise;
-      if (this.inFlight.get(number) === state) holder.replaceChildren(canvas);
+      if (this.inFlight.get(number) === state) {
+        holder.replaceChildren(canvas);
+        this.addLinkLayer(page, view, holder, number);
+      }
     } catch (error) {
       if (error.name !== "RenderingCancelledException" && this.inFlight.get(number) === state) {
         holder.textContent = `No se pudo mostrar la página ${number}.`;

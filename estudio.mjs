@@ -704,7 +704,7 @@ function studyTopicOptions(available) {
 }
 
 function studySetup() {
-  setMain("study", heading("Tests") + `
+  setMain("study", heading("Tests", "Elige qué quieres practicar. Corrección inmediata, hoja de respuestas para moverte entre preguntas y PDF del tema al lado.") + `
     <form id="study-form" class="panel pr-setup">
       <div class="form-grid">
         <label class="field">Programa<select name="scope">${option("", "Todos los programas")}${directoryPrograms().map(p => option(p.scope, p.name)).join("")}${option("technical", "Tecnología de otros exámenes C1")}</select></label>
@@ -1031,7 +1031,7 @@ let lastCaseTrack = "";
 let lastCaseStatus = "pending";
 
 function caseSetup() {
-  setMain("cases", heading("Supuestos") + `<div class="of-extras">
+  setMain("cases", heading("Supuestos", "Casos prácticos para razonar: lee el enunciado, guarda tu planteamiento y comprueba cada paso.") + `<div class="of-extras">
     <div class="download-tabs" aria-label="Tipo de supuesto">
       <button type="button" class="button quiet" id="cases-test" aria-pressed="true">Tipo test</button>
       <button type="button" class="button quiet" id="cases-written" aria-pressed="false">Escritos</button>
@@ -2640,6 +2640,7 @@ function renderSession(focus = true, afterAnswer = false) {
     ${position}
     ${s.questions.length > 1 ? `<progress class="session-track" aria-label="Preguntas respondidas"
       max="${s.questions.length}" value="${answeredCount}"></progress>` : ""}
+    ${!exam && s.questions.length > 1 ? studyNavigation(s, answeredCount) : ""}
     ${caseText ? `<details class="context study-aid" id="case-inline" ${s.caseExpanded ? "open" : ""}><summary>Enunciado del supuesto</summary>
       <div class="reading">${readingText(caseText)}</div></details>` : ""}
     ${!caseText && !s.context && q.context && !(inlineFigure && reveal) ? `<details class="panel context question-context${inlineFigure ? " question-figure" : ""}" ${reveal ? "" : "open"}>
@@ -2693,11 +2694,10 @@ function renderSession(focus = true, afterAnswer = false) {
     if (get("submit-exam")) get("submit-exam").onclick = submitExam;
     if (get("submit-exam-sheet")) get("submit-exam-sheet").onclick = submitExam;
     get("exit-exam").onclick = () => leaveExam("home");
-    main.querySelectorAll("[data-index]").forEach(btn => { btn.onclick = () => move(Number(btn.dataset.index)); });
-    const sheet = get("exam-sheet");
+  } else {
+    const sheet = get("study-sheet");
     if (sheet) sheet.ontoggle = () => { s.sheetOpen = sheet.open; if (sheet.open) requestAnimationFrame(fitExamSheet); };
     if (sheet?.open) requestAnimationFrame(fitExamSheet);
-  } else {
     if (get("exit-session")) get("exit-session").onclick = exitSession;
     if (get("repasar-question")) get("repasar-question").onclick = () => {
       const aid = get("study-aid");
@@ -2723,6 +2723,7 @@ function renderSession(focus = true, afterAnswer = false) {
     bindQuestionPdf(aidQuestion, (s.pdfPinned && (!s.newOnly || reveal || s.consulted?.[s.index])) ||
       afterAnswer && !s.newOnly && !s.compact && !s.pdfClosed && (!s.packId || chosen !== q.c));
   }
+  main.querySelectorAll("[data-index]").forEach(btn => { btn.onclick = () => move(Number(btn.dataset.index)); });
   main.querySelectorAll("[data-choice]").forEach(btn => { btn.onclick = () => choose(Number(btn.dataset.choice)); });
   main.querySelectorAll("[data-rating]").forEach(btn => { btn.onclick = () => rate(Number(btn.dataset.rating)); });
   if (get("clear")) get("clear").onclick = () => choose(null);
@@ -2770,7 +2771,7 @@ function renderSession(focus = true, afterAnswer = false) {
 
  
 function fitExamSheet() {
-  const sheet = get("exam-sheet");
+  const sheet = get("exam-sheet") ?? get("study-sheet");
   const grid = sheet?.querySelector(".number-grid");
   if (!sheet?.open || !grid) return;
   const cells = [...grid.querySelectorAll("button")];
@@ -2819,6 +2820,31 @@ function examNavigation(s, answeredCount) {
     </div>
     </div>
     <div class="exam-sheet-actions">${button("Entregar simulacro", "submit-exam-sheet", "primary")}</div>
+  </details>`;
+}
+
+// Hoja de respuestas de practica: mismo navegador numerado que el simulacro
+// y, al corregir cada pregunta, marca acierto/fallo en la casilla.
+function studyNavigation(s, answeredCount) {
+  const state = i => {
+    if (!Number.isInteger(s.answers[i])) return "blank";
+    const q = s.questions[i];
+    return gradable(q) ? (s.answers[i] === q.c ? "ok" : "bad") : "done";
+  };
+  const icon = { ok: " ✓", bad: " ✗" };
+  return `<details class="exam-sheet study-sheet" id="study-sheet" ${s.sheetOpen ? "open" : ""}>
+    <summary>Hoja de respuestas · ${answeredCount} respondidas · ${s.questions.length - answeredCount} en blanco</summary>
+    <div class="number-grid-wrap">
+    <div class="number-grid" aria-label="Ir a la pregunta">
+      ${s.questions.map((_, i) => {
+        const st = state(i);
+        const extra = icon[st] ?? "";
+        const label = st === "ok" ? ", correcta" : st === "bad" ? ", incorrecta" : st === "blank" ? ", en blanco" : ", respondida";
+        return `<button type="button" data-index="${i}" data-state="${st}" aria-label="Pregunta ${i + 1}${label}"
+          data-answered="${st !== "blank"}" ${i === s.index ? 'aria-current="true"' : ""}>${i + 1}${extra}</button>`;
+      }).join("")}
+    </div>
+    </div>
   </details>`;
 }
 
