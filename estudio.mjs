@@ -2086,13 +2086,13 @@ function priorityView() {
       const study = current(t);
       return `<article class="panel priority-card">
         <div class="priority-heading"><div><small>${esc(t.label)}</small><h2>${esc(t.title)}</h2></div>
-          <div class="exam-signal"><strong>${own.series}</strong> <span>series del programa</span>
-            <progress max="${maximum}" value="${own.series}" aria-label="${esc(t.label)} en ${own.series} series de examen"></progress>
+          <div class="exam-signal"><strong>${own.series}</strong> <span>exámenes oficiales</span>
+            <progress max="${maximum}" value="${own.series}" aria-label="${esc(t.label)} en ${own.series} exámenes oficiales"></progress>
           </div></div>
         ${changes[t.id] ? `<p class="program-change"><strong>Programa 2026.</strong> ${esc(changes[t.id])}</p>` : ""}
         <p>${esc(t.review.summary)}</p>
         <ul class="priority-evidence"><li>${own.preguntas} preguntas distintas</li>
-          <li>${recent.series} series desde ${t.priority.since}</li><li>${extra.series} series complementarias</li></ul>
+          <li>${recent.series} exámenes desde ${t.priority.since}</li><li>${extra.series} exámenes de referencia</li></ul>
         ${study ? `<p class="personal-signal">${study.seen} practicadas · ${study.wrong} con último intento fallado · ${study.due} pendientes</p>` : ""}
         <div class="actions">
           <button type="button" class="button primary" data-priority-test="${esc(t.id)}">Practicar tema</button>
@@ -2100,8 +2100,8 @@ function priorityView() {
         </div>
         <details class="topic-details"><summary>Conceptos y frecuencia</summary><ul class="concept-evidence">
           ${concepts.map(c => `<li><strong>${esc(c.name)}</strong><span>${c.own.series ?
-            `${c.own.series} series propias · ${c.own.preguntas} preguntas` :
-            c.extra.series ? `${c.extra.series} series complementarias` : "Incluido en el programa"}</span></li>`).join("")}
+            `${c.own.series} exámenes oficiales · ${c.own.preguntas} preguntas` :
+            c.extra.series ? `${c.extra.series} exámenes de referencia` : "Incluido en el programa"}</span></li>`).join("")}
         </ul></details></article>`;
     }).join("") + (selected.length > limit ? `<div class="actions">${button(`Ver más temas (${selected.length - limit})`, "priority-more")}</div>` : "");
   }
@@ -2477,7 +2477,11 @@ async function go(view) {
   setSesion(null);
   const needs = lazyForView[view];
   if (needs?.length) {
+    const aviso = setTimeout(() => {
+      if (version === launchVersion) setMain(view, '<p role="status" class="of-home">Cargando…</p>');
+    }, 150);
     try { await ensureLazy(needs); } catch { /* Sin el perezoso, la vista pinta lo que haya en el índice. */ }
+    finally { clearTimeout(aviso); }
     if (version !== launchVersion) return;
   }
   getProgram();
