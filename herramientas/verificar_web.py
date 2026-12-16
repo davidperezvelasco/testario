@@ -3,8 +3,11 @@
 Comprueba sobre publicacion/web/: ficheros imprescindibles, JSON válidos,
 referencias del indice (theoryFile, caseFile, materialFiles...), lista SHELL
 del service worker, enlaces locales del HTML, manifiesto, sitemap y que el
-índice sea el público (pdfBase null). Escribe el inventario con hashes en
-publicacion/web-inventario.json para revisarlo antes de subirlo.
+índice sea el público (pdfBase null o "./" y sin pdfCollection). Si sirve
+PDF propios (pdfBase "./"), comprueba que existen los PDF de pdfTopics y de
+los packs, con su tamaño, y que no hay ninguna colección de terceros.
+Escribe el inventario con hashes en publicacion/web-inventario.json para
+revisarlo antes de subirlo.
 
 Uso: python -B herramientas/verificar_web.py [--web DIR] [--inventario FILE]
 Sale con código 1 si hay problemas.
@@ -28,6 +31,7 @@ IMPRESCINDIBLES = [
 ]
 HREF = re.compile(r'''(?:href|src)\s*=\s*["']([^"'#]+)''')
 SHELL = re.compile(r'"((?:estudio-datos/)?[^"]+\.(?:mjs|css|html|json|png|xml|txt))"')
+PDF_DIRS_PERMITIDOS = {"tai-2026", "cyl-soporte-2026", "gsi-2026", "lecturas", "resumenes"}
 
 
 def sha256(path):
@@ -69,8 +73,63 @@ def main(argv=None):
         except (OSError, ValueError) as e:
             problemas.append(f"estudio-datos/indice.json no parsea: {e}")
     if isinstance(indice, dict):
-        if indice.get("pdfBase") is not None:
-            problemas.append("el indice no es el publico (pdfBase debe ser null)")
+        pdf_base = indice.get("pdfBase")
+        if pdf_base not in (None, "./"):
+            problemas.append("el indice no es el publico (pdfBase debe ser null o ./)")
+        if indice.get("pdfCollection"):
+            problemas.append("el indice publico no debe llevar pdfCollection")
+        pdf_refs = []
+        for topic in indice.get("pdfTopics") or []:
+            for pdf in (topic.get("pdf"), (topic.get("reading") or {}).get("pdf"),
+                        (topic.get("summary") or {}).get("pdf")):
+                if pdf:
+                    pdf_refs.append(pdf)
+        pdf_refs = sorted(set(pdf_refs))
+        if pdf_refs and pdf_base != "./":
+            problemas.append("el indice tiene PDF en pdfTopics pero pdfBase no es ./")
+        for rel in pdf_refs:
+            partes = rel.split("/")
+            if len(partes) != 3 or partes[0] != "pdf" or partes[1] not in PDF_DIRS_PERMITIDOS:
+                problemas.append(f"pdfTopic con ruta no permitida: {rel}")
+                continue
+            ruta = web / rel
+            if not ruta.is_file():
+                problemas.append(f"PDF de pdfTopics ausente: {rel}")
+            elif ruta.stat().st_size == 0 or ruta.read_bytes()[:5] != b"%PDF-":
+                problemas.append(f"PDF de pdfTopics invalido: {rel}")
+        descargas_path = indice.get("downloadsFile")
+        if descargas_path and f"estudio-datos/{descargas_path}" in hay:
+            try:
+                packs = json.loads((web / "estudio-datos" / descargas_path).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                packs = []
+            for pack in packs if isinstance(packs, list) else []:
+                for pdf in pack.get("pdfs") or []:
+                    rel = pdf.get("path") or ""
+                    partes = rel.split("/")
+                    if len(partes) != 3 or partes[0] != "pdf" or partes[1] not in PDF_DIRS_PERMITIDOS:
+                        problemas.append(f"pack {pack.get('id')}: PDF con ruta no permitida: {rel}")
+                        continue
+                    if pdf_base != "./":
+                        problemas.append(f"pack {pack.get('id')}: PDF sin pdfBase ./")
+                    ruta = web / rel
+                    if not ruta.is_file():
+                        problemas.append(f"pack {pack.get('id')}: PDF ausente: {rel}")
+                    elif pdf.get("bytes") is not None and ruta.stat().st_size != pdf["bytes"]:
+                        problemas.append(f"pack {pack.get('id')}: tamaño de PDF no coincide: {rel}")
+        carpeta_pdf = web / "pdf"
+        if carpeta_pdf.is_dir():
+            for pdf_file in sorted(carpeta_pdf.rglob("*")):
+                if not pdf_file.is_file():
+                    continue
+                rel = pdf_file.relative_to(web).as_posix()
+                partes = rel.split("/")
+                if len(partes) != 3 or partes[1] not in PDF_DIRS_PERMITIDOS:
+                    problemas.append(f"PDF no permitido en la web publica: {rel}")
+                elif pdf_file.stat().st_size == 0 or pdf_file.read_bytes()[:5] != b"%PDF-":
+                    problemas.append(f"PDF invalido en la web publica: {rel}")
+        elif pdf_refs:
+            problemas.append("falta la carpeta pdf/ con los PDF publicos")
         refs = []
         for clave in ("theoryFile", "caseFile", "openFile", "examenesFile"):
             if indice.get(clave):

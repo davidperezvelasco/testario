@@ -591,5 +591,46 @@ Verificado en vivo: `/` → `estudio.html`, `legal.html`, 404 propia.
 Pendiente de David: `contactoEmail` (legal muestra aviso neutro),
 identificación LSSI, dominio propio, cuenta de Play. Post-lanzamiento
 Neon: UX-11 (hash SPA, único trabajo mayor), UX-12/14/15/28/29/30/31,
-pulido UX-05/16/17/22–26/33/34 y N1–N4. Colas editoriales sin cambios:
+pulido UX-05/16/17/22-26/33/34 y N1-N4. Colas editoriales sin cambios:
 letras (2.000), `w` media (435).
+
+## 16-12-2026 (tarde): PDF LaTeX en la edición pública
+
+**Petición de David.** En la web pública no se podían ver los PDF de temas,
+resúmenes ni esquemas: solo la ruta de estudio HTML, que además se veía mal.
+Quería los PDF en LaTeX.
+
+**Cambios.**
+- `publicar_estudio.py --publica`: el índice público lleva `pdfBase: "./"` y
+  copia a `publicacion/web/pdf/` los 330 PDF propios referenciados por
+  `pdfTopics` y por los `pdfs` de los packs: temario completo (124),
+  lecturas (82) y resúmenes (124), ~196,8 MB. Solo se admiten las carpetas
+  `tai-2026`, `cyl-soporte-2026`, `gsi-2026`, `lecturas` y `resumenes`;
+  `telegram-tai-2026` y `colecciones` (terceros) siguen fuera. Se borran
+  copias obsoletas bajo `publicacion/web/pdf/`. Los packs de descarga
+  conservan sus `pdfs` (256 de 262) para el modo sin conexión.
+- `empaquetar_web.py` acepta `pdfBase "./"` (sigue rechazando `pdfCollection`).
+  `verificar_web.py` valida todos los PDF referenciados (existencia, tamaño,
+  cabecera `%PDF-`), los tamaños de los packs y que no haya carpetas de PDF no
+  permitidas.
+- `app/estudio-sw.mjs`: `SHELL_CACHE` a `opofuente-estudio-shell-v19` para que
+  los clientes con la edición anterior renueven el índice y sus PDF.
+- `politica_publica.json`: documentada la familia `pdf-temario-programa`
+  (propio, publicable). `ESTUDIO.md` actualizado.
+- Pruebas: `test_publica.py` y `test_verificar_web.py` actualizados al nuevo
+  contrato; `test_estudio_shell.mjs` a v19.
+
+**Verificación.** Build público: 792 ficheros, 273,3 MB, `verificar_web` 0
+problemas/0 avisos. `pytest -q herramientas`: 472 passed, 1 skipped. Node:
+80/0. `probar_publicacion.py`: 14 checks, `problems: []`. Navegador (Edge,
+subruta `/web/` como Pages): abierto el PDF completo de B1·T1 (126 pág.) y su
+Resumen breve (3 pág.) en el visor PDF.js, peticiones 200, sin errores de
+consola. Publicado en `gh-pages` y verificado en vivo.
+
+**Pendiente.** Subir la rama `gh-pages` (792 ficheros) y comprobar
+`https://davidperezvelasco.github.io/testario/pdf/...`. El APK/AAB público
+sigue sin empotrar los PDF (25,3 MB); si se quiere PDF dentro de la app
+Android, decidir si se descargan o se incrustan vigilando el límite de 200 MB.
+Colas editoriales pendientes sin cambios: letras (2.000), `w` media (435),
+Constitución (92 apartadas), temas sin PDF (1.112), pasada física de tablet,
+UX-11 y pulido Neon.

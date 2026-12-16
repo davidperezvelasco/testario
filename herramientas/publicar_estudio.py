@@ -28,6 +28,59 @@ ROOT = Path(__file__).resolve().parents[1]
 D = ROOT / "datos"
 OUT = ROOT / "app" / "estudio-datos"
 PUBLIC_OUT = ROOT / "publicacion" / "web" / "estudio-datos"
+# Colecciones de PDF propias que acompanan al temario publico (LaTeX
+# compilado por el proyecto). Fuera quedan las colecciones de terceros
+# (telegram-tai-2026, colecciones): nunca se copian al build publico.
+PUBLIC_PDF_DIRS = ("tai-2026", "cyl-soporte-2026", "gsi-2026", "lecturas", "resumenes")
+
+
+def pdf_paths_publicos(directory):
+    """Rutas de PDF (relativas a biblioteca/) que necesita el indice publico."""
+    paths = set()
+    for topic in directory.get("pdfTopics") or []:
+        for pdf in (topic.get("pdf"), (topic.get("reading") or {}).get("pdf"),
+                    (topic.get("summary") or {}).get("pdf")):
+            if pdf:
+                paths.add(pdf)
+    for pack in directory.get("downloads") or []:
+        for pdf in pack.get("pdfs") or []:
+            if pdf.get("path"):
+                paths.add(pdf["path"])
+    return sorted(paths)
+
+
+def publicar_pdfs_publicos(directory):
+    """Copia a publicacion/web/ los PDF propios referenciados por el indice publico.
+
+    Solo admite pdf/<coleccion propia>/<fichero>.pdf. Borra copias obsoletas
+    bajo publicacion/web/pdf para que no quede ningun PDF de terceros.
+    """
+    web = PUBLIC_OUT.parent
+    wanted = {}
+    for rel in pdf_paths_publicos(directory):
+        parts = rel.split("/")
+        if len(parts) != 3 or parts[0] != "pdf" or parts[1] not in PUBLIC_PDF_DIRS:
+            raise ValueError(f"PDF fuera de las colecciones publicas permitidas: {rel}")
+        source = ROOT / "biblioteca" / rel
+        if not source.is_file():
+            raise FileNotFoundError(f"PDF referenciado ausente en biblioteca: {rel}")
+        wanted[rel] = source
+    dest = web / "pdf"
+    for rel, source in wanted.items():
+        target = web / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    if dest.is_dir():
+        for path in sorted(dest.rglob("*")):
+            if path.is_file() and path.relative_to(web).as_posix() not in wanted:
+                path.unlink(missing_ok=True)
+        for folder in sorted((p for p in dest.rglob("*") if p.is_dir()),
+                             key=lambda p: len(p.parts), reverse=True):
+            if not any(folder.iterdir()):
+                folder.rmdir()
+    return len(wanted)
+
+
 POLITICA_PATH = ROOT / "herramientas" / "politica_publica.json"
 PUBLIC_MODE = False
 REPORT = ROOT / "informes" / "cobertura-estudio.json"
@@ -1753,9 +1806,15 @@ def main():
     if args.publica:
         directory = limpiar_publico(directory, campos_borrar_publico)
         directory.pop("pdfCollection", None)
-        directory["pdfBase"] = None
+        # La edicion publica sirve los PDF propios del temario (LaTeX):
+        # pdfBase relativo a la raiz de la web publica y solo las colecciones
+        # permitidas; las colecciones de terceros siguen fuera.
+        directory["pdfBase"] = "./"
+        public_pdf_paths = set(pdf_paths_publicos(directory))
         for pack in directory.get("downloads") or []:
-            pack["pdfs"] = []
+            pack["pdfs"] = [pdf for pdf in (pack.get("pdfs") or [])
+                            if pdf.get("path") in public_pdf_paths]
+        pdf_copiados = publicar_pdfs_publicos(directory)
         publicables = {f["id"] for f in politica["familias"] if f["publicar_en_build_publico"]}
         familias_conservadas = ({fid for fid, n in resumen_publico["preguntas_por_familia"].items() if n}
                                 | {fid for fid, c in resumen_publico["casos_por_familia"].items() if c}) & publicables
@@ -1770,7 +1829,8 @@ def main():
         atomic_json(ROOT / "informes" / "publicacion" / "cobertura-publica.json",
                     encode({"counts": counts, "resumen": pdf_coverage, "pendientes": pdf_pending,
                             "familias": resumen_json}))
-        print(json.dumps({"modo": "publico", "familias": resumen_json}, ensure_ascii=False))
+        print(json.dumps({"modo": "publico", "familias": resumen_json,
+                          "pdf_publicos": pdf_copiados}, ensure_ascii=False))
     # Arranque ligero: glosario, catálogo de descargas y exámenes salen del
     # índice a ficheros perezosos que la app pide bajo demanda. El índice
     # solo guarda sus nombres (glossaryFile/downloadsFile/examsFile).

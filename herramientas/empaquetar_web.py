@@ -1,12 +1,13 @@
-"""Deja la web publica lista para servir: app estatica + estudio-datos publico.
+﻿"""Deja la web publica lista para servir: app estatica + estudio-datos publico.
 
 Requiere haber generado antes los datos con:
     python -B herramientas/publicar_estudio.py --publica
 que escribe en publicacion/web/estudio-datos/ (con creditos.json).
 Este script copia los activos estaticos de app/ (sin el estudio-datos
 privado) a la raiz de publicacion/web/ y comprueba que no queda ningun
-rastro interno en los JSON publicos. No incluye PDF de biblioteca:
-el indice publico lleva pdfBase null y pdfCollection ausente.
+rastro interno en los JSON publicos. Incluye los PDF propios del temario que
+copia publicar_estudio.py --publica a publicacion/web/pdf/ (pdfBase "./");
+las colecciones de terceros de biblioteca siguen fuera.
 """
 
 import argparse
@@ -332,7 +333,8 @@ def main():
         raise SystemExit("Falta el indice publico: ejecuta antes "
                          "'python -B herramientas/publicar_estudio.py --publica'.")
     manifiesto = json.loads(indice.read_text(encoding="utf-8"))
-    if manifiesto.get("pdfBase") is not None or manifiesto.get("pdfCollection") is not None:
+    if (manifiesto.get("pdfBase") not in (None, "./")
+            or manifiesto.get("pdfCollection") is not None):
         raise SystemExit("El indice no es el publico (pdfBase/pdfCollection): "
                          "ejecuta antes 'python -B herramientas/publicar_estudio.py --publica'.")
     app = ROOT / "app"

@@ -243,6 +243,14 @@
       "aplicar_en": "pdfCollection"
     },
     {
+      "id": "pdf-temario-programa",
+      "descripcion": "PDF de temario completo, lecturas y resumenes elaborados por el proyecto y compilados con LaTeX a partir de la misma doctrina publica del temario. Se publican en pdf/<programa>/, pdf/lecturas/ y pdf/resumenes/; las colecciones de terceros (telegram-tai-2026, colecciones) quedan fuera.",
+      "licencia": "propio",
+      "estado": "propio",
+      "publicar_en_build_publico": true,
+      "aplicar_en": "pdfTemario"
+    },
+    {
       "id": "temario-programa",
       "descripcion": "Ambito temario: titulos, resumenes, secciones y lecturas del programa elaborados por el proyecto, y programas oficiales de CyL. Se conserva en publico (con la limpieza de rastros internos).",
       "licencia": "propio",

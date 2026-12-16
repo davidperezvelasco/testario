@@ -207,8 +207,15 @@ def test_build_indices_coherentes(build):
     # Índice partido: si hay ficheros perezosos, los campos ya no van inline.
     if build.get("downloadsFile"):
         assert "downloads" not in build and "exams" not in build and "glossary" not in build
+    pdf_base = build.get("pdfBase")
     for pack in _lazy(build, "downloads", "downloadsFile"):
-        assert pack["pdfs"] == [], pack["id"]
+        for pdf in pack["pdfs"]:
+            ruta_pdf = pdf["path"]
+            assert ruta_pdf.startswith(("pdf/tai-2026/", "pdf/cyl-soporte-2026/",
+                                        "pdf/gsi-2026/", "pdf/lecturas/", "pdf/resumenes/")), ruta_pdf
+            archivo = WEB / ruta_pdf
+            assert pdf_base == "./" and archivo.is_file(), (pack["id"], ruta_pdf)
+            assert archivo.stat().st_size == pdf["bytes"], (pack["id"], ruta_pdf)
         payload = _cargar(pack["file"])
         if pack["kind"] == "caso":
             assert pack["count"] == len(payload["case"]["questions"])
@@ -248,7 +255,7 @@ def test_build_creditos_y_clave_por_confirmar(build):
         assert atribucion["autor"] == "Ismail Haddouche Rhali"
         assert atribucion["licencia_repo"] == "MIT"
         assert atribucion["licencia_casos"] == "CC BY-NC-SA 4.0"
-    assert build.get("pdfBase") is None
+    assert build.get("pdfBase") == "./"
     assert not build.get("pdfCollection")
     for q in _filas_bloques(build):
         if q.get("keyState") == "provisional":
@@ -263,6 +270,32 @@ def test_web_publica_no_copia_el_privado(build):
     if indice_privado.is_file():
         privado = json.loads(indice_privado.read_text(encoding="utf-8"))
         assert {b["file"] for b in build["blocks"]} != {b["file"] for b in privado["blocks"]}
+
+
+def test_web_publica_incluye_los_pdf_propios_del_temario(build):
+    assert build.get("pdfBase") == "./"
+    assert not build.get("pdfCollection")
+    esperadas = set()
+    for topic in build.get("pdfTopics") or []:
+        for pdf in (topic.get("pdf"), (topic.get("reading") or {}).get("pdf"),
+                    (topic.get("summary") or {}).get("pdf")):
+            if pdf:
+                esperadas.add(pdf)
+    assert esperadas, "el indice publico no referencia ningun PDF"
+    for rel in esperadas:
+        partes = rel.split("/")
+        assert partes[0] == "pdf" and partes[1] in {
+            "tai-2026", "cyl-soporte-2026", "gsi-2026", "lecturas", "resumenes"}, rel
+        archivo = WEB / rel
+        assert archivo.is_file() and archivo.read_bytes()[:5] == b"%PDF-", rel
+    carpeta = WEB / "pdf"
+    for archivo in carpeta.rglob("*"):
+        if archivo.is_file():
+            partes = archivo.relative_to(WEB).as_posix().split("/")
+            assert partes[1] in {"tai-2026", "cyl-soporte-2026", "gsi-2026",
+                                 "lecturas", "resumenes"}, archivo
+    assert not (WEB / "pdf" / "telegram-tai-2026").exists()
+    assert not (WEB / "pdf" / "colecciones").exists()
 
 
 def test_empaquetar_web_absolutiza_seo_solo_con_url_web(tmp_path):

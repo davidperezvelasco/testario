@@ -130,8 +130,13 @@ El primer comando aplica la política y escribe solo en `publicacion/web/estudio
 gitignored, regenerable). El segundo copia a `publicacion/web/` los activos estáticos de `app/`
 (sin el `estudio-datos` privado), crea la redirección `index.html` y falla si queda algún rastro
 interno en los JSON públicos. La raíz `publicacion/web/` se sirve tal cual con cualquier servidor
-de archivos estáticos HTTPS. El índice público lleva `pdfBase: null`, sin `pdfCollection` y con las
-descargas sin PDF: los PDF de biblioteca no forman parte de la edición pública.
+de archivos estáticos HTTPS. El índice público lleva `pdfBase: "./"`, sin `pdfCollection` y con los
+PDF propios del temario (completo, lecturas y resúmenes, compilados con LaTeX) copiados a
+`publicacion/web/pdf/<programa>/`, `pdf/lecturas/` y `pdf/resumenes/`. Las colecciones de terceros
+(`pdf/telegram-tai-2026/` y `pdf/colecciones/`) siguen fuera del build público. Los packs de descarga
+conservan sus `pdfs` para poder descargar el tema completo y la lectura y estudiarlos sin conexión.
+`verificar_web.py` comprueba que cada PDF referenciado existe, tiene tamaño coincidente y es un PDF
+válido, y que no hay ninguna carpeta de PDF no permitida.
 
 En `--publica`, `indice.topics` omite los temas con 0 preguntas y sin teoría
 real (sin `text`, `summary` ni material asociado): así no se listan en el
@@ -177,10 +182,11 @@ dominio).
   haría fallar la descarga sin conexión con «El material cambió durante la
   descarga». El HTML/JS/CSS ya sale limpio de `empaquetar_web.py` (sin
   comentarios internos de agentes); no necesita más minificación.
-- **PDFs grandes en R2:** los PDF de biblioteca no van en el build público
-  (`pdfBase: null`). Si en el futuro se publican, aloja los ficheros grandes
-  en Cloudflare R2 (10 GB gratis, sin coste de salida) y enlázalos desde el
-  índice, en vez de engordar el límite por fichero de Pages (25 MiB).
+- **PDFs propios en el build público:** los PDF LaTeX del temario se publican en
+  `publicacion/web/pdf/` (330 ficheros, ~197 MB; el mayor mide 7,7 MB). En GitHub Pages caben
+  (límite de sitio 1 GB y 100 MB por fichero); si el sitio crece o se busca aligerar la
+  descarga inicial, se pueden alojar en Cloudflare R2 y enlazarlos desde el índice. La web
+  pública pesa ~273 MB y ~792 ficheros tras añadir los PDF.
 - **Figuras PNG → WebP (cola, no aplicado):** en la instantánea hay 39 PNG en
   `figuras/` (4,73 MB). Medido con Pillow: las 25 mayores (4,11 MB) bajarían a
   1,08 MB con WebP con pérdida q82 (−74 %) o a 2,94 MB sin pérdida (−28 %).
@@ -409,9 +415,10 @@ avisa si alguna compilación los supera.
 Tamaño: `app/estudio-datos` ocupa unos 161 MB sin comprimir, pero el JSON se comprime
 muy bien: con `app/` como origen de prueba el APK resultante mide 44,2 MB, así que cabe
 en el módulo base de 200 MB de un AAB de Play. El script imprime el tamaño de cada
-compilación. Si el origen público final crece (por ejemplo con PDF), habrá que vigilar
-ese límite de 200 MB. Para adelgazar: no empotrar
-los PDF (la web pública sin PDF ya trabaja con `pdfBase` nulo), comprimir las figuras a
+compilación. El build público de la web ya incluye los PDF LaTeX en `publicacion/web/pdf/`
+(~197 MB), pero la APK/AAB pública empotra la biblioteca de datos (25,3 MB) sin esos PDF: si se
+decide incrustarlos, vigilar el límite de 200 MB del módulo base. Para adelgazar: no empotrar
+los PDF, comprimir las figuras a
 WebP, deduplicar fragmentos y, si aun así no basta, mover `estudio-datos` a un asset pack
 entregado al instalar o bajo demanda (en ese caso la lectura desde `AssetPackManager`
 sustituye a `assets`) o descargar los bloques por necesidad.
