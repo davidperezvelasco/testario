@@ -631,10 +631,29 @@ subruta `/web/` como Pages): abierto el PDF completo de B1·T1 (126 pág.) y su
 Resumen breve (3 pág.) en el visor PDF.js, peticiones 200, sin errores de
 consola. Publicado en `gh-pages` y verificado en vivo.
 
-**Pendiente.** Subir la rama `gh-pages` (792 ficheros) y comprobar
-`https://davidperezvelasco.github.io/testario/pdf/...`. El APK/AAB público
+**Pendiente.** El APK/AAB público
 sigue sin empotrar los PDF (25,3 MB); si se quiere PDF dentro de la app
 Android, decidir si se descargan o se incrustan vigilando el límite de 200 MB.
-Colas editoriales pendientes sin cambios: letras (2.000), `w` media (435),
+Colas editoriales pendientes: letras (1.707), `w` media (435),
 Constitución (92 apartadas), temas sin PDF (1.112), pasada física de tablet,
 UX-11 y pulido Neon.
+
+**Publicación.** `main` en `b652576`; `gh-pages` con 792 ficheros (330 PDF,
+~273 MB). En vivo verificado: `indice.json` con `pdfBase: "./"`, PDF completo
+de B1·T1 (200, 1,3 MB), resumen de B1·T1 (200, 96 KB) y `estudio-sw.mjs` v19.
+El push grande se hizo en lotes de ~15 MB por cortes intermitentes de red/DNS.
+
+## 16-12-2026 (tarde, 2): tanda 2 de letras de opción y RAG
+
+- **Letras de opción, tanda 2:** `herramientas/reescribir_letras_opciones.py
+  planificar --n 300 --tanda 2` + `aplicar` + `verificar`: 300 explicaciones GSI
+  (b2 237, b3 63; 37 ficheros `gsi-2026-*`), `c`/`o` intactos en 2.538 ids
+  (`errores: []`). Cola recalculada: 2.000 → **1.707** (b1 99, b2 131, b3 663,
+  b4 729, c1 67, cyl 10, sin 2, caso 6). Manifiesto
+  `informes/publicacion/tanda-letras-opciones-2.json`. Quedan referencias
+  residuales del tipo «La B, /22» que el molde no reescribe; la próxima tanda
+  debe añadir ese patrón al molde.
+- **RAG de Inforepositorios (segunda pasada):** 10 consultas locales; sin
+  candidato nuevo adoptable. Informe `informes/publicacion/rag-opofuente-2.md`.
+- **Republicación:** privada y pública regeneradas; `verificar_web` 0/0;
+  pytest 472+1 skipped, node 80/0, `probar_publicacion` 14/0.
