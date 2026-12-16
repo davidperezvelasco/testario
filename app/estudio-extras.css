@@ -270,10 +270,13 @@ body[data-sesion="examen"] .option.selected::after,
   content: ""; position: absolute; left: 9px; right: 9px; bottom: 5px; height: 4px;
   border-radius: 2px; background: currentColor;
 }
+.of .number-grid button[data-state="ok"] { background: var(--of-soft); border-color: var(--of-brand); color: var(--of-brand); }
+.of .number-grid button[data-state="bad"] { background: var(--of-pink); border-color: var(--of-red); color: var(--of-red); }
 .of .number-grid button[aria-current="true"] {
   background: var(--of-brand); color: var(--of-onbrand); border-color: var(--of-brand);
   outline: 3px solid var(--of-brand); outline-offset: 2px;
 }
+.of .study-sheet { margin-bottom: var(--of-s3); }
 .of .number-grid button:focus-visible { outline: 3px solid var(--of-focus); outline-offset: 2px; }
 /* Hoja plegada (la pliega C en el DOM): cerrada ocupa una sola fila.
    Se acota por clase prevista y, en genérico, por el <details> que
@@ -639,6 +642,16 @@ body[data-sesion="examen"] .option.selected::after,
 .of study-pdf .pdf-results select { background: var(--of-sheet); color: var(--of-ink); border-color: var(--of-edge); }
 .of study-pdf .pdf-paper { background: var(--of-bg); }
 .of study-pdf .pdf-paper canvas { box-shadow: var(--of-shadow); }
+.of study-pdf .pdf-stack figure { position: relative; }
+.of study-pdf .pdf-links { position: absolute; inset: 0; pointer-events: none; }
+.of study-pdf .pdf-link {
+  position: absolute; display: block; padding: 0; margin: 0; border: 0; border-radius: 3px;
+  background: transparent; color: transparent; cursor: pointer; pointer-events: auto;
+}
+.of study-pdf .pdf-link:hover, .of study-pdf .pdf-link:focus-visible {
+  background: color-mix(in srgb, var(--of-brand) 16%, transparent);
+  outline: 2px solid var(--of-brand); outline-offset: 1px;
+}
 .of study-pdf .pdf-reflow { background: var(--of-sheet); color: var(--of-ink); }
 .of study-pdf .pdf-rail-thumb { background: var(--of-track); }
 .of study-pdf .pdf-rail:hover .pdf-rail-thumb,

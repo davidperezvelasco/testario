@@ -499,7 +499,10 @@ def limpiar_publico(valor, campos_borrar, _campo=None):
         return [limpiar_publico(e, campos_borrar, _campo) for e in valor]
     if isinstance(valor, str):
         texto = _limpiar_texto_publico(valor)
+        # Nombre interno de la carpeta de Drive: en publico se usa un nombre
+        # legible (los rastros internos estan prohibidos en el build publico).
         if _campo not in ("e", "x", "w", "context", "o", "code"):
+            texto = texto.replace("drive-preparatai", "Preparación Drive")
             texto = quitar_fugas_visibles(texto)
         # La «i» del icono de información del PDF se extrae como letra suelta
         # al inicio de algunos párrafos de la lectura guiada («<p>i Título</p>»).
@@ -1821,9 +1824,11 @@ def main():
         atribuciones = [{**a, "licencia_repo_texto": (repository or {}).get("license")}
                         for a in politica.get("atribuciones") or []
                         if a.get("familia") in familias_conservadas]
+        familias_publicas = sorted("preparacion-drive" if fid == "drive-preparatai" else fid
+                                   for fid in familias_conservadas)
         atomic_json(OUT / "creditos.json",
                     encode({"version": 1, "atribuciones": atribuciones,
-                            "familias_publicadas": sorted(familias_conservadas)}))
+                            "familias_publicadas": familias_publicas}))
         directory["creditosFile"] = "creditos.json"
         resumen_json = {k: (dict(v) if isinstance(v, Counter) else v) for k, v in resumen_publico.items()}
         atomic_json(ROOT / "informes" / "publicacion" / "cobertura-publica.json",

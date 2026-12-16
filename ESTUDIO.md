@@ -292,14 +292,15 @@ lleva `creditosFile: "creditos.json"`). Forma del JSON:
 `python -B -X utf8 -m pytest -q herramientas/test_publica.py -p no:cacheprovider`
 (sin build público previo, sus test de integración se omiten).
 
-Primera medición con esta política (build privado entre paréntesis): 13.243 preguntas en bloques
-(26.540), 11.108 con clave (21.516), 66 supuestos de test con 1.354 preguntas con clave (117 y
-3.049) y 66 supuestos abiertos (77). Por familia quedan, entre otras, GSI 4.235, genéricas oficiales
-`p-` 2.778, C1 2.303, organismos 1.316, Haddouche 1.107, TAI 850, Cyl 299, normas 270, práctica
-propia 85 e histórico sin acreditar 66 (este último, fuera). Los 287 temas del índice se mantienen
-en ambos modos, y los 128 temas con preguntas con clave son los mismos: lo que sale son las copias
-de terceros, no cobertura nueva. El detalle completo por familia queda en
-`cobertura-publica.json` de cada generación.
+Medición vigente (16-12-2026, autorización del titular para publicar todo el banco): el build
+público coincide con el privado en **26.540 preguntas válidas**, **21.516 con clave**, **21.510 con
+explicación**, **117 supuestos de test** (3.049 preguntas con clave) y **77 supuestos abiertos**.
+Entran todas las familias de preguntas y supuestos, incluidas Telegram (3.632), Drive (2.872),
+ADAMS (2.527), Acid (1.159), Haddouche (1.107), GSI (4.235), etc. Se quedan fuera solo los PDF de
+la colección de Telegram (`pdf-coleccion-telegram`) y los anexos literales de terceros
+(`material-anexos-terceros`). El identificador interno `drive-preparatai` se publica como
+«Preparación Drive» y en créditos como `preparacion-drive`. El detalle completo por familia queda
+en `cobertura-publica.json` de cada generación.
 
 ## Servidor privado
 

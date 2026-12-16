@@ -491,12 +491,13 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
 
   function essentials(items) {
     if (!items?.length) return "";
-    const lista = grupo => `<ul>${grupo.map(item => `<li><strong>${esc(item.type)}</strong>
+    const lista = grupo => `<ul class="ge-list">${grupo.map(item => `<li><strong>${esc(item.type)}</strong>
       <span>${inline(item.text)}</span></li>`).join("")}</ul>`;
     const resto = items.slice(3);
     return `<section class="guided-essentials" aria-label="Con qué me quedo">
-      <h2>Con qué me quedo</h2>${lista(items.slice(0, 3))}
-      ${resto.length ? `<details class="gt-revelar"><summary>Ver ${resto.length} ${resto.length === 1 ? "clave más" : "claves más"}</summary>
+      <div class="ge-head"><span class="ge-kicker">Para recordar</span><h2>Con qué me quedo</h2></div>
+      ${lista(items.slice(0, 3))}
+      ${resto.length ? `<details class="gt-revelar ge-more"><summary>Ver ${resto.length} ${resto.length === 1 ? "clave más" : "claves más"}</summary>
         <div class="gt-respuesta">${lista(resto)}</div></details>` : ""}</section>`;
   }
 

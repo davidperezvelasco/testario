@@ -672,3 +672,40 @@ El push grande se hizo en lotes de ~15 MB por cortes intermitentes de red/DNS.
 - **Verificación:** `verificar_web` 0/0; en navegador local el enlace de
   descarga aparece dentro del visor con la URL del PDF sin hash; tests node
   55/55 en shell+tema.
+
+## 16-12-2026 (tarde, 4): preguntas públicas completas, PDF clicable, Repaso y hoja de Tests
+
+**Petición de David.** Publicar todas las preguntas (veía 4.105), revisar la app
+(UI, espacios, PDFs, plantillas TeX), que el índice del PDF lleve al apartado,
+rehacer «Repaso de un vistazo», mejorar Tests (hoja completa y sitio para
+responder) y revisar Supuestos. En este entorno no hay herramientas de Neon,
+Astra ni Ember; revisión y cambios hechos directamente y documentados en
+`informes/publicacion/auditoria-ui-test-supuestos-2026-12-16.md`.
+
+- **Todas las preguntas:** `politica_publica.json` marca `publicar_en_build_publico:
+  true` para todas las familias de preguntas y supuestos (autorización del
+  titular; quedan fuera `pdf-coleccion-telegram` y `material-anexos-terceros`).
+  Build público: **26.540 válidas, 21.516 con clave, 21.510 con explicación,
+  117 supuestos test, 77 abiertos; 864 ficheros, 319,4 MB**. `drive-preparatai`
+  se muestra como «Preparación Drive» (`preparacion-drive` en créditos).
+  Tests con TAI pasa de 4.105 a ~13.500 nuevas.
+- **Enlaces del PDF:** `estudio-pdf.mjs` añade capa de enlaces sobre cada página
+  (`addLinkLayer`, `goToDestination`): los enlaces internos del Índice del PDF
+  saltan al destino y los externos abren en otra pestaña; verificado en
+  navegador (B1·T1 pág. 2 → 3). El desplegable «Índice» del menú `?` ya
+  navegaba (pág. 4 → 6). `opo.sty` ya usaba hyperref+bookmark; no se recompilan
+  los 124 PDF.
+- **Repaso de un vistazo:** `essentials()` y `.guided-essentials` pasan a
+  tarjetas numeradas con etiqueta y título; tablas del repaso con cabecera,
+  bordes y cebreado; «Ideas clave» agrupadas como tarjetas numeradas.
+- **Tests y Supuestos:** nueva **hoja de respuestas** también en Tests y
+  Supuestos interactivos (`studyNavigation`, `#study-sheet`): casillas con
+  estado en blanco/respondida y ✓/✗ tras corregir, clic para saltar (mismo
+  `fitExamSheet`). Subtítulos en Tests y Supuestos; propuestas de mejora en el
+  informe de auditoría.
+- **Estilos/JS:** `estudio-extras.css`, `estudio-tema.css`, `estudio.mjs`,
+  `estudio-tema-vista.mjs`, `estudio-pdf.mjs`; `SHELL_CACHE` v21.
+- **Verificación:** `verificar_web` 864/319,4 MB 0/0; `probar_publicacion` 14/0;
+  pytest 472+1 skipped; node 80/0; navegador local sin errores de consola
+  (PDF interno, hoja de Tests, contador TAI 13.492 nuevas). Pendiente: subir
+  `gh-pages` (lote grande por cortes de red) y pasada física en tablet.

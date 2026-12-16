@@ -56,28 +56,33 @@ def _lazy(indice, campo, fichero):
 
 def test_politica_declara_las_familias_pedidas(politica):
     por_id = {f["id"]: f for f in politica["familias"]}
+    # 16-12-2026: David declara autorizacion para publicar todas las preguntas
+    # y supuestos del banco, incluidas las familias de terceros.
     for fid in ("telegram", "drive-preparatai", "adams", "acid", "astro", "pastilla",
-                "preparador", "rest28"):
-        assert por_id[fid]["publicar_en_build_publico"] is False, fid
-        assert por_id[fid]["estado"] == "terceros_sin_licencia_clara", fid
+                "preparador", "rest28", "etests", "estudiatai", "1600-preguntas",
+                "c-pre-res-mal", "tomo-fotografiado", "historico-sin-acreditar"):
+        assert por_id[fid]["publicar_en_build_publico"] is True, fid
     for fid in ("oficial-gsi", "oficial-tai", "oficial-cyl", "practica-propia"):
         assert por_id[fid]["publicar_en_build_publico"] is True, fid
     assert por_id["haddouche"]["publicar_en_build_publico"] is True
     assert por_id["haddouche"]["estado"] == "licencia_abierta_con_atribucion"
+    # Los PDF de la coleccion de Telegram y los anexos literales siguen fuera.
+    assert por_id["pdf-coleccion-telegram"]["publicar_en_build_publico"] is False
+    assert por_id["material-anexos-terceros"]["publicar_en_build_publico"] is False
     for familia in politica["familias"]:
         assert familia["licencia"] and familia["estado"]
 
 
 def test_familia_por_prefijo_proof_y_autor(politica):
     casos = [
-        ({"id": "telegram-tai-2026-b1-t01-001", "f": "@PERDIDO · B1"}, "telegram", False),
-        ({"id": "p-0123456789", "f": "pastilla-verde", "proof": "oficial"}, "pastilla", False),
+        ({"id": "telegram-tai-2026-b1-t01-001", "f": "@PERDIDO · B1"}, "telegram", True),
+        ({"id": "p-0123456789", "f": "pastilla-verde", "proof": "oficial"}, "pastilla", True),
         ({"id": "p-0123456789", "f": "TAI ejer libre AGE 2008", "proof": "oficial"}, "oficial-generica", True),
         ({"id": "gsi-2026-2003pi-046", "proof": "oficial"}, "oficial-gsi", True),
         ({"id": "haddouche-b1-t01-001", "collectionAuthor": "haddouche"}, "haddouche", True),
         ({"id": "practica-b1-t01-01", "proof": "practica"}, "practica-propia", True),
-        ({"id": "acid-tai-li-2015-p1-001", "exam": "acid-tai-li-2015"}, "acid", False),
-        ({"id": "sup4-supuesto-03-031", "exam": "sup4-supuesto-03"}, "adams", False),
+        ({"id": "acid-tai-li-2015-p1-001", "exam": "acid-tai-li-2015"}, "acid", True),
+        ({"id": "sup4-supuesto-03-031", "exam": "sup4-supuesto-03"}, "adams", True),
     ]
     for item, fid, publicable in casos:
         familia = familia_de(item, politica)
@@ -100,7 +105,7 @@ def test_prefijo_desconocido_falla(politica):
         aplicar_politica_publica(politica, questions, [], {}, {}, {}, {})
 
 
-def test_aplicar_politica_excluye_y_rescata(politica):
+def test_aplicar_politica_publica_todas_las_familias(politica):
     questions = {"b1": [
         {"id": "telegram-tai-2026-b1-t01-001", "f": "@PERDIDO"},
         {"id": "gsi-2026-2003pi-046", "proof": "oficial"},
@@ -111,13 +116,14 @@ def test_aplicar_politica_excluye_y_rescata(politica):
                              "collectionAuthor": "haddouche", "previousChoices": [0],
                              "keyState": "provisional"}]}]
     resumen = aplicar_politica_publica(politica, questions, cases, {}, {}, {}, {})
-    assert [q["id"] for q in questions["b1"]] == ["gsi-2026-2003pi-046"]
+    assert [q["id"] for q in questions["b1"]] == ["telegram-tai-2026-b1-t01-001", "gsi-2026-2003pi-046"]
+    # El caso conserva el rescate a su id de Haddouche (previousCaseId).
     assert cases[0]["id"] == "haddouche-caso-01"
     assert cases[0]["questions"][0]["id"] == "haddouche-caso-01-001"
     assert "previousId" not in cases[0]["questions"][0]
     assert "previousCaseId" not in cases[0]
+    assert "previousChoices" not in cases[0]["questions"][0]
     assert cases[0]["questions"][0]["keyStateLabel"] == "Clave por confirmar"
-    assert "@PERDIDO" not in cases[0]["category"]
     assert resumen["preguntas_por_familia"]["telegram"] == 1
 
 
@@ -136,16 +142,14 @@ def test_limpiar_publico_preserva_terminologia_legitima():
     assert "datos/fondo" not in limpio["x"] and "informes/" not in limpio["x"]
 
 
-def test_build_sin_prefijos_prohibidos(build):
+def test_build_incluye_todas_las_familias_publicadas(build):
     filas = _filas_bloques(build)
-    casos = _cargar(build["caseFile"])
-    abiertos = _cargar(build["openFile"]) if build.get("openFile") else []
-    ids = ([q["id"] for q in filas] + [c["id"] for c in casos]
-           + [q["id"] for c in casos for q in c["questions"]] + [c["id"] for c in abiertos]
-           + [e["id"] for e in _lazy(build, "exams", "examsFile")]
-           + [q["exam"] for q in filas if q.get("exam")])
-    prohibidos = [i for i in ids if i.startswith(PREFIJOS_PROHIBIDOS)]
-    assert prohibidos == []
+    ids = [q["id"] for q in filas]
+    # Las familias de terceros autorizadas entran en el build publico.
+    for prefijo in ("telegram-", "drive-", "adams-", "sup4-"):
+        assert any(i.startswith(prefijo) for i in ids), prefijo
+    assert build["counts"]["estructura_valida"] == len(filas)
+    assert build["counts"]["con_clave"] == sum("c" in q for q in filas)
 
 
 def test_build_sin_rastros_internos(build):
@@ -249,7 +253,7 @@ def test_build_creditos_y_clave_por_confirmar(build):
     creditos = _cargar(build["creditosFile"])
     assert build["creditosFile"] == "creditos.json"
     publicables = {f["id"] for f in cargar_politica()["familias"] if f["publicar_en_build_publico"]}
-    assert set(creditos["familias_publicadas"]) <= publicables
+    assert set(creditos["familias_publicadas"]) <= publicables | {"preparacion-drive"}
     assert creditos["atribuciones"], "haddouche conservado exige atribucion"
     for atribucion in creditos["atribuciones"]:
         assert atribucion["autor"] == "Ismail Haddouche Rhali"
