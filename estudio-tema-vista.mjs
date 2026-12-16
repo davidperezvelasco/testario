@@ -714,6 +714,8 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         const finals = current?.history.filter(a => a.kind === "final").slice().reverse() ?? [];
         const pageLabel = esc(topic.label);
         const resumenPdf = summaryOf(topic);
+        const pdfCompleto = pdfAvailable(topic)
+          ? button(`Temario completo · ${topic.pages} pág. (PDF)`, "pdf", "", false, "soft gt-pdf-completo") : "";
         const paso = resolverPaso();
         const tituloDe = sid => sections.get(sid)?.title ?? "";
         const pasoPrincipal = paso.tipo === "final"
@@ -735,7 +737,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           <div class="split space wrap"><span>${n} de ${route.sections.length} apartados leídos</span><span class="sub">${assessed} de ${available} controles</span></div>
           <div class="tight"><progress value="${n}" max="${route.sections.length}" aria-label="Apartados leídos"></progress></div>
           <div class="row space wrap">${pasoPrincipal}${cards.length ? button("Repaso rápido", "cards", "", false, "link gt-repaso-link") : ""}</div>
-          ${resumenPdf ? `<div class="row space wrap">${button(`Resumen breve · ${resumenPdf.pages} pág. (PDF)`, "resumen", "", false, "soft gt-resumen")}</div>` : ""}
+          ${pdfCompleto || resumenPdf ? `<div class="row space wrap">${pdfCompleto}${resumenPdf ? button(`Resumen breve · ${resumenPdf.pages} pág. (PDF)`, "resumen", "", false, "soft gt-resumen") : ""}</div>` : ""}
           <h2 class="gap">Ruta de estudio</h2>
           <div class="route panel space" role="list">
           ${(() => {
@@ -1353,7 +1355,9 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         if (action === "resumen") { const resumen = summaryOf(topic); return resumen && openPdf(resumen); }
         if (action === "pdf") {
           const section = sections.get(value);
-          return openPdf(topic, section.page, { offset: section.offset });
+          return section
+            ? openPdf(topic, section.page, { offset: section.offset })
+            : openPdf(topic, topic.overviewPage || topic.quickPage || 1);
         }
         if (action === "read") return readChapter(value);
         if (action === "review-section") return readChapter(value, "top");
