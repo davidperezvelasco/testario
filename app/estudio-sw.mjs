@@ -1,11 +1,12 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v21";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v22";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const BASE = self.registration.scope;
 const SHELL = [
   "estudio.html", "legal.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-pdf.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
   "estudio-tema.mjs", "estudio-tema-vista.mjs", "estudio-descargas.mjs", "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-512.png", "estudio-icon-maskable-192.png", "estudio-icon-maskable-512.png",
-  "vendor/ts-fsrs.mjs", "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs",
+  "vendor/ts-fsrs.mjs", "vendor/ts-fsrs.LICENSE", "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs",
+  "estudio-datos/creditos.json",
 ];
 const MANIFEST = "estudio-datos/indice.json";
 const CHUNK = /^estudio-datos\/(?:descarga|haddouche)-[a-z0-9-]+-[a-f0-9]{16}\.json$/;
@@ -15,7 +16,13 @@ const RECORD = id => new URL("estudio-datos/.descarga-" + id, BASE).href;
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(SHELL_CACHE)
-    .then(cache => cache.addAll([...SHELL, MANIFEST].map(path => new URL(path, BASE))))
+    .then(async cache => {
+      // creditos.json puede faltar en una edición sin build público: su
+      // ausencia no debe impedir instalar el resto del armazón.
+      await cache.addAll([...SHELL.filter(path => path !== "estudio-datos/creditos.json"), MANIFEST]
+        .map(path => new URL(path, BASE)));
+      await cache.add(new URL("estudio-datos/creditos.json", BASE)).catch(() => {});
+    })
     .then(() => self.skipWaiting()));
 });
 
@@ -73,7 +80,7 @@ self.addEventListener("fetch", event => {
     return;
   }
   if (SHELL.includes(relative)) {
-    event.respondWith(core(request));
+    event.respondWith(fresh(request, event));
     return;
   }
   if (!relative.startsWith("estudio-datos/") && !target.pathname.endsWith(".pdf")) return;

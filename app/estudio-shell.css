@@ -82,6 +82,15 @@ body.of[data-sesion] .page { padding-bottom: calc(24px + env(safe-area-inset-bot
 .of main#principal:focus,
 .of main#principal:focus-visible { outline: none; }
 
+/* Escritorio (>=1060 px): Supuestos, Simulacros y Mi progreso van directos
+   en la barra lateral; en móvil solo se ven en la hoja «Más». */
+.of .nav-desktop { display: none; }
+@media (min-width: 1060px) {
+  .of .nav-desktop { display: flex; }
+  .of .mas-group-practice, .of .mas-dup-progress { display: none; }
+  .of .legal-foot { padding-bottom: var(--of-s6); }
+}
+
 /* Barra inferior: el «Más» es un <button>, Inicio/Temas/Tests/Repaso botones
    con data-view; reset acotado a .navitem (no global). */
 .of .dock button.navitem { border: 0; background: transparent; padding: 0; font: inherit; }

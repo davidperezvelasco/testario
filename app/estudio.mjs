@@ -232,7 +232,7 @@ function studySample(rows, count, prioritizeRecent = false) {
   }).slice(0, count);
 }
 
-const masViews = ["exam", "agenda", "cases", "library", "priorities", "progress", "downloads"];
+const masViews = ["exam", "agenda", "cases", "open-practice", "library", "priorities", "progress", "downloads"];
 function setMain(view, html, focus = true) {
   if (activeView === "guided" && view !== "guided") guided.leave();
   activeView = view;
@@ -245,7 +245,8 @@ function setMain(view, html, focus = true) {
   });
   const masToggle = get("mas-toggle");
   if (masToggle) {
-    if (masViews.includes(view)) masToggle.setAttribute("aria-current", "page");
+    const enNav = document.querySelector(`#primary-nav [data-view="${view}"]`);
+    if (masViews.includes(view) && !enNav) masToggle.setAttribute("aria-current", "page");
     else masToggle.removeAttribute("aria-current");
   }
   main.innerHTML = html;
@@ -270,6 +271,7 @@ function openMasSheet() {
   toggle?.setAttribute("aria-expanded", "true");
   document.querySelector(".shell-bar")?.toggleAttribute("inert", true);
   main.toggleAttribute("inert", true);
+  document.querySelector(".legal-foot")?.toggleAttribute("inert", true);
   get("primary-nav")?.toggleAttribute("inert", true);
   get("mas-close")?.focus();
 }
@@ -280,6 +282,7 @@ function closeMasSheet(restoreFocus = false) {
   toggle?.setAttribute("aria-expanded", "false");
   document.querySelector(".shell-bar")?.toggleAttribute("inert", false);
   main.toggleAttribute("inert", false);
+  document.querySelector(".legal-foot")?.toggleAttribute("inert", false);
   get("primary-nav")?.toggleAttribute("inert", false);
   if (restoreFocus) toggle?.focus();
 }
@@ -350,6 +353,8 @@ function savePractice(state) {
       newOnly, rememberIds, topicPractice, consulted, pdfZoom, pdfPinned, pdfClosed } = state;
     const saved = { id, mode, title, index, answers, continuous, completed, compact, recall, recallShown,
       mix, denom, context, guide, newOnly, rememberIds, topicPractice, consulted, pdfZoom, pdfPinned, pdfClosed,
+      timed: Boolean(state.timed), deadline: state.deadline,
+      blocks: [...new Set(questions.map(q => q.b).filter(Boolean))],
       ratings: {}, savedAt: Date.now(), packShort: Boolean(state.packShort), caseReturn: state.caseReturn };
     if (packId) {
       const packStates = packPractices();
@@ -430,7 +435,7 @@ async function home() {
   const totalTests = directory.counts?.con_clave;
   const totalCasos = (directory.cases?.length ?? 0) + (directory.openCases?.length ?? 0);
   const totalExamenes = directory.exams?.length;
-  const inicioAccesos = sinHistorial ? `
+  const accesosTiles = `
     <div class="panel tight home-start">
       <button type="button" class="tile" data-go="study">
         <span class="symbol">${icoList}</span>
@@ -447,8 +452,9 @@ async function home() {
         <span class="grow"><strong>Supuestos prácticos</strong><small>${totalCasos ? `${number.format(totalCasos)} supuestos` : "Casos prácticos de desarrollo y sistemas"}</small></span>
         ${icoChevron}
       </button>
-    </div>
-    <p class="home-trust sub">Gratis y sin registro · Tu progreso se guarda en este dispositivo y funciona sin conexión.</p>` : "";
+    </div>`;
+  const inicioAccesos = accesosTiles + (sinHistorial ?
+    `<p class="home-trust sub">Gratis y sin registro · Tu progreso se guarda en este dispositivo y funciona sin conexión.</p>` : "");
   const art = `<svg class="art" viewBox="0 0 340 310" fill="none" aria-hidden="true">
     <circle cx="209" cy="169" r="127" fill="#23594b"/><circle cx="208" cy="168" r="147" stroke="#60917b" stroke-dasharray="2 6"/>
     <circle cx="118" cy="94" r="40" fill="#daef9e"/><path d="M10 162h118M1 170h94M255 73h71m-55-8h58M38 115h50" stroke="#548575"/>
@@ -488,7 +494,7 @@ async function home() {
     <section class="feature gap">${art}<div class="feature-copy">
       <p class="eyebrow row">${icoBookmark} Empieza tu estudio</p>
       <h2 class="space">Elige un tema y lee por apartados</h2>
-      <p class="tight sub">${paso.detalle ? esc(paso.detalle) : libraryChoice.program === "cyl-soporte-2026" ? "Lectura guiada con un control con preguntas del apartado." : "Lectura guiada con un control de 5 preguntas al final de cada apartado."}</p>
+      <p class="tight sub">${paso.detalle ? esc(paso.detalle) : libraryChoice.program === "cyl-soporte-2026" ? "Lectura guiada con preguntas de control al final de cada apartado." : "Lectura guiada con un control de 5 preguntas al final de cada apartado."}</p>
       <div class="gap row"><button type="button" class="action lime" data-go="guided">${esc(paso.etiqueta)} ${icoArrow}</button></div>
     </div></section>`;
   setMain("home", `
@@ -514,7 +520,7 @@ async function home() {
     if (saved.packId) return startDownloadTest(savedDownloads.get(saved.packId), saved.packShort, saved);
     const stamp = ++launchVersion;
     try {
-      const byId = saved.questionIds && new Map((await questions()).map(q => [q.id, q]));
+      const byId = saved.questionIds && new Map((await questions(saved.blocks?.length ? saved.blocks : undefined)).map(q => [q.id, q]));
       if (stamp !== launchVersion) return;
       const rows = byId ? saved.questionIds.map(id => byId.get(id)) : saved.questions;
       if (rows.some(q => !q)) {
@@ -524,6 +530,7 @@ async function home() {
       }
       session = { ...saved, questions: rows };
       renderSession(true, Number.isInteger(saved.answers[saved.index]));
+      if (session.timed) startClock();
     } catch (error) { if (stamp === launchVersion) notify(error.message); }
   };
 }
@@ -578,6 +585,13 @@ function agenda() {
         <h2>Castilla y León</h2>
         <ul class="agenda-sources">${data.sources.map(source => `<li>${external(source.url, source.title)}</li>`).join("")}</ul>
       </section>
+      ${(() => {
+        const gsi = programEntry("gsi-2026");
+        if (!gsi?.url || data.events.some(event => /gsi/i.test(event.title))) return "";
+        return `<section class="panel"><div class="agenda-heading"><h2>GSI 2026</h2><span class="agenda-status is-next">Convocatoria</span></div>
+          <p class="muted">Consulta la convocatoria y los plazos oficiales de Gestión de Sistemas e Informática.</p>
+          <div class="actions">${external(gsi.url, "Convocatoria oficial")}</div></section>`;
+      })()}
       <p class="muted">Fuentes consultadas el ${esc(dayLabel(data.checked))}.</p>
     </div></div>`);
 }
@@ -707,7 +721,13 @@ function studyTopicOptions(available) {
 
 function studySetup() {
   setMain("study", heading("Tests", "Elige qué quieres practicar. Corrección inmediata, hoja de respuestas para moverte entre preguntas y PDF del tema al lado.") + `
+    <div class="study-presets" role="group" aria-label="Tests rápidos">
+      <button type="button" class="study-preset" data-preset="quick"><strong>Tanda rápida</strong><small>15 nuevas · corrección inmediata</small></button>
+      <button type="button" class="study-preset" data-preset="official"><strong>Oficiales recientes</strong><small>30 · oficiales y recientes primero</small></button>
+      <button type="button" class="study-preset" data-preset="due"><strong>Repasar fallos y dudas</strong><small>Pendientes de repaso</small></button>
+    </div>
     <form id="study-form" class="panel pr-setup">
+      <h2>Configurar test a medida</h2>
       <div class="form-grid">
         <label class="field">Programa<select name="scope">${option("", "Todos los programas")}${directoryPrograms().map(p => option(p.scope, p.name)).join("")}${option("technical", "Tecnología de otros exámenes C1")}</select></label>
         <label class="field">Tema<select name="topic">${option("", "Todos los temas")}</select></label>
@@ -716,23 +736,27 @@ function studySetup() {
       </div>
       <details class="study-more">
         <summary>Más opciones</summary>
+        <fieldset><legend>Filtro de banco</legend>
         <div class="form-grid">
           <label class="field">Bloque<select name="block">${blockOptions()}</select></label>
           <label class="field">Concepto<select name="tag">${option("", "Todos los conceptos")}</select></label>
+        </div>
+        <div class="actions">
+          <label><input name="explained" type="checkbox"> Solo preguntas con explicación</label>
+          ${directory.pdfBase ? `<label><input name="theory" type="checkbox"> Solo preguntas con PDF del tema</label>` : ""}
+        </div></fieldset>
+        <fieldset><legend>Modo de sesión</legend>
+        <div class="form-grid">
           <label class="field">Preguntas<select name="queue">${option("new", "Solo nuevas")}${option("due", "Repaso pendiente")}${option("all", "Cualquiera")}</select></label>
           <label class="field">Presentación<select name="presentation">${option("test", "Test con corrección inmediata")}${option("cards", "Tarjetas rápidas")}
             ${option("recall", "Recordar antes de ver las opciones")}</select></label>
           <label class="field">Orden<select name="order">${option("official", "Oficiales y recientes primero")}${option("recent", "Ponderar exámenes recientes")}
             ${option("mix", "Alternar temas")}${option("random", "Aleatorio sin prioridad")}</select></label>
-        </div>
-        <div class="actions">
-          <label><input name="explained" type="checkbox"> Solo preguntas con explicación</label>
-          ${directory.pdfBase ? `<label><input name="theory" type="checkbox"> Solo preguntas con PDF del tema</label>` : ""}
-        </div>
+        </div></fieldset>
         <p class="muted bank-coverage" id="bank-coverage"></p>
         <button type="button" class="button quiet" id="study-pack" hidden>Descargar selección</button>
       </details>
-      <div class="actions"><button class="button primary" id="study-start">Empezar test</button><small id="available-count" aria-live="polite"></small></div>
+      <div class="actions"><button class="button primary" id="study-start">Empezar test</button><button type="button" class="button quiet" id="study-printable">Vista imprimible</button><small id="available-count" aria-live="polite"></small></div>
     </form>`);
   const form = get("study-form");
   const { block, topic, tag, explained, theory, scope, count: size, order, presentation, queue } = form.elements;
@@ -765,10 +789,13 @@ function studySetup() {
     const available = (directory.studyIndex ?? []).filter(([b, t, , x, related]) =>
       matchesStudyScope(b, t, scope.value) && (!explained.checked || x) && (!theory?.checked || related));
     const blocks = new Set(available.map(row => row[0]));
+    const blockCounts = new Map();
+    for (const row of available) blockCounts.set(row[0], (blockCounts.get(row[0]) ?? 0) + (row[5] ?? 0));
+    const hasBlock = id => blocks.has(id) && (blockCounts.get(id) ?? 0) >= 5;
     const chosenBlock = block.value;
-    block.innerHTML = option("", "Todos los bloques") + directory.blocks.filter(b => blocks.has(b.id))
+    block.innerHTML = option("", "Todos los bloques") + directory.blocks.filter(b => hasBlock(b.id))
       .map(b => option(b.id, b.name)).join("");
-    if (blocks.has(chosenBlock)) block.value = chosenBlock;
+    if (hasBlock(chosenBlock)) block.value = chosenBlock;
     const rows = available.filter(([b, , , x, related]) =>
       (!block.value || block.value === b) && (!explained.checked || x) && (!theory?.checked || related));
     const topics = new Set(rows.map(row => row[1]).filter(Boolean));
@@ -846,6 +873,15 @@ function studySetup() {
         .filter(block => directory.blocks.some(entry => entry.id === block)))].sort() : [];
     return `${(wanted ?? directory.blocks.map(block => block.id)).slice().sort().join(",")}|${seenBlocks.join(",")}`;
   };
+  const topicPackRows = async data => {
+    const topicId = data.get("topic");
+    if (!topicId || data.get("block") || data.get("tag")) return null;
+    const pdf = pdfTopicFor(topicId);
+    const pack = pdf && (savedDownloads.get(`tema-${pdf.id}`) ??
+      directory.downloads?.find(item => item.id === `tema-${pdf.id}`));
+    if (!pack) return null;
+    return packRows(await json(pack.file));
+  };
   const cargarBanco = () => {
     const data = new FormData(form);
     const key = wantedKeyFor(data);
@@ -855,18 +891,59 @@ function studySetup() {
       ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
         .filter(block => wanted?.includes(block) === false))].filter(Boolean) : [];
     const loadBlocks = wanted ? [...new Set([...wanted, ...seenBlocks])] : undefined;
-    questions(loadBlocks).then(rows => {
+    const counter = get("available-count");
+    if (counter) counter.textContent = "Cargando banco…";
+    const load = topicPackRows(data).then(packRowsFound => packRowsFound ?? questions(loadBlocks));
+    load.then(rows => {
       if (!form.isConnected || wantedKeyFor(new FormData(form)) !== key) return;
       pool = rows;
       poolKey = key;
       showActualCount();
-    }).catch(() => {});
+    }).catch(() => { showActualCount(); });
   };
-  form.addEventListener("change", () => {
+  form.addEventListener("change", event => {
     updateFilters();
     studyFilters = new FormData(form);
-    cargarBanco();
+    // Cantidad, orden y presentación no cambian el banco: no recargar.
+    if (!["count", "order", "presentation"].includes(event.target.name)) cargarBanco();
   });
+  document.querySelectorAll(".study-preset").forEach(btn => {
+    btn.onclick = () => {
+      const preset = btn.dataset.preset;
+      if (preset === "due" && ![...cards.values()].some(card => progress.isDue(card))) {
+        return notify("No tienes repaso pendiente. Cuando falles o marques una duda, aparecerá aquí.");
+      }
+      if (preset === "quick") { queue.value = "new"; size.value = "15"; order.value = "recent"; presentation.value = "test"; }
+      if (preset === "official") { queue.value = "all"; size.value = "30"; order.value = "official"; presentation.value = "test"; }
+      if (preset === "due") { queue.value = "due"; size.value = "continua"; presentation.value = "test"; }
+      updateFilters();
+      studyFilters = new FormData(form);
+      form.requestSubmit();
+    };
+  });
+  if (get("study-printable")) get("study-printable").onclick = async () => {
+    const data = new FormData(form);
+    try {
+      const chosen = data.get("block");
+      const key = wantedKeyFor(data);
+      const bank = pool && poolKey === key ? pool : await topicPackRows(data) ?? await (async () => {
+        const wanted = wantedFor(data);
+        const seenBlocks = data.get("queue") === "new"
+          ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
+            .filter(block => directory.blocks.some(entry => entry.id === block)))] : [];
+        return questions(wanted ? [...new Set([...wanted, ...seenBlocks])] : undefined);
+      })();
+      const availableRows = filtered(baseRows(bank, data), bank, data);
+      const full = data.get("count") === "continua";
+      const limit = full ? availableRows.length : Number(data.get("count"));
+      const name = pdfTopicFor(data.get("topic"))?.title ?? directory.topics.find(t => t.id === data.get("topic"))?.title ??
+        directory.blocks.find(b => b.id === chosen)?.name;
+      const order = data.get("order");
+      const rows = order === "mix" ? mixTopics(studySample(availableRows, availableRows.length, true), limit) :
+        studySample(availableRows, limit, order === "official" ? "official" : order === "recent");
+      printableView(rows, name || "Test de estudio", () => studySetup());
+    } catch (error) { notify(error.message); }
+  };
   form.onsubmit = e => {
     e.preventDefault();
     const data = new FormData(form);
@@ -874,7 +951,7 @@ function studySetup() {
     loadSession("study", async () => {
       const chosen = data.get("block");
       const key = wantedKeyFor(data);
-      const bank = pool && poolKey === key ? pool : await (async () => {
+      const bank = pool && poolKey === key ? pool : await topicPackRows(data) ?? await (async () => {
         const wanted = wantedFor(data);
         const seenBlocks = data.get("queue") === "new"
           ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
@@ -905,19 +982,36 @@ const formatoSimulacro = () => {
 
 function examSetup() {
   const formato = formatoSimulacro();
+  const examGroup = e => {
+    const texto = `${e.id} ${e.title} ${e.organizer ?? ""}`;
+    if (e.program === "gsi-2026" || /\bGSI\b/.test(texto)) return "GSI";
+    if (e.program === "cyl-soporte-2026" || /CyL|Castilla y León|Soporte/i.test(texto)) return "Soporte CyL";
+    if (e.program === "tai-2026" || /\bTAI\b/.test(texto)) return "TAI";
+    return "Otros organismos C1";
+  };
+  const examGroups = new Map();
+  for (const e of directory.exams ?? []) {
+    if (!examGroups.has(examGroup(e))) examGroups.set(examGroup(e), []);
+    examGroups.get(examGroup(e)).push(option(e.id, `${e.title} (${e.count})${keyTag(e)}${e.programTopics ? ` · programa de ${e.programTopics} temas` : ""}`));
+  }
+  const examGroupOrder = ["TAI", "GSI", "Soporte CyL", "Otros organismos C1"];
   setMain("exam", heading("Simulacro cronometrado", "Puedes cambiar o dejar en blanco las respuestas hasta que entregues.") + `<div class="of-extras">
+    ${pausedExam ? `<section class="panel"><h2>Simulacro en curso</h2><p class="muted">${esc(pausedExam.title)} · el tiempo sigue corriendo.</p>
+      <div class="actions"><button type="button" class="button primary" id="exam-resume">Continuar simulacro</button>
+      <button type="button" class="button quiet" id="exam-discard">Descartar simulacro</button></div></section>` : ""}
     <form id="exam-form" class="panel">
       <div class="form-grid">
         <label class="field span-two">Origen<select name="origin">
           ${option("", "Preguntas aleatorias con clave oficial")}
-          <optgroup label="Convocatorias · preguntas disponibles">${(directory.exams ?? []).map(e => option(e.id, `${e.title} (${e.count})${keyTag(e)}${e.programTopics ? ` · programa de ${e.programTopics} temas` : ""}`)).join("")}</optgroup>
+          ${examGroupOrder.filter(name => examGroups.has(name)).map(name => `<optgroup label="${esc(name)}">${examGroups.get(name).join("")}</optgroup>`).join("")}
         </select></label>
         <label class="field" id="exam-block">Bloque<select name="block">${blockOptions()}</select></label>
+        <label class="field" id="exam-program">Programa<select name="program">${option("", "Todos los programas")}${directoryPrograms().map(p => option(p.scope, p.name)).join("")}</select></label>
         <label class="field" id="exam-length">Preguntas<select name="count">${countOptions([15, 30, 50, 80, 100], formato.questions ?? 80)}</select></label>
         <label class="field">Duración (minutos)<input name="minutes" type="number" min="1" max="240" value="${formato.minutes}" required></label>
         <label class="field">Penalización por fallo<select name="denom">${[[3, "−1/3 de un acierto"], [4, "−1/4 de un acierto"], [2, "−1/2 de un acierto"], [0, "Sin penalización"]].map(([value, label]) => `<option value="${value}"${value === formato.denom ? " selected" : ""}>${label}</option>`).join("")}</select></label>
       </div>
-      <div class="actions"><button class="button primary">Iniciar simulacro</button></div>
+      <div class="actions"><button class="button primary">Iniciar simulacro</button><button type="button" class="button quiet" id="exam-printable">Vista imprimible</button></div>
       <p class="muted" id="exam-note" aria-live="polite">Preguntas con clave oficial del banco.</p>
     </form>
     <details class="panel exam-archive" open>
@@ -934,6 +1028,7 @@ function examSetup() {
   form.elements.origin.onchange = () => {
     const official = Boolean(form.elements.origin.value);
     get("exam-block").hidden = official;
+    get("exam-program").hidden = official;
     get("exam-length").hidden = official;
     const chosen = (directory.exams ?? []).find(paper => paper.id === form.elements.origin.value);
     const formato = formatoSimulacro();
@@ -951,21 +1046,39 @@ function examSetup() {
       external(chosen.decisionUrl, "Resolución posterior"),
     ].filter(Boolean).join(" ") : "Preguntas con clave oficial del banco.";
   };
+  const loadExamRows = async data => {
+    const origin = (directory.exams ?? []).find(exam => exam.id === data.get("origin"));
+    const block = data.get("block");
+    const scope = data.get("program");
+    const editorial = new Set((directory.exams ?? []).filter(exam => exam.keyOrigin === "editorial").map(exam => exam.id));
+    const rows = (await questions(origin?.blocks ?? (block ? [block] : undefined))).filter(p => {
+      if (!origin) return p.proof === "oficial" && !editorial.has(p.exam) &&
+        (!scope || matchesStudyScope(p.b, p.t, scope));
+      return p.exam === origin.id && (origin.keyOrigin === "editorial" ? usableForStudy(p) :
+        p.proof === "oficial" || p.keyStatus === "provisional");
+    });
+    return { origin, rows: origin ? rows.sort((a, b) => a.examOrder - b.examOrder) :
+      studySample(rows, Number(data.get("count"))) };
+  };
+  if (get("exam-resume")) get("exam-resume").onclick = resumeExam;
+  if (get("exam-discard")) get("exam-discard").onclick = async () => {
+    if (!await askConfirm({ title: "Descartar simulacro", message: "Se borrará el simulacro en curso sin entregarlo. Esta acción no se puede deshacer.", confirmLabel: "Descartar", cancelLabel: "Cancelar" })) return;
+    try { await progress.discardExam(pausedExam); pausedExam = null; examSetup(); notify("Simulacro descartado."); }
+    catch (error) { notify(error.message); }
+  };
+  if (get("exam-printable")) get("exam-printable").onclick = async () => {
+    try {
+      const { origin, rows } = await loadExamRows(new FormData(form));
+      printableView(rows, origin ? origin.title : "Simulacro", () => examSetup());
+    } catch (error) { notify(error.message); }
+  };
   form.onsubmit = e => {
     e.preventDefault();
     const data = new FormData(form);
     loadSession("exam", async () => {
-      const origin = (directory.exams ?? []).find(exam => exam.id === data.get("origin"));
-      const block = data.get("block");
-      const editorial = new Set((directory.exams ?? []).filter(exam => exam.keyOrigin === "editorial").map(exam => exam.id));
-      const rows = (await questions(origin?.blocks ?? (block ? [block] : undefined))).filter(p => {
-        if (!origin) return p.proof === "oficial" && !editorial.has(p.exam);
-        return p.exam === origin.id && (origin.keyOrigin === "editorial" ? usableForStudy(p) :
-          p.proof === "oficial" || p.keyStatus === "provisional");
-      });
+      const { origin, rows } = await loadExamRows(data);
       return {
-        title: origin ? origin.title : "Simulacro",
-        rows: origin ? rows.sort((a, b) => a.examOrder - b.examOrder) : studySample(rows, Number(data.get("count"))),
+        title: origin ? origin.title : "Simulacro", rows,
         denom: Number(data.get("denom")), duration: Number(data.get("minutes")),
       };
     });
@@ -993,9 +1106,12 @@ function reviewSetup() {
   const nada = !due.length && !wrong.length && !errata.length;
   setMain("review", heading("Repaso") + `
     <section class="panel pad pr-review">
-      ${nada ? `<p>Todo al día: no tienes nada pendiente de repasar.</p>
+      ${!all.length ? `<p>Aquí aparecerán las preguntas que falles, marques como duda o te toque repasar por repetición espaciada.</p>
+      <p class="sub">Empieza por un tema o un test y el repaso se llenará con tus propios fallos.</p>
+      <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-cards-empty">Tarjetas rápidas</button><button type="button" class="button" id="review-topics">Ir a Temas</button></div>` :
+      nada ? `<p>Todo al día: no tienes nada pendiente de repasar.</p>
       <p class="sub">Aquí aparecerán automáticamente las preguntas que falles o marques como duda, para repasarlas a su tiempo.</p>
-      <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-home">Volver al estudio</button></div>` :
+      <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-cards-empty">Tarjetas rápidas</button><button type="button" class="button" id="review-home">Volver al estudio</button></div>` :
       `<div class="actions">
         ${due.length ? button(`Repasar pendientes (${number.format(due.length)})`, "due", "primary") : ""}
         ${wrong.length ? button(`Repetir falladas (${number.format(wrong.length)})`, "mistakes", due.length ? "secondary" : "primary") : ""}
@@ -1020,6 +1136,8 @@ function reviewSetup() {
     return { title, rows };
   });
   if (get("review-test")) get("review-test").onclick = () => go("study");
+  if (get("review-cards-empty")) get("review-cards-empty").onclick = startQuickCards;
+  if (get("review-topics")) get("review-topics").onclick = () => go("guided");
   if (get("due")) get("due").onclick = () => start(due, "Repaso programado");
   if (get("review-cards")) get("review-cards").onclick = startQuickCards;
   if (get("mistakes")) get("mistakes").onclick = () => start(wrong, "Preguntas falladas");
@@ -1031,6 +1149,8 @@ const displayCase = item => item.number ? `Supuesto ${item.number} · ${item.stu
 let lastCaseWritten = false;
 let lastCaseTrack = "";
 let lastCaseStatus = "pending";
+let lastCaseProgram = "";
+let lastCaseYear = "";
 
 function caseSetup() {
   setMain("cases", heading("Supuestos", "Casos prácticos para razonar: lee el enunciado, guarda tu planteamiento y comprueba cada paso.") + `<div class="of-extras">
@@ -1043,6 +1163,8 @@ function caseSetup() {
       <option value="cyl">Soporte CyL</option></select></label>
       <label class="field">Estado<select id="case-status"><option value="pending">Pendientes</option><option value="">Todos</option>
         <option value="done">Resueltos</option></select></label>
+      <label class="field" id="case-program-field">Programa<select id="case-program"><option value="">Todos</option></select></label>
+      <label class="field" id="case-year-field">Año<select id="case-year"><option value="">Todos</option></select></label>
       <label class="field">Buscar<input id="case-search" type="search" placeholder="Número o materia"></label></div>
     <p class="muted bank-coverage" id="case-count"></p>
     <div id="case-results"></div></div>`);
@@ -1050,14 +1172,38 @@ function caseSetup() {
   let completed = {};
   const track = get("case-track"), term = get("case-search"), results = get("case-results");
   const status = get("case-status");
+  const programSel = get("case-program"), yearSel = get("case-year");
   track.value = lastCaseTrack;
   status.value = lastCaseStatus;
+  const caseProgramOf = item => item.program || item.tipo || item.category || item.track || "";
+  const caseYearOf = item => String(item.year ?? (/((?:19|20)\d{2})/.exec(`${item.title ?? ""} ${item.id}`)?.[1] ?? ""));
+  const buildCaseFilters = () => {
+    const items = written ? directory.openCases : directory.cases;
+    const programs = [...new Set(items.map(caseProgramOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
+    programSel.innerHTML = option("", "Todos") + programs.map(p => option(p, p)).join("");
+    if (programs.includes(lastCaseProgram)) programSel.value = lastCaseProgram;
+    const years = [...new Set(items.map(caseYearOf).filter(Boolean))].sort().reverse();
+    yearSel.innerHTML = option("", "Todos") + years.map(y => option(y, y)).join("");
+    if (years.includes(lastCaseYear)) yearSel.value = lastCaseYear;
+    get("case-year-field").hidden = !years.length;
+    get("case-program-field").hidden = !programs.length;
+  };
+  const enCurso = item => {
+    if (written) return 0;
+    try {
+      const saved = JSON.parse(localStorage.getItem(casePracticeKey(item.id)));
+      return saved && Number.isInteger(saved.index) &&
+        Object.values(saved.answers ?? {}).some(Number.isInteger) ? saved.index + 1 : 0;
+    } catch { return 0; }
+  };
   const render = () => {
     const query = searchKey(term.value.trim());
     const ordinal = query.match(/^(?:supuesto\s+)?(\d+)$/)?.[1];
     const selected = track.value === "desarrollo" ? ["III", "II + III"] : track.value === "sistemas" ? ["IV", "II + IV"] : [track.value];
     const matched = (written ? directory.openCases : directory.cases).filter(item => item.count &&
       (written || !track.value || selected.includes(item.track || (item.category === "Soporte CyL" ? "cyl" : ""))) &&
+      (!programSel.value || caseProgramOf(item) === programSel.value) &&
+      (!yearSel.value || caseYearOf(item) === yearSel.value) &&
       (ordinal ? item.number === Number(ordinal) : query.split(/\s+/).every(word => searchKey(displayCase(item)).includes(word))));
     const solved = item => completed[item.id] > 0;
     const done = matched.filter(solved).length;
@@ -1066,9 +1212,23 @@ function caseSetup() {
     if (!written && selected.length === 2) {
       rows.sort((a, b) => Number(b.track === selected[1]) - Number(a.track === selected[1]));
     }
-    results.innerHTML = rows.length ? `<div class="question-list">${rows.map(item =>
-      `<button type="button" class="case-row${solved(item) ? " is-solved" : ""}" data-case="${esc(item.id)}"><strong>${esc(displayCase(item))}</strong>
-      <small>${item.count} ${written ? (item.tipo === "desarrollo" ? "preguntas" : "ejercicios") : "preguntas"}${item.tipo === "desarrollo" ? ` · desarrollo · ${esc(String(item.minutos ?? 180))} min · GSI` : ""}${item.track ? ` · ${esc(item.track)}` : ""}${item.partial ? " · fragmento" : ""}${solved(item) ? " · resuelto" : ""}</small></button>`).join("")}</div>` :
+    const groupOf = item => written
+      ? (item.tipo === "desarrollo" ? "Desarrollo · GSI" : caseProgramOf(item) || "Soporte CyL")
+      : (item.track || (item.category === "Soporte CyL" ? "Soporte CyL" : "Otros"));
+    const groups = new Map();
+    for (const item of rows) {
+      if (!groups.has(groupOf(item))) groups.set(groupOf(item), []);
+      groups.get(groupOf(item)).push(item);
+    }
+    results.innerHTML = rows.length ? [...groups].map(([label, items]) => {
+      const resueltos = items.filter(solved).length;
+      return `<h3 class="case-group-title">${esc(label)} · ${items.length - resueltos} pendientes · ${resueltos} resueltos</h3>
+      <div class="question-list">${items.map(item => {
+        const curso = enCurso(item);
+        return `<button type="button" class="case-row${solved(item) ? " is-solved" : ""}" data-case="${esc(item.id)}"><strong>${esc(displayCase(item))}${curso ? `<span class="case-progress-pill">En curso · preg. ${curso}</span>` : ""}</strong>
+      <small>${item.count} ${written ? (item.tipo === "desarrollo" ? "preguntas" : "ejercicios") : "preguntas"}${item.tipo === "desarrollo" ? ` · desarrollo · ${esc(String(item.minutos ?? 180))} min · GSI` : ""}${item.track ? ` · ${esc(item.track)}` : ""}${item.partial ? " · fragmento" : ""}${solved(item) ? " · resuelto" : ""}</small></button>`;
+      }).join("")}</div>`;
+    }).join("") :
       '<p class="muted">No hay supuestos en esta selección.</p>';
   };
   const pick = mode => {
@@ -1076,12 +1236,15 @@ function caseSetup() {
     get("cases-test").setAttribute("aria-pressed", String(!mode));
     get("cases-written").setAttribute("aria-pressed", String(mode));
     get("case-track-field").hidden = mode;
+    buildCaseFilters();
     render();
   };
   get("cases-test").onclick = () => pick(false);
   get("cases-written").onclick = () => pick(true);
   track.onchange = () => { lastCaseTrack = track.value; render(); };
   status.onchange = () => { lastCaseStatus = status.value; render(); };
+  programSel.onchange = () => { lastCaseProgram = programSel.value; render(); };
+  yearSel.onchange = () => { lastCaseYear = yearSel.value; render(); };
   term.oninput = render;
   results.onclick = event => {
     const selected = event.target.closest("[data-case]");
@@ -1137,6 +1300,7 @@ function bindCaseContext(state, question) {
       ${glossaryDetails(definitions(context, questionPdfTopic(question)?.id || question.t), "case-reader-guide")}
       ${state.guide ? `<details class="case-reader-guide"><summary>Ver el planteamiento</summary>${caseGuide(state.guide)}</details>` : ""}</div>`;
     document.body.append(dialog);
+    dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
     const pages = dialog.querySelector(".reader-pages");
     const savePosition = () => { state.caseReading = { context, scroll: pages.scrollTop }; };
     dialog.addEventListener("cancel", savePosition);
@@ -1172,8 +1336,15 @@ async function prepareCase(id, pack = undefined) {
     if (saved && !found.questions[saved.index]) saved = null;
     const themes = (guide?.topics ?? []).map(pdfTopicFor).filter(pdfAvailable);
     const amplified = found.questions.filter(q => q.ampliacion).length;
+    const minutosMeta = Math.max(10, found.questions.length * 2);
+    const itinerario = found.track || found.category || "";
+    const asideHtml = guide || (themes.length && directory.pdfBase)
+      ? `<aside class="panel">${guide ? `<details class="case-guide-fold"><summary>Ver la guía de resolución</summary>${caseGuide(guide)}</details>` : ""}
+          ${themes.length && directory.pdfBase ? `<div class="actions case-topics">${themes.map(t => `<button type="button" class="quiet" data-case-pdf="${esc(t.id)}">PDF · ${esc(t.label)}</button>`).join("")}</div>` : ""}
+        </aside>` : "";
     setMain("cases", heading(esc(displayCase(found))) + `<div class="of-extras">
       <div class="actions"><button type="button" class="quiet" id="back-case-top">‹ Supuestos</button></div>
+      <p class="case-meta">${found.questions.length} preguntas · ~${minutosMeta} min${itinerario ? ` · ${esc(itinerario)}` : ""}</p>
       <div class="case-workspace">
         <section class="panel"><h2>Enunciado</h2><div class="reading">${readingText(found.context)}</div>
         ${amplified ? `<p class="muted case-amplified">Incluye ${amplified} preguntas adicionales de práctica para completar el supuesto.</p>` : ""}
@@ -1182,18 +1353,16 @@ async function prepareCase(id, pack = undefined) {
           <textarea id="case-notes" rows="2" maxlength="12000" placeholder="Datos relevantes, pasos y cálculos…">${esc(draft ?? "")}</textarea>
           <small id="draft-status" aria-live="polite">Borrador en este navegador</small>
         </section>
-        <aside class="panel">${guide ? `<details class="case-guide-fold"><summary>Ver la guía de resolución</summary>${caseGuide(guide)}</details>` : ""}
-          ${themes.length && directory.pdfBase ? `<div class="actions case-topics">${themes.map(t => `<button type="button" class="quiet" data-case-pdf="${esc(t.id)}">PDF · ${esc(t.label)}</button>`).join("")}</div>` : ""}
-        </aside>
+        ${asideHtml}
       </div>
-      <div class="actions">${button(saved ? `Continuar · pregunta ${saved.index + 1}` : "Empezar las preguntas", "start-case", "primary")}${button(pack ? "Volver a descargas" : "Volver a los supuestos", "back-case")}
+      <div class="actions"><label class="case-timer"><input type="checkbox" id="case-timer"> Con cronómetro (~${minutosMeta} min)</label>${button(saved ? `Continuar · pregunta ${saved.index + 1}` : "Empezar las preguntas", "start-case", "primary")}${button(pack ? "Volver a descargas" : "Volver a los supuestos", "back-case")}
       ${pack || android ? "" : `<button type="button" class="button quiet" data-pack-go="caso-${esc(id)}">Descargar supuesto</button>`}</div></div>`);
     const notes = get("case-notes");
     const status = get("draft-status");
     const save = async () => {
       try {
         await progress.storeCaseDraft(id, notes.value);
-        status.textContent = "Borrador guardado en este navegador";
+        status.textContent = "Guardado";
       } catch (error) { notify(error.message); }
     };
     // Dos líneas que crecen al escribir (U8, astra 8): sin enfocar al abrir.
@@ -1201,10 +1370,18 @@ async function prepareCase(id, pack = undefined) {
       notes.style.height = "auto";
       notes.style.height = `${notes.scrollHeight}px`;
     };
-    notes.oninput = autoFilas;
+    let draftTimer;
+    notes.oninput = () => {
+      autoFilas();
+      status.textContent = "Guardando…";
+      clearTimeout(draftTimer);
+      draftTimer = setTimeout(() => save(), 600);
+    };
     autoFilas();
     notes.onchange = save;
+    window.addEventListener("pagehide", () => { if (notes.isConnected) save(); }, { once: true });
     get("start-case").onclick = async () => {
+      const conCronometro = Boolean(get("case-timer")?.checked);
       await save();
       if (!notes.isConnected) return;
       if (saved) {
@@ -1215,13 +1392,16 @@ async function prepareCase(id, pack = undefined) {
           return Number.isInteger(choice) ? [[i, choice]] : [];
         }));
         session = { ...saved, title: displayCase(found), answers, questions: found.questions, context: found.context,
-          guide, caseId: found.id, caseReturn, packId: pack?.id, packFile: pack?.file, material: pack && data };
+          guide, caseId: found.id, caseReturn, packId: pack?.id, packFile: pack?.file, material: pack && data,
+          timed: conCronometro, deadline: conCronometro ? Date.now() + minutosMeta * 60000 : undefined };
         renderSession(true, Number.isInteger(session.answers[session.index]));
+        if (session.timed) startClock();
         return;
       }
       loadSession("cases", async () => ({
         title: displayCase(found), rows: found.questions, context: found.context, guide, pack,
         caseId: found.id, caseReturn, material: pack && data,
+        timed: conCronometro, minutes: minutosMeta,
       }));
     };
     get("back-case").onclick = () => go(pack ? "downloads" : "cases");
@@ -1258,6 +1438,7 @@ async function openPractice(id, pack = undefined) {
   const practiceBlocks = [...new Set(found.questions.map(question => question.practiceBlock).filter(Boolean))];
   const rubricPoints = question => (question.criterios ?? []).reduce((sum, item) => sum + (Number(item.puntos) || 0), 0);
   const totalRubric = found.questions.reduce((sum, question) => sum + rubricPoints(question), 0);
+  const totalCriterios = found.questions.reduce((sum, question) => sum + (question.criterios?.length ?? 0), 0);
   const desarrollo = found.tipo === "desarrollo";
   setQuestionMain("open-practice", heading(esc(displayCase(found))) + `<div class="of-extras">
     <section class="panel">
@@ -1271,15 +1452,15 @@ async function openPractice(id, pack = undefined) {
         <ul>${found.guide.map(item => `<li>${esc(item)}</li>`).join("")}</ul></details>` : ""}
       ${practiceBlocks.length ? `<label class="field practice-block-picker" for="practice-block">Bloque específico
         <select id="practice-block">${practiceBlocks.map(block => option(block, block)).join("")}</select></label>` : ""}
+      ${totalCriterios ? `<p class="rubric-progress" id="rubric-progress" aria-live="polite">0 de ${totalCriterios} criterios autoevaluados · Estimación: 0 ptos</p>` : ""}
       <ol class="practice${practiceBlocks.length ? " practice-grouped" : ""}">${found.questions.map((question, index) => `
         <li${question.practiceBlock ? ` data-practice-block="${esc(question.practiceBlock)}"${question.practiceBlock !== practiceBlocks[0] ? " hidden" : ""}` : ""}>
         <div class="practice-prompt">${readingText(question.e)}</div>
         ${question.o?.length ? `<ul>${question.o.map((option, index) => `<li>${"ABCD"[index]}) ${esc(option)}</li>`).join("")}</ul>` : ""}
         ${glossaryDetails(definitions(question.e, readings[index]?.target?.id || topic?.id), "topic-sources", "Términos de la pregunta")}
-        ${question.criterios?.length ? `<section class="case-rubric" aria-label="Rúbrica de corrección">
-          <strong>Rúbrica de corrección · ${rubricPoints(question)} puntos</strong>
-          <ul>${question.criterios.map(item => `<li><span>${esc(item.criterio)}</span><b>${Number(item.puntos) || 0} ${(Number(item.puntos) || 0) === 1 ? "pto" : "ptos"}</b></li>`).join("")}</ul>
-        </section>` : ""}
+        ${question.criterios?.length ? `<details class="case-rubric case-rubric-fold"><summary>Autoevaluación y rúbrica · ${rubricPoints(question)} ptos</summary>
+          <ul>${question.criterios.map(item => `<li><label><input type="checkbox" data-rubric-points="${Number(item.puntos) || 0}" data-rubric-q="${index}"><span>${esc(item.criterio)}</span></label><b>${Number(item.puntos) || 0} ${(Number(item.puntos) || 0) === 1 ? "pto" : "ptos"}</b></li>`).join("")}</ul>
+        </details>` : ""}
         ${readings[index] ? `<button type="button" class="button quiet" data-practice-pdf="${index}" title="${esc(readings[index].section?.label || readings[index].target.title)}">${readings[index].section ? `Temario PDF · p. ${readings[index].section.page}` : "Temario PDF"}</button>` : ""}
         ${question.solution ? `<details class="case-solution"><summary>Ver solución orientativa</summary>
           <div class="reading">${readingText(question.solution)}</div>
@@ -1304,6 +1485,16 @@ async function openPractice(id, pack = undefined) {
     finally { complete.disabled = false; }
   };
   if (get("answer-pdf")) bindQuestionPdf({ t: topic.id, e: "" });
+  const rubricProgress = get("rubric-progress");
+  if (rubricProgress) {
+    const actualizaRubrica = () => {
+      const casillas = [...main.querySelectorAll("[data-rubric-points]")];
+      const marcadas = casillas.filter(c => c.checked);
+      const puntos = marcadas.reduce((sum, c) => sum + (Number(c.dataset.rubricPoints) || 0), 0);
+      rubricProgress.textContent = `${marcadas.length} de ${casillas.length} criterios autoevaluados · Estimación: ${puntos} ptos`;
+    };
+    main.querySelectorAll("[data-rubric-points]").forEach(c => c.onchange = actualizaRubrica);
+  }
   const blockPicker = get("practice-block");
   if (blockPicker) blockPicker.onchange = () => {
     main.querySelectorAll("[data-practice-block]").forEach(row => {
@@ -1439,6 +1630,7 @@ function openReader(entry, start = "") {
         ${button("Siguiente apartado", "reader-next", "primary")}</div>` : ""}
     </footer>`;
   document.body.append(dialog);
+  dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
   const selection = dialog.querySelector("#reader-chapters");
   const page = dialog.querySelector("#reader-page");
   const previous = dialog.querySelector("#reader-previous");
@@ -1773,7 +1965,9 @@ async function chooseTopicPractice(topic) {
   const remaining = new Set(pendingQuestions(rows, pool, cards).map(questionKey)).size;
   const dialog = document.createElement("dialog");
   dialog.className = "topic-practice-dialog";
-  dialog.innerHTML = `<form method="dialog"><h2>${esc(topic.title)}</h2>
+  dialog.setAttribute("aria-labelledby", "topic-practice-title");
+  const focused = document.activeElement;
+  dialog.innerHTML = `<form method="dialog"><h2 id="topic-practice-title">${esc(topic.title)}</h2>
     <p>${number.format(remaining)} preguntas nuevas · ${number.format(total - remaining)} respondidas</p>
     <div class="actions">${remaining ? `<button class="button primary" value="15">${Math.min(15, remaining)} nuevas</button>
       ${remaining > 15 ? `<button class="button" value="30">${Math.min(30, remaining)} nuevas</button>` : ""}
@@ -1781,9 +1975,11 @@ async function chooseTopicPractice(topic) {
       '<button class="button primary" value="review">Ir a repaso</button>'}
       <button class="button quiet" value="cancel">Cerrar</button></div></form>`;
   document.body.append(dialog);
+  dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close("cancel"); });
   dialog.addEventListener("close", () => {
     const choice = dialog.returnValue;
     dialog.remove();
+    focused?.focus?.();
     if (choice === "review") go("review");
     else if (choice && choice !== "cancel") startTopicPractice(topic, false, Number(choice));
   }, { once: true });
@@ -1871,7 +2067,17 @@ function priorityView() {
         b.priority.own.preguntas - a.priority.own.preguntas || a.id.localeCompare(b.id);
     });
     if (!selected.length) {
-      list.innerHTML = '<section class="panel">No hay temas con esa búsqueda.</section>';
+      const hayPrograma = topics.some(t => t.program === program.value);
+      if (term) {
+        list.innerHTML = '<section class="panel">No hay temas con esa búsqueda.</section>';
+      } else if (hayPrograma) {
+        list.innerHTML = '<section class="panel">No hay temas con prioridad para este programa con ese orden.</section>';
+      } else {
+        list.innerHTML = `<section class="panel"><p>Aún no hay estadísticas de frecuencia por tema para ${esc(programName(program.value))}. Puedes estudiar sus temas desde Temas o practicar exámenes oficiales en Simulacros.</p>
+          <div class="actions"><button type="button" class="button primary" id="priority-go-guided">Ir a Temas</button><button type="button" class="button" id="priority-go-exam">Ir a Simulacros</button></div></section>`;
+        get("priority-go-guided").onclick = () => go("guided");
+        get("priority-go-exam").onclick = () => go("exam");
+      }
       return;
     }
     const maximum = Math.max(1, ...selected.map(t => histories(t, "own")));
@@ -2261,7 +2467,7 @@ const guided = createGuidedView({
     (studyOnline() || nativeLibrary.complete || savedDownloads.has(`tema-${topic.id}`))),
   esc, inline: readingInline, reading: readingText, questionPrompt, questionOptions, whyNot, questionCode,
   questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf,
-  getProgram, setProgram,
+  getProgram, setProgram, practiceTopic: topic => startTopicPractice(topic, false, 10), goView: go,
 });
 
 const pages = { home, guided: guided.catalog, study: studySetup, exam: examSetup, agenda, review: reviewSetup,
@@ -2350,7 +2556,8 @@ async function loadSession(mode, load) {
       correctionReplay: Boolean(data.correctionReplay),
       newOnly: Boolean(data.newOnly), rememberIds: Boolean(data.rememberIds), topicPractice: data.topicPractice,
       packId: data.pack?.id, packFile: data.pack?.file, material: data.material, packShort: data.short, packRetry: data.retry,
-      denom: data.denom, id: globalThis.crypto?.randomUUID?.() ?? `exam-${Date.now()}-${Math.random()}` };
+      denom: data.denom, timed: Boolean(data.timed), deadline: data.deadline,
+      id: globalThis.crypto?.randomUUID?.() ?? `exam-${Date.now()}-${Math.random()}` };
     if (mode === "exam") {
       next.deadline = Date.now() + data.duration * 60_000;
       next = await progress.storeExam(next, true);
@@ -2360,10 +2567,13 @@ async function loadSession(mode, load) {
         startClock();
         return;
       }
+    } else if (next.timed && !next.deadline) {
+      next.deadline = Date.now() + (Number(data.minutes) || 45) * 60_000;
+      savePractice(next);
     }
     session = next;
     renderSession();
-    if (mode === "exam") startClock();
+    if (mode === "exam" || next.timed) startClock();
   } catch (error) {
     if (launchVersion !== stamp) return;
     restore();
@@ -2374,7 +2584,7 @@ async function loadSession(mode, load) {
 function startClock() {
   clearInterval(countdown);
   const tick = () => {
-    if (session?.mode !== "exam") {
+    if (!session || (session.mode !== "exam" && !session.timed)) {
       clearInterval(countdown);
       return;
     }
@@ -2384,7 +2594,7 @@ function startClock() {
       clock.textContent = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
       clock.classList.toggle("urgent", remaining < 60);
     }
-    if (remaining === 0 && !busy) finishSession();
+    if (remaining === 0 && !busy) { clearInterval(countdown); finishSession(); return; }
     clearInterval(countdown);
     countdown = setInterval(tick, remaining <= 60 ? 250 : 1000);
   };
@@ -2471,10 +2681,13 @@ function answerBody(q, choice, compact = false, context) {
     .filter(Boolean).join(" "), topicId);
   const [term, , meaning] = definitions(q.o[q.c], topicId).find(([term, name, meaning]) =>
     /^[A-Z][A-Z0-9-]{1,10}$/.test(term) && !searchKey(reason || "").includes(searchKey(name)) && meaning.length <= 205) ?? [];
+  const motivoElegido = gradable(q) && Number.isInteger(choice) && choice !== q.c && q.w?.[choice]
+    ? `<div class="answer-chosen-reason"><p><strong>Por qué ${letter(choice)} no es correcta:</strong> ${readingInline(q.w[choice])}</p></div>` : "";
   return `<section><h2 id="feedback-title" tabindex="-1">Explicación</h2>
     ${reason ? `<div class="answer-reading answer-key-idea">${readingText(reason)}</div>` :
       `<p>${q.collectionAuthor ? (directory.pdfBase ? "Consulta Temario PDF para repasar este concepto." : "Consulta el apartado del tema en Temas para repasar este concepto.") : "Explicación pendiente."}</p>`}
     ${term ? `<p class="answer-term"><strong>${esc(term)}</strong> ${esc(meaning)}</p>` : ""}
+    ${motivoElegido}
     <div class="answer-links">
     <details class="answer-detail-group" name="correction-detail"><summary>Detalle de la corrección</summary>
       ${whyNot(q, choice)}
@@ -2609,10 +2822,11 @@ function renderSession(focus = true, afterAnswer = false) {
   const aidTopic = exam ? undefined : questionPdfTopic(q);
   const section = reveal && !s.context && !q.context && !s.compact && sectionForQuestion(q, questionPdfTopic(q));
   const title = section?.label || section?.heading || s.title;
+  const timed = exam || Boolean(s.timed);
   const position = s.continuous
     ? `<div class="session-head"><strong>${esc(title)}</strong><span class="session-position">${number.format(s.completed + answeredCount)} respondidas</span></div>`
     : questionPosition(title, s.index + 1, s.questions.length,
-        exam ? ' · <span id="clock" class="elapsed" role="timer" aria-label="Tiempo restante"></span>' : "",
+        timed ? ' · <span id="clock" class="elapsed" role="timer" aria-label="Tiempo restante"></span>' : "",
         s.mode === "cases");
   const markCard = cards.get(q.id);
   const aidLabel = s.guide ? "Cómo plantear el supuesto" : "Qué repasar antes de responder";
@@ -2640,6 +2854,18 @@ function renderSession(focus = true, afterAnswer = false) {
     </details>` : "";
   const examPrimary = exam ? (last ? button("Entregar", "submit-exam", "primary") :
     `<button type="button" class="button primary" id="next">Siguiente</button>`) : "";
+  const salirEstudio = s.mode === "cases" ? button("Salir del supuesto", "exit-case", "quiet")
+    : `<button type="button" class="session-exit" id="exit-session">Salir</button>`;
+  const correctionMore = !exam && reveal ? `<details class="session-more correction-more" id="correction-more">
+      <summary aria-label="Más acciones de la corrección"><span aria-hidden="true">?</span><span class="sr-only">Más acciones de la corrección</span></summary>
+      <div class="session-more-list">
+        ${s.index ? salirEstudio : ""}
+        ${s.continuous ? button("Cerrar práctica", "end-practice", "quiet") : ""}
+        ${s.mode === "study" && !s.newOnly && !s.correctionReplay && q.t && q.x ? button("Pregunta similar", "variant-next", "quiet") : ""}
+        ${button("Copiar incidencia", "copy-incident", "quiet")}
+        ${caseContextAction(s, q)}
+      </div>
+    </details>` : "";
   setQuestionMain("session", `
     ${position}
     ${s.questions.length > 1 ? `<progress class="session-track" aria-label="Preguntas respondidas"
@@ -2669,24 +2895,27 @@ function renderSession(focus = true, afterAnswer = false) {
             .map(([label, grade]) => `<button type="button" class="button ${rated === grade ? "primary" : ""}" data-rating="${grade}" ${rated ? "disabled" : ""}>${label}</button>`).join("")}</div></section>` : ""}
       </aside>
     </div>
-    <div class="session-actions">
-      <span class="muted session-hints">${hideChoices ? "<kbd>Espacio</kbd> opciones" : !exam && reveal ? "<kbd>Intro</kbd> avanzar" :
-        `<kbd>1</kbd>–<kbd>${q.o.length}</kbd> opciones ${!exam ? "· <kbd>M</kbd> duda" : ""}`}</span>
-      ${!exam && s.mode !== "cases" && !s.continuous ? `<button type="button" class="session-exit" id="exit-session">Salir</button>` : ""}
-      ${examMore}${exam && s.index ? button("Anterior", "previous") : ""}${examPrimary}
-      ${!exam && s.mode === "cases" ? button("Salir del supuesto", "exit-case", "quiet") : ""}
-      ${s.continuous ? button("Cerrar práctica", "end-practice") : ""}
-      ${caseContextAction(s, q)}
-      ${questionMore}
-      ${s.mode === "study" && !s.newOnly && !s.correctionReplay && reveal && q.t && q.x ?
-        button("Pregunta similar", "variant-next", "quiet") : ""}
-      ${!exam && reveal ? questionPdfAction(aidQuestion, false) : ""}
-      ${!exam && reveal ? `<button type="button" class="button primary" id="next">${last && !s.continuous ? "Terminar" : "Siguiente"}</button>` : ""}
+    <div class="session-actions${!exam && reveal ? " session-actions-compact" : ""}">
+      <span class="muted session-hints">${hideChoices ? "<kbd>Espacio</kbd> opciones" : !exam && reveal ? "<kbd>Intro</kbd> avanzar · <kbd>←</kbd> <kbd>→</kbd> preguntas · <kbd>H</kbd> hoja" :
+        `<kbd>1</kbd>-<kbd>${q.o.length}</kbd> opciones ${!exam ? "· <kbd>M</kbd> duda" : ""}`}</span>
+      ${exam ? `${examMore}${s.index ? button("Anterior", "previous") : ""}${examPrimary}` : reveal ? `
+        ${s.index ? button("‹ Anterior", "previous") : salirEstudio}
+        ${correctionMore}
+        ${questionPdfAction(aidQuestion, false)}
+        <button type="button" class="button primary" id="next">${last && !s.continuous ? "Terminar" : "Siguiente"}</button>` : `
+        ${s.mode !== "cases" && !s.continuous ? `<button type="button" class="session-exit" id="exit-session">Salir</button>` : ""}
+        ${s.mode === "cases" ? button("Salir del supuesto", "exit-case", "quiet") : ""}
+        ${s.continuous ? button("Cerrar práctica", "end-practice") : ""}
+        ${s.index ? button("‹ Anterior", "previous") : ""}
+        ${caseContextAction(s, q)}
+        ${questionMore}`}
     </div>`, focus);
   bindCaseContext(s, q);
+  if (timed) startClock();
   if (exam) {
     const seconds = Math.max(0, Math.ceil((s.deadline - Date.now()) / 1000));
-    get("clock").textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    const clock = get("clock");
+    if (clock) clock.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
     const submitExam = async () => {
       const blank = s.questions.length - Object.keys(s.answers).length;
       if (!blank || await askConfirm({ title: "Entregar simulacro",
@@ -2728,17 +2957,21 @@ function renderSession(focus = true, afterAnswer = false) {
       afterAnswer && !s.newOnly && !s.compact && !s.pdfClosed && (!s.packId || chosen !== q.c));
   }
   main.querySelectorAll("[data-index]").forEach(btn => { btn.onclick = () => move(Number(btn.dataset.index)); });
+  main.querySelectorAll("[data-sheet-filter]").forEach(btn => {
+    btn.onclick = () => { s.sheetFilter = btn.dataset.sheetFilter; applyStudySheetFilter(s); };
+  });
   main.querySelectorAll("[data-choice]").forEach(btn => { btn.onclick = () => choose(Number(btn.dataset.choice)); });
   main.querySelectorAll("[data-rating]").forEach(btn => { btn.onclick = () => rate(Number(btn.dataset.rating)); });
   if (get("clear")) get("clear").onclick = () => choose(null);
   if (get("previous")) get("previous").onclick = () => move(s.index - 1);
-  if (get("next")) get("next").onclick = () => move(s.index + 1);
+  if (get("next")) get("next").onclick = () => move(s.index + 1, { skipAnswered: true });
   if (get("show-choices")) get("show-choices").onclick = () => {
     s.recallShown = true;
     renderSession(false);
     main.querySelector("[data-choice]")?.focus();
   };
-  if (get("skip-question")) get("skip-question").onclick = () => move(s.index + 1);
+  if (get("copy-incident")) get("copy-incident").onclick = () => incidentDialog(q);
+  if (get("skip-question")) get("skip-question").onclick = () => move(s.index + 1, { skipAnswered: true });
   if (get("variant-next")) get("variant-next").onclick = async () => {
     const index = s.index;
     const trigger = get("variant-next");
@@ -2782,8 +3015,8 @@ function fitExamSheet() {
   const sheet = get("exam-sheet") ?? get("study-sheet");
   const grid = sheet?.querySelector(".number-grid");
   if (!sheet?.open || !grid) return;
-  const cells = [...grid.querySelectorAll("button")];
-  const active = grid.querySelector('[aria-current="true"]');
+  const cells = [...grid.querySelectorAll("button")].filter(cell => !cell.hidden);
+  const active = cells.find(cell => cell.getAttribute("aria-current") === "true") ?? cells[0];
   if (!cells.length || !active) return;
   const styles = getComputedStyle(grid);
   const gap = parseFloat(styles.rowGap) || 8;
@@ -2839,21 +3072,47 @@ function studyNavigation(s, answeredCount) {
     const q = s.questions[i];
     return gradable(q) ? (s.answers[i] === q.c ? "ok" : "bad") : "done";
   };
+  const states = s.questions.map((_, i) => state(i));
+  const ok = states.filter(st => st === "ok").length;
+  const bad = states.filter(st => st === "bad").length;
+  const blank = s.questions.length - ok - bad - states.filter(st => st === "done").length;
+  const filtro = s.sheetFilter || "all";
+  const visible = st => filtro === "all" || (filtro === "bad" && st === "bad") || (filtro === "blank" && st === "blank");
   const icon = { ok: " ✓", bad: " ✗" };
   return `<details class="exam-sheet study-sheet" id="study-sheet" ${s.sheetOpen ? "open" : ""}>
-    <summary>Hoja de respuestas · ${answeredCount} respondidas · ${s.questions.length - answeredCount} en blanco</summary>
+    <summary>Hoja de respuestas · ✓ ${ok} aciertos · ✗ ${bad} fallos · ${blank} en blanco</summary>
+    <div class="sheet-filters" role="group" aria-label="Filtrar preguntas de la hoja">
+      ${[["all", "Todas"], ["bad", "Falladas"], ["blank", "En blanco"]].map(([id, label]) =>
+        `<button type="button" data-sheet-filter="${id}" aria-pressed="${String(filtro === id)}">${label}</button>`).join("")}
+    </div>
     <div class="number-grid-wrap">
     <div class="number-grid" aria-label="Ir a la pregunta">
       ${s.questions.map((_, i) => {
-        const st = state(i);
-        const extra = icon[st] ?? "";
+        const st = states[i];
+        const q = s.questions[i];
+        const doubt = Boolean(cards.get(q.id)?.doubt);
+        const extra = icon[st] ? `<span aria-hidden="true">${icon[st]}</span>` : "";
         const label = st === "ok" ? ", correcta" : st === "bad" ? ", incorrecta" : st === "blank" ? ", en blanco" : ", respondida";
-        return `<button type="button" data-index="${i}" data-state="${st}" aria-label="Pregunta ${i + 1}${label}"
-          data-answered="${st !== "blank"}" ${i === s.index ? 'aria-current="true"' : ""}>${i + 1}${extra}</button>`;
+        return `<button type="button" data-index="${i}" data-state="${st}" data-doubt="${String(doubt)}"
+          aria-label="Pregunta ${i + 1}${label}${doubt ? ", marcada como duda" : ""}"
+          data-answered="${st !== "blank"}" ${visible(st) ? "" : "hidden"} ${i === s.index ? 'aria-current="true"' : ""}>${i + 1}${extra}</button>`;
       }).join("")}
     </div>
     </div>
   </details>`;
+}
+
+function applyStudySheetFilter(s) {
+  const sheet = get("study-sheet");
+  if (!sheet) return;
+  const filtro = s.sheetFilter || "all";
+  sheet.querySelectorAll("[data-sheet-filter]").forEach(btn =>
+    btn.setAttribute("aria-pressed", String(btn.dataset.sheetFilter === filtro)));
+  sheet.querySelectorAll(".number-grid button").forEach(cell => {
+    const st = cell.dataset.state;
+    cell.hidden = !(filtro === "all" || (filtro === "bad" && st === "bad") || (filtro === "blank" && st === "blank"));
+  });
+  fitExamSheet();
 }
 
 async function choose(choice) {
@@ -2906,7 +3165,7 @@ async function rate(grade, repaint = true) {
   } finally { busy = false; }
 }
 
-async function move(index) {
+async function move(index, { skipAnswered = false } = {}) {
   if (!session || busy) return;
   const s = session;
   if (s.mode === "exam" && Date.now() >= s.deadline) return finishSession();
@@ -2915,7 +3174,7 @@ async function move(index) {
     if (!await rate(ok ? progress.Rating.Good : progress.Rating.Again, false)) return;
   }
   if (session !== s) return;
-  if (s.caseId && index > s.index) {
+  if (skipAnswered && s.caseId && index > s.index) {
     while (index < s.questions.length && Number.isInteger(s.answers[index])) index++;
   }
   if (index >= s.questions.length) {
@@ -2960,6 +3219,7 @@ async function finishSession() {
       clearInterval(countdown);
       await refreshCards();
     }
+    if (s.timed) clearInterval(countdown);
     if (s.caseId && !s.packRetry && correct + wrong > 0 && !blank) await progress.completeCase(s.caseId);
     result = { ...s, summary };
     if (s.caseId && !s.packRetry && blank) {
@@ -2975,6 +3235,48 @@ async function finishSession() {
   finally { busy = false; }
 }
 
+function resultGroups(result) {
+  const groups = new Map();
+  if (!result?.questions) return [];
+  result.questions.forEach((q, i) => {
+    if (!gradable(q)) return;
+    const topic = (q.pdfTopic && pdfTopicFor(q.pdfTopic)) || pdfTopicFor(q.t) || pdfTopicFor(q.theory);
+    const key = topic?.id || q.t || q.b || "otros";
+    const label = topic ? `${topic.label} · ${topic.title}` : (blockNames?.[q.b] || q.t || "Otros");
+    if (!groups.has(key)) groups.set(key, { key, label, total: 0, ok: 0, topic });
+    const group = groups.get(key);
+    group.total++;
+    if (result.answers[i] === q.c) group.ok++;
+  });
+  return [...groups.values()].filter(group => group.total)
+    .sort((a, b) => (a.ok / a.total) - (b.ok / b.total) || b.total - a.total);
+}
+
+function resultSheet(result) {
+  if (result.questions.length < 2) return "";
+  const state = i => {
+    if (!Number.isInteger(result.answers[i])) return "blank";
+    const q = result.questions[i];
+    return gradable(q) ? (result.answers[i] === q.c ? "ok" : "bad") : "done";
+  };
+  const states = result.questions.map((_, i) => state(i));
+  const ok = states.filter(st => st === "ok").length;
+  const bad = states.filter(st => st === "bad").length;
+  const blank = states.filter(st => st === "blank").length;
+  const icon = { ok: " ✓", bad: " ✗" };
+  return `<details class="exam-sheet result-sheet">
+    <summary>Hoja de resultados · ✓ ${ok} aciertos · ✗ ${bad} fallos · ${blank} en blanco</summary>
+    <div class="number-grid-wrap"><div class="number-grid" aria-label="Ir a una pregunta del resultado">
+      ${states.map((st, i) => {
+        const extra = icon[st] ? `<span aria-hidden="true">${icon[st]}</span>` : "";
+        const label = st === "ok" ? ", correcta" : st === "bad" ? ", incorrecta" : st === "blank" ? ", en blanco" : ", respondida";
+        return `<button type="button" data-result-index="${i}" data-state="${st}" aria-label="Pregunta ${i + 1}${label}"
+          data-answered="${st !== "blank"}">${i + 1}${extra}</button>`;
+      }).join("")}
+    </div></div>
+  </details>`;
+}
+
 function showResult() {
   setSesion(null);
   const { title, summary: r, mode } = result;
@@ -2984,6 +3286,8 @@ function showResult() {
   const blanks = result.questions.map((q, i) => gradable(q) && !Number.isInteger(result.answers[i]) ? i : -1).filter(i => i >= 0);
   const assisted = Object.keys(result.consulted ?? {}).filter(i => Number.isInteger(result.answers[i])).length;
   const more = result.topicPractice;
+  const groups = resultGroups(result);
+  const weak = groups.length > 1 ? groups[0] : null;
   const primary = missed.length ? button(`Repasar fallos (${missed.length})`, "first-miss", "primary")
     : blanks.length ? button(`Revisar omitidas (${blanks.length})`, "first-blank", "primary")
     : more ? button("Siguiente tanda nueva", "more-topic", "primary")
@@ -3004,12 +3308,27 @@ function showResult() {
       ${!missed.length && !blanks.length && answered ? `<p>Sin fallos: tanda completa.</p>` : ""}
       ${assisted ? `<p>${assisted} con consulta de apuntes. Volverán en Repaso.</p>` : ""}
       ${result.completed ? `<p>Resumen de esta vuelta. En las vueltas anteriores respondiste ${number.format(result.completed)} preguntas.</p>` : ""}
-      ${exam ? `<p><strong>${score.format(r.score)} puntos netos</strong> de ${r.correct + r.wrong + r.blank} · ${r.denom ? `−1/${r.denom} por fallo` : "sin penalización por fallo"}.</p>` : ""}
+      ${exam ? `<p><strong>${score.format(r.score)} puntos netos</strong> de ${r.correct + r.wrong + r.blank} · ${r.denom ? `-1/${r.denom} por fallo` : "sin penalización por fallo"}.</p>` : ""}
+      ${groups.length > 1 ? `<section class="result-breakdown" aria-label="Desglose por tema">
+        <h2>Desglose por tema</h2>
+        ${groups.map(group => {
+          const pct = Math.round(100 * group.ok / group.total);
+          return `<div class="result-breakdown-row"><span class="result-breakdown-label">${esc(group.label)}</span>
+            <progress max="${group.total}" value="${group.ok}" aria-label="${esc(group.label)}: ${group.ok} de ${group.total}"></progress>
+            <small>${group.ok} / ${group.total} · ${pct} %</small></div>`;
+        }).join("")}
+        ${weak?.topic ? `<div class="actions">${button(`Practicar ${esc(weak.label)}`, "weak-topic", "quiet")}</div>` : ""}
+      </section>` : ""}
+      ${resultSheet(result)}
       <div class="actions">${primary}${secondary.join("")}</div>
     </section>`);
   if (get("review-result")) get("review-result").onclick = () => resultQuestion(0);
   if (get("home-result")) get("home-result").onclick = () => go("home");
   if (more && get("more-topic")) get("more-topic").onclick = () => startTopicPractice(pdfTopicFor(more.id), false, more.size || 15);
+  if (weak?.topic && get("weak-topic")) get("weak-topic").onclick = () => startTopicPractice(pdfTopicFor(weak.topic.id), false, 15);
+  main.querySelectorAll("[data-result-index]").forEach(btn => {
+    btn.onclick = () => resultQuestion(Number(btn.dataset.resultIndex));
+  });
   if (mode === "cases" && get("more-cases")) get("more-cases").onclick = () => go(result.caseReturn || "cases");
   if (get("first-miss")) get("first-miss").onclick = () => resultQuestion(result.questions.indexOf(missed[0]));
   if (get("first-blank")) get("first-blank").onclick = () => resultQuestion(blanks[0]);
@@ -3020,6 +3339,7 @@ function showResult() {
 }
 
 function resultQuestion(index) {
+  if (index < 0 || index >= result.questions.length) return;
   setSesion(result.mode === "exam" ? "examen" : "practica");
   const q = result.questions[index];
   const choice = result.answers[index];
@@ -3030,9 +3350,10 @@ function resultQuestion(index) {
       ${questionMeta(q, true)}${correctedQuestion(q, choice)}</article>
       <aside class="insight" aria-label="Explicación">${answerBody(q, choice, false, result.context)}</aside>
     </div>
-    <div class="session-actions">
-      ${button("Resultado", "summary-result")}${index ? button("Anterior", "previous-result") : ""}${caseContextAction(result, q)}${questionPdfAction(q)}
-      ${button("Copiar incidencia", "copy-incident", "quiet")}
+    <div class="session-actions session-actions-compact">
+      ${button("Resultado", "summary-result")}${index ? button("‹ Anterior", "previous-result") : ""}${caseContextAction(result, q)}${questionPdfAction(q)}
+      <details class="session-more" id="result-more"><summary aria-label="Más acciones"><span aria-hidden="true">?</span><span class="sr-only">Más acciones</span></summary>
+      <div class="session-more-list">${button("Copiar incidencia", "copy-incident", "quiet")}</div></details>
       ${index + 1 < result.questions.length ? button("Siguiente", "next-result", "primary") : ""}
     </div>`);
   attachTheory(q);
@@ -3044,6 +3365,32 @@ function resultQuestion(index) {
   get("copy-incident").onclick = () => incidentDialog(q);
   if (get("previous-result")) get("previous-result").onclick = () => resultQuestion(index - 1);
   if (get("next-result")) get("next-result").onclick = () => resultQuestion(index + 1);
+}
+
+function printableView(rows, title, onBack) {
+  const usable = (rows ?? []).filter(q => Array.isArray(q.o) && q.o.length);
+  if (!usable.length) {
+    notify("No hay preguntas para imprimir en esta selección.");
+    return;
+  }
+  setSesion(null);
+  const questions = usable.map((q, i) => `<li>
+    <p class="print-question">${esc(q.e)}</p>
+    <ol class="print-options" type="A">${q.o.map(opt => `<li>${esc(opt)}</li>`).join("")}</ol>
+  </li>`).join("");
+  const sheet = usable.map((_, i) => `<tr><th>${i + 1}</th>${["A", "B", "C", "D"].map(letter => `<td>[ ] ${letter}</td>`).join("")}</tr>`).join("");
+  const keys = usable.map((q, i) => `<span>${i + 1}. ${Number.isInteger(q.c) ? "ABCD"[q.c] : "—"}</span>`).join(" ");
+  setMain("printable", heading(title, "Vista imprimible: preguntas, hoja de respuestas y claves en páginas separadas.") + `<div class="of-extras"><div class="printable">
+    <div class="actions print-actions"><button type="button" class="button primary" id="print-now">Imprimir</button>
+      <button type="button" class="button quiet" id="print-back">Volver</button></div>
+    <ol class="print-questions">${questions}</ol>
+    <section class="print-sheet"><h2>Hoja de respuestas</h2>
+      <table><thead><tr><th>N.º</th><th>A</th><th>B</th><th>C</th><th>D</th></tr></thead><tbody>${sheet}</tbody></table>
+    </section>
+    <section class="print-keys"><h2>Claves</h2><p class="print-key-list">${keys}</p></section>
+  </div></div>`, false);
+  get("print-now").onclick = () => window.print();
+  get("print-back").onclick = () => onBack?.();
 }
 
 function incidentText(q, comment) {
@@ -3071,6 +3418,7 @@ function incidentDialog(q) {
     <label class="field">Tu comentario (opcional)<textarea id="incident-comment" rows="3" maxlength="500"></textarea></label>
     <p class="muted">Se copia este texto, sin salir de la app ni enviar nada:</p>
     <pre id="incident-text" class="incident-preview"></pre>
+    <p class="muted">Copia el texto y envíalo desde <a href="./legal.html#contacto">Contacto</a> en la información legal.</p>
     <div class="actions"><button type="button" class="button primary" id="incident-copy">Copiar</button></div>
     </div>`;
   document.body.append(dialog);
@@ -3096,6 +3444,7 @@ function incidentDialog(q) {
       dialog.close();
     } catch { notify("No se pudo copiar."); }
   };
+  dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
   dialog.addEventListener("close", () => { dialog.remove(); focused?.focus(); }, { once: true });
   dialog.showModal();
 }
@@ -3284,6 +3633,8 @@ function downloadsView() {
     updateFilters(items);
     catalogPanel.hidden = saved;
     devicePanel.hidden = !saved;
+    const filtros = get("download-filters");
+    if (filtros) filtros.hidden = saved && savedDownloads.size >= 6;
     status.textContent = navigator.onLine ? "" : "Sin conexión";
     showCatalog.setAttribute("aria-pressed", String(!saved));
     showSaved.setAttribute("aria-pressed", String(saved));
@@ -3320,7 +3671,7 @@ function downloadsView() {
     if (filtered.length > limit) target.insertAdjacentHTML("beforeend", `<div class="actions">${button("Ver más", "download-more")}</div>`);
     if (packSelection) target.insertAdjacentHTML("beforeend", `<div class="actions">${button("Quitar filtro del material", "download-reset")}</div>`);
     if (saved) list.replaceChildren(); else area.replaceChildren();
-    get("download-selection").textContent = `${filtered.length} materiales`;
+    get("download-selection").textContent = `${filtered.length} ${filtered.length === 1 ? "material" : "materiales"}`;
     if (get("download-reset")) get("download-reset").onclick = reset;
     if (get("download-more")) get("download-more").onclick = () => {
       const first = limit;
@@ -3474,6 +3825,18 @@ async function init() {
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && masSheet && !masSheet.hidden) closeMasSheet(true);
   });
+  document.addEventListener("click", event => {
+    document.querySelectorAll(".session-more[open]").forEach(details => {
+      if (!details.contains(event.target)) details.open = false;
+    });
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    const abierto = [...document.querySelectorAll(".session-more[open]")].at(-1);
+    if (!abierto) return;
+    abierto.open = false;
+    abierto.querySelector("summary")?.focus({ preventScroll: true });
+  });
   window.addEventListener("resize", fitExamSheet);
   masSheet?.querySelectorAll('input[name="of-theme"]').forEach(input => {
     const theme = savedTheme();
@@ -3482,14 +3845,26 @@ async function init() {
   });
   document.addEventListener("keydown", event => {
     const key = event.key.toLowerCase();
-    const resultShortcut = activeView === "results" && (key === "e" || key === "p");
+    const resultShortcut = activeView === "results" && ["e", "p", "arrowleft", "arrowright", "enter"].includes(key);
     if ((activeView !== "session" && !resultShortcut) || document.querySelector("dialog[open]") || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
         event.target.closest("input, textarea, select, [contenteditable], #question-pdf")) return;
+    if (activeView === "session" && key === "h") {
+      const sheet = get("study-sheet") ?? get("exam-sheet");
+      if (sheet) {
+        sheet.open = !sheet.open;
+        requestAnimationFrame(fitExamSheet);
+        event.preventDefault();
+      }
+      return;
+    }
     const index = /^[1-4]$/.test(key) ? Number(key) - 1 : key.length === 1 ? "abcd".indexOf(key) : -1;
     const target = index >= 0 ? main.querySelector(`[data-choice="${index}"]:enabled`)
       : key === "m" ? get("doubt") : key === "!" ? get("report") : key === "s" ? get("skip-question")
+      : key === "arrowleft" ? (activeView === "results" ? get("previous-result") : get("previous"))
+      : key === "arrowright" ? (activeView === "results" ? get("next-result") : get("next"))
       : key === " " && !event.target.closest("button, a, summary") ? get("show-choices")
-      : key === "enter" && !event.target.closest("button, a, summary") ? get("next")
+      : key === "enter" && !event.target.closest("button, a, summary")
+        ? (activeView === "results" ? get("next-result") ?? get("summary-result") : get("next"))
       : key === "t" ? main.querySelector(".answer-theory > summary") ?? get("read-theory")
       : key === "p" ? get("answer-pdf") : key === "e" ? get("show-case-context") : null;
     if (target && !target.disabled) {
@@ -3498,8 +3873,10 @@ async function init() {
     }
   });
   if (enableDownloads()) downloadCommand("packs-list").then(data => {
+    const before = [...savedDownloads.values()].map(pack => `${pack.id}:${pack.savedAt ?? ""}`).sort().join("|");
     updateDownloads(data);
-    if (activeView === "home") home();
+    const after = [...savedDownloads.values()].map(pack => `${pack.id}:${pack.savedAt ?? ""}`).sort().join("|");
+    if (activeView === "home" && before !== after) home();
   }).catch(() => {});
   session = await progress.activeExam();
   if (session?.paused) {

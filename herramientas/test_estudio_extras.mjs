@@ -57,7 +57,7 @@ test("extras U4 E: simulacro en curso con tokens, hoja y selección sin solo col
   assert.match(css, /\.number-grid \{[^}]*max-height:/);
   assert.match(css, /button\[data-answered="true"\]::after \{[^}]*content: ""/);
   assert.match(css, /button\[aria-current="true"\] \{[^}]*outline: 3px solid var\(--of-brand\)/);
-  assert.match(css, /\.number-grid button[^}]*width: 46px/);
+  assert.match(css, /\.number-grid button[^}]*min-width: 52px/);
   // P1: hoja plegada en una fila (genérica por <details> y por clase prevista).
   assert.match(css, /\.exam-sheet > summary/);
   assert.match(css, /details:has\(\.number-grid\) > summary/);
@@ -122,11 +122,12 @@ test("U8 supuesto (astra 8): Tu planteamiento antes de Empezar, guía al final",
   // plegada y los PDF quedan en el lateral, tras el inicio.
   const planteamiento = detalle.indexOf('class="panel case-draft"');
   const empezar = detalle.indexOf('"start-case"');
-  const guia = detalle.indexOf("case-guide-fold");
+  const aside = detalle.indexOf("${asideHtml}");
   assert.ok(planteamiento >= 0 && empezar > planteamiento, "el planteamiento precede al inicio");
-  // La guía plegada queda en el lateral (tras el planteamiento en el DOM y
-  // con orden visual posterior al inicio por el CSS de .case-workspace).
-  assert.ok(guia > planteamiento, "la guía va en el lateral, tras el planteamiento");
+  // La guía plegada va dentro de asideHtml, que se inserta en el lateral tras
+  // el planteamiento (y solo si hay guía o PDFs).
+  assert.ok(detalle.includes("case-guide-fold"), "falta la guía plegable");
+  assert.ok(aside > planteamiento, "el lateral va tras el planteamiento");
   assert.match(detalle, /Tu planteamiento <small>\(opcional\)<\/small>/);
   assert.match(detalle, /<textarea id="case-notes" rows="2"/);
   assert.match(detalle, /const autoFilas = \(\) => \{/);

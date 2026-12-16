@@ -196,6 +196,20 @@ export function flag(p, field) {
   return edit(p, card => ({ ...card, [field]: !card[field], updated: Date.now() }));
 }
 
+export async function discardExam(exam) {
+  const saved = await transaction("settings", "readwrite", (tx, set) => {
+    const settings = tx.objectStore("settings");
+    const lookup = settings.get("activeExam");
+    lookup.onsuccess = () => {
+      if (lookup.result?.id !== exam.id || lookup.result.revision !== exam.revision) return;
+      settings.delete("activeExam");
+      set(true);
+    };
+  });
+  if (!saved) throw Error("Hay un cambio en otra pestaña. Recarga para continuar.");
+  return saved;
+}
+
 export async function finishExam(exam, summary) {
   const saved = await transaction(["settings", "cards", "exams"], "readwrite", (tx, set) => {
     const archive = tx.objectStore("exams");

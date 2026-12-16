@@ -31,12 +31,17 @@ test("armazón U4: Más agrupado y sin accesos repetidos en la cabecera", async 
   assert.match(sheet, /<h3 class="mas-group-title">Práctica<\/h3>/);
   assert.match(sheet, /<h3 class="mas-group-title">Consulta<\/h3>/);
   assert.match(sheet, /<h3 class="mas-group-title">Mi estudio<\/h3>/);
-  assert.match(sheet, /Biblioteca sin conexión/);
+  assert.match(sheet, /Descargas sin conexión/);
   assert.match(sheet, /data-view="progress"/);
   assert.match(sheet, /data-view="downloads"/);
-  // Una sola aparición de cada destino secundario (nada en la cabecera de marca).
-  assert.equal((html.match(/data-view="progress"/g) ?? []).length, 1);
+  // En escritorio hay accesos directos en la barra lateral; en Más quedan los
+  // secundarios (Mi progreso se oculta en escritorio por CSS, pero está en el DOM).
   assert.equal((html.match(/data-view="downloads"/g) ?? []).length, 1);
+  const nav = html.match(/id="primary-nav"[\s\S]*?<\/nav>/)?.[0] ?? "";
+  assert.match(nav, /class="navitem nav-desktop" data-view="cases"/);
+  assert.match(nav, /class="navitem nav-desktop" data-view="exam"/);
+  assert.match(nav, /class="navitem nav-desktop" data-view="progress"/);
+  assert.match(nav, /class="navitem" data-view="home"/);
   const header = html.match(/<header class="bar shell-bar">[\s\S]*?<\/header>/)?.[0] ?? "";
   assert.equal(/data-view=/.test(header), false);
 });
@@ -141,9 +146,9 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
   assert.match(shell, /\.topic-more > summary/);
 });
 
-test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes", async () => {
+test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v21/);
+  assert.match(sw, /opofuente-estudio-shell-v22/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];
@@ -157,7 +162,7 @@ test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes", async ()
   };
   globalThis.caches = {
     keys: async () => ["opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9",
-      "opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v21", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
+      "opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v21", "opofuente-estudio-shell-v22", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
     delete: async name => { deleted.push(name); },
     open: async () => { throw Error("no usado en activate"); },
     match: async () => undefined,
@@ -168,7 +173,7 @@ test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes", async ()
   handlers.activate({ waitUntil: promise => { waited = promise; } });
   await waited;
   assert.equal(claimed, true);
-  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9", "opofuente-estudio-v1"]);
+  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v2", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v21", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9", "opofuente-estudio-v1"]);
 });
 
 test("U8 SW v12: indice.json sirve la copia y revalida en segundo plano", async () => {
@@ -310,7 +315,7 @@ test("U6-G1 simulacro: defecto por programa, Anterior en el pie y reloj 1 s/250 
   // «Anterior» fuera del menú «Más acciones» y visible junto a la primaria del pie.
   const examMore = mjs.match(/const examMore = exam \? `<details[\s\S]*?<\/details>`/)?.[0] ?? "";
   assert.equal(examMore.includes("Anterior"), false);
-  assert.match(mjs, /\$\{examMore\}\$\{exam && s\.index \? button\("Anterior", "previous"\) : ""\}\$\{examPrimary\}/);
+  assert.match(mjs, /\$\{examMore\}\$\{s\.index \? button\("Anterior", "previous"\) : ""\}\$\{examPrimary\}/);
   // Reloj: 1 s normal y 250 ms solo en el último minuto.
   assert.match(mjs, /countdown = setInterval\(tick, remaining <= 60 \? 250 : 1000\)/);
   assert.doesNotMatch(mjs, /setInterval\(tick, 250\)/);
@@ -330,7 +335,7 @@ test("UX-04/UX-10 Inicio: selector de oposición visible y programa único persi
   assert.match(vista, /getProgram = null, setProgram = null/);
   assert.match(vista, /program = getProgram\?\.\(\) \|\| "tai-2026"/);
   assert.match(vista, /setProgram\?\.\(program\); updateList\(\);/);
-  assert.match(mjs, /Lectura guiada con un control con preguntas del apartado\./);
+  assert.match(mjs, /Lectura guiada con preguntas de control al final de cada apartado\./);
   assert.match(shell, /\.of-home button\.label \{[^}]*min-height: 44px/);
   assert.match(shell, /\.of-home #home-program \{/);
 });

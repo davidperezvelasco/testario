@@ -709,3 +709,43 @@ Astra ni Ember; revisión y cambios hechos directamente y documentados en
   pytest 472+1 skipped; node 80/0; navegador local sin errores de consola
   (PDF interno, hoja de Tests, contador TAI 13.492 nuevas). Pendiente: subir
   `gh-pages` (lote grande por cortes de red) y pasada física en tablet.
+
+## 16-12-2026 (noche): auditoría de Neon y cierre de mejoras con Ember
+
+Neon (`gemini-4-neon-medium`, vía Antigravity `agy`) revisó la app tras la
+publicación completa: `informes/publicacion/neon-revision-app-2026-12-16.md`.
+Ember (`muse-ember-1.1`, vía Muse) implementó el grueso y el coordinador
+terminó y verificó: `informes/publicacion/ember-neon-implementacion-2026-12-16.md`.
+
+- **PDF:** `.pdf-link` con min-height 0 (sin solapes en el índice), historial
+  «‹ p. X», panel lateral de Índice en escritorio/tablet, búsqueda con ‹/› y
+  contador, «Lectura nocturna» persistente; `opo.sty` con bookmarks abiertos,
+  ancla de índice y enlace de vuelta (sin recompilar PDF).
+- **Repaso de un vistazo:** tablas de 2-3 columnas sin scroll horizontal
+  (`data-cols`), Ideas/Essentials unificados sin rótulo IDEA redundante,
+  interruptor «Modo repaso activo», meta breve, «Qué te preguntan» en
+  pastillas y botón «Practicar 10 preguntas de este tema».
+- **Tests:** hoja con resumen ✓/✗/en blanco, filtros Todas/Falladas/En blanco,
+  indicador de duda, casillas más anchas, barra sticky compacta con Anterior y
+  menú «?», presets (Tanda rápida, Oficiales recientes, Repasar fallos/dudas),
+  atajos ←/→/H/Intro, Resultados con desglose por tema, hoja clicable y
+  **vista imprimible** (preguntas + hoja de respuestas + claves).
+- **Supuestos:** salto manual de la hoja sin saltar respondidas, borrador con
+  debounce de 600 ms y estado Guardando/Guardado, aside solo si hay guía/PDF,
+  meta y cronómetro opcional, filtros de programa/año y agrupación con
+  pendientes/resueltos y «En curso», rúbrica plegada con checkboxes y progreso.
+- **Rendimiento/UI:** no recargar el banco al cambiar cantidad/orden/
+  presentación; cargar el pack del tema si hay tema seleccionado; guardar
+  `blocks` de la sesión para «Continuar»; SW v22 con SHELL en
+  stale-while-revalidate y créditos precacheados; menús de sesión cierran con
+  Escape/clic fuera; sidebar de escritorio con Supuestos/Simulacros/Mi progreso;
+  accesos rápidos siempre en Inicio; tarjetas de Temario PDF equilibradas;
+  tema automático por `prefers-color-scheme` en primera visita; microcopy y
+  estados vacíos/errores; diálogos con cierre por fondo y foco restaurado;
+  motivo de la opción fallada visible en la corrección; descargas con filtros
+  compactos y singular; FAQ del índice para GSI.
+- **Verificación:** `verificar_web` 864/319,5 MB 0/0; pytest 472 + 1 skipped;
+  node 80/0; navegador local (Edge): PDF con enlaces/índice/historial/nocturno,
+  hoja de Tests con filtros y acierto/fallo, Resultados con desglose y hoja,
+  imprimible, práctica de 10 desde Temas, supuesto con cronómetro (39:59) y
+  salto manual 1/20, sin errores de consola ni respuestas 404.

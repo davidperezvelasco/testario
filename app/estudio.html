@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="es">
 <head>
   <meta charset="utf-8">
@@ -36,7 +36,7 @@
     /* Tema claro/oscuro/automático (U2a): se aplica antes del primer pintado. */
     try {
       var tema = localStorage.getItem("opofuente-tema-v1");
-      document.documentElement.dataset.theme = (tema === "dark" || tema === "auto") ? (tema === "dark" ? "dark" : "") : "light";
+      document.documentElement.dataset.theme = (tema === "dark" || tema === "light") ? tema : "";
       if (!document.documentElement.dataset.theme) document.documentElement.removeAttribute("data-theme");
     } catch (e) { /* Sin almacenamiento: manda prefers-color-scheme. */ }
   </script>
@@ -78,6 +78,15 @@
       <button type="button" class="navitem" data-view="review">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2"/></svg>Repaso
       </button>
+      <button type="button" class="navitem nav-desktop" data-view="cases">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h14v12H7zM3 16V4h14"/></svg>Supuestos
+      </button>
+      <button type="button" class="navitem nav-desktop" data-view="exam">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h14v12H7zM3 16V4h14M11 12h6m-6 4h3"/></svg>Simulacros
+      </button>
+      <button type="button" class="navitem nav-desktop" data-view="progress">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20v-6m7 6V9m7 11V4"/></svg>Mi progreso
+      </button>
       <button type="button" class="navitem" id="mas-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="mas-sheet">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11h.1v1H5zM12 11h.1v1H12zM19 11h.1v1H19z"/></svg>Más
       </button>
@@ -93,11 +102,11 @@
         </button>
       </div>
       <nav aria-label="Secciones secundarias">
-        <div class="mas-group">
+        <div class="mas-group mas-group-practice">
           <h3 class="mas-group-title">Práctica</h3>
           <button type="button" class="tile" data-view="cases">
             <span class="symbol amber"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h14v12H7zM3 16V4h14"/></svg></span>
-            <span class="grow"><strong>Supuestos</strong><small>Desarrollo, Sistemas y Soporte CyL</small></span>
+            <span class="grow"><strong>Supuestos</strong><small>Casos prácticos tipo test y de desarrollo (TAI, GSI y CyL)</small></span>
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           </button>
           <button type="button" class="tile" data-view="exam">
@@ -126,37 +135,22 @@
         </div>
         <div class="mas-group">
           <h3 class="mas-group-title">Mi estudio</h3>
-          <button type="button" class="tile" data-view="progress">
+          <button type="button" class="tile mas-dup-progress" data-view="progress">
             <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20v-6m7 6V9m7 11V4"/></svg></span>
             <span class="grow"><strong>Mi progreso</strong><small>Aciertos, fallos y tarjetas</small></span>
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           </button>
           <button type="button" class="tile" data-view="downloads">
             <span class="symbol amber"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/></svg></span>
-            <span class="grow"><strong>Biblioteca sin conexión</strong><small>Material guardado para estudiar sin red</small></span>
+            <span class="grow"><strong>Descargas sin conexión</strong><small>Material guardado para estudiar sin red</small></span>
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           </button>
         </div>
         <div class="mas-group">
           <h3 class="mas-group-title">Información</h3>
-          <a class="tile" href="./legal.html#aviso-legal">
+          <a class="tile" href="./legal.html">
             <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18H6zM9 8h6m-6 4h6m-6 4h4"/></svg></span>
-            <span class="grow"><strong>Aviso legal</strong><small>Proyecto independiente y alcance del material</small></span>
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-          </a>
-          <a class="tile" href="./legal.html#privacidad">
-            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
-            <span class="grow"><strong>Privacidad</strong><small>Tus datos se quedan en tu dispositivo</small></span>
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-          </a>
-          <a class="tile" href="./legal.html#creditos">
-            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10m0 0 4-4m-4 4-4-4M5 20h14"/></svg></span>
-            <span class="grow"><strong>Créditos y licencias</strong><small>Fuentes, autoría y componentes</small></span>
-            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-          </a>
-          <a class="tile" href="./legal.html#contacto">
-            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6"/></svg></span>
-            <span class="grow"><strong>Contacto</strong><small>Canales de comunicación y avisos</small></span>
+            <span class="grow"><strong>Información legal y contacto</strong><small>Aviso legal · Privacidad · Créditos y licencias · Contacto</small></span>
             <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
           </a>
         </div>

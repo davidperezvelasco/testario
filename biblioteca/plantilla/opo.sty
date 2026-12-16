@@ -36,7 +36,7 @@
 \makesavenoteenv{longtable}
 \RequirePackage{ulem}\normalem
 \RequirePackage{xurl}
-\RequirePackage[unicode,colorlinks=true,linkcolor=opoazul,urlcolor=opoazul]{hyperref}
+\RequirePackage[unicode,colorlinks=true,linkcolor=opoazul,urlcolor=opoazul,bookmarksopen=true,bookmarksopenlevel=1]{hyperref}
 \RequirePackage{bookmark}
 
 % ---------- Colores (alto contraste para tablet) ----------
@@ -133,6 +133,7 @@
 \fancyhead[L]{\sffamily\footnotesize\bfseries\color{opoazul}\opo@tema}
 \fancyhead[R]{\sffamily\footnotesize\color{opomorado}\opo@parte}
 \fancyfoot[L]{\sffamily\scriptsize\color{opogris}Testario · Temario}
+\fancyfoot[C]{\sffamily\scriptsize\color{opoazul}\hyperlink{indice}{↑ Índice}}
 \fancyfoot[R]{\sffamily\footnotesize\bfseries\color{opoazul}\thepage\ / \pageref*{LastPage}}
 
 % ---------- Cajas didácticas ----------
@@ -207,6 +208,7 @@
   \fi
   \vfill
   \clearpage
+  \hypertarget{indice}{}%
   {\hypersetup{linkcolor=black}\let\hl\opo@hlplano\tableofcontents}
   \clearpage}
 
