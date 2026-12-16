@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+Allow: /legal.html
+Disallow: /estudio-datos/

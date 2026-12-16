@@ -32,3 +32,9 @@ def test_rows_with_their_own_context_match_the_case_form_used_when_the_review_wa
     assert not aplicar_opciones(row | {"c": 1}, store)
     assert aplicar_opciones(row, store)
     assert row["w"] == reasons
+    # Un distractor retirado (cadena vacía) no invalida el resto de la lista.
+    reasons_con_hueco = ["Motivo uno suficiente.", "", "", "Motivo cuatro suficiente."]
+    store_hueco = {"p2": {"huella": huella_opciones(candidate, context), "w": reasons_con_hueco}}
+    row2 = {"id": "p2", "e": "Enunciado", "o": ["A", "B", "C", "D"], "c": 2, "context": context}
+    assert aplicar_opciones(row2, store_hueco)
+    assert row2["w"] == reasons_con_hueco

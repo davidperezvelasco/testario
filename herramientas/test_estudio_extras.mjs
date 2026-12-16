@@ -104,9 +104,9 @@ test("extras U5-F1: hoja visible en el primer pantallazo, kbd legible y casilla 
   assert.match(css, /\.session-grid > aside\.insight[^}]*order: -1/);
   // (2) Kbd del examen con tokens (no el --soft/--deep heredado, ilegible en oscuro).
   assert.match(css, /\.session-hints kbd \{[^}]*background: var\(--of-bg\)[^}]*color: var\(--of-ink\)/);
-  // (3) Casilla del archivo de Simulacros con zona táctil de 44 px.
-  assert.match(css, /\.archive-filters input\[type="checkbox"\] \{ width: 44px; height: 44px;[^}]*min-height: 44px/);
-  assert.equal(/\.archive-filters input\[type="checkbox"\] \{ width: 22px/.test(css), false);
+  // (3) Casilla del archivo de Simulacros a 20 px dentro de su etiqueta ≥48 px (UX-21).
+  assert.match(css, /\.archive-filters input\[type="checkbox"\] \{ width: 20px; height: 20px;[^}]*min-height: 20px/);
+  assert.equal(/\.archive-filters input\[type="checkbox"\] \{ width: 44px/.test(css), false);
 });
 
 test("extras U6-G2: sin hover se ocultan las pistas de teclado del examen", async () => {
@@ -141,7 +141,8 @@ test("U8 copia (spark 7): recordatorio de una línea, descartable, sin notificar
   // Una línea en Copia de seguridad solo si la última copia tiene +7 días y
   // el aviso no se descartó hace poco; con Exportar y Descartar propios.
   assert.match(mjs, /function avisoCopia\(\) \{/);
-  assert.match(mjs, /\$\{avisoCopia\(\)\}/);
+  // D3: sin actividad todavía no se pide copia de nada.
+  assert.match(mjs, /\$\{hasDetail \? avisoCopia\(\) : ""\}/);
   assert.match(mjs, /opofuente-ultima-copia-v1/);
   assert.match(mjs, /opofuente-aviso-copia-v1/);
   assert.match(mjs, /id="backup-nudge"/);
@@ -172,8 +173,9 @@ test("extras U4 E: supuestos a una columna en tablet y secundarias P2", async ()
   assert.match(css, /\.case-workspace \{ display: contents; \}/);
   assert.match(css, /\.case-workspace \+ \.actions \{ order: 2; \}/);
   assert.match(css, /\.case-workspace > aside\.panel \{ order: 3;/);
-  // P2: indicadores sin cortar etiquetas y utilidades separadas.
-  assert.match(css, /\.metrics dt \{[^}]*overflow-wrap: anywhere/);
+  // P2/D3: las etiquetas de métricas no se parten a mitad de palabra; 2 columnas en estrecho.
+  assert.doesNotMatch(css, /\.metrics dt \{[^}]*overflow-wrap: anywhere/);
+  assert.match(css, /@media \(max-width: 479px\) \{\s*\.of main \.metrics \{ grid-template-columns: repeat\(2,/);
   assert.match(css, /\.actions:has\(> #export\)/);
   // P2: el catálogo nombra guardado y disponible; una acción principal.
   assert.match(css, /Disponible para descargar/);

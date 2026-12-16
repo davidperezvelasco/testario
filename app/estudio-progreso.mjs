@@ -86,7 +86,7 @@ export function startGuidedAttempt(id, key, attempt, replace = false) {
 
 export function storeGuidedAnswer(id, key, attempt, index, q, choice) {
   if (attempt.items[index]?.id !== q.id || !Number.isInteger(choice) || choice < 0 || choice >= q.o.length) {
-    throw Error("Respuesta inv?lida.");
+    throw Error("No se pudo registrar esa respuesta.");
   }
   return editGuided(id, ["cards"], (row, tx) => {
     const now = new Date();
@@ -273,7 +273,7 @@ export function importProgress(data) {
   const exams = data.exams.map(row => {
     if (!row || typeof row.id !== "string" || typeof row.title !== "string" ||
         ["date", "correct", "wrong", "blank", "score", "denom"].some(key => !Number.isFinite(row[key])) ||
-        ![3, 4].includes(row.denom)) throw Error("El archivo contiene un simulacro inválido.");
+        ![0, 2, 3, 4].includes(row.denom)) throw Error("El archivo contiene un simulacro inválido.");
     return row;
   });
   const cases = Object.entries(data.cases ?? {});
@@ -282,7 +282,7 @@ export function importProgress(data) {
   }
   const guided = data.guided ?? [];
   if (!Array.isArray(guided) || !guided.every(validGuidedStudy)) {
-    throw Error("El archivo contiene un recorrido de tema inv?lido.");
+    throw Error("El archivo contiene un progreso de tema no válido.");
   }
   return transaction(["cards", "exams", "settings"], "readwrite", tx => {
     const settings = tx.objectStore("settings");

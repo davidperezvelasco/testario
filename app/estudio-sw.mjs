@@ -1,7 +1,6 @@
 const SHELL_CACHE = "opofuente-estudio-shell-v18";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
-const LEGACY_CACHE = "opofuente-estudio-v1";
 const BASE = self.registration.scope;
 const SHELL = [
   "estudio.html", "legal.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-pdf.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
@@ -26,7 +25,7 @@ self.addEventListener("activate", event => {
   event.waitUntil((async () => {
     const names = await caches.keys();
     await Promise.all(names
-      .filter(name => name.startsWith("opofuente-") && !CURRENT_CACHES.includes(name) && name !== LEGACY_CACHE)
+      .filter(name => name.startsWith("opofuente-") && !CURRENT_CACHES.includes(name))
       .map(name => caches.delete(name)));
     await self.clients.claim();
   })());
@@ -85,18 +84,12 @@ self.addEventListener("fetch", event => {
     try {
       const response = await fetch(request);
       if (response.status < 500) return response;
-      return await legacyMatch(request) ?? response;
+      return response;
     } catch (error) {
-      const old = await legacyMatch(request);
-      if (old) return old;
       throw error;
     }
   })());
 });
-
-function legacyMatch(request) {
-  return caches.match(request, { cacheName: LEGACY_CACHE });
-}
 
 async function records() {
   const index = await caches.open(RECORD_CACHE);
@@ -121,8 +114,15 @@ async function overview() {
 }
 
 function packAssets(pack, manifest, withPdfs) {
+  // Además de los descarga-*, el pack puede traer el bloque principal y el
+  // fichero de teoría si el índice los nombra (packs de bloque y teoría por
+  // referencia); nada más fuera de esa lista es válido en un pack.
+  const conocidos = new Set([
+    ...(manifest.blocks ?? []).map(block => `estudio-datos/${block.file}`),
+    ...(manifest.theoryFile ? [`estudio-datos/${manifest.theoryFile}`] : []),
+  ]);
   const assets = Object.entries(pack.files).map(([path, bytes]) => {
-    if (!(CHUNK.test(path) || FIGURE.test(path))) throw Error("Archivo de descarga inválido.");
+    if (!(CHUNK.test(path) || FIGURE.test(path) || conocidos.has(path))) throw Error("Archivo de descarga inválido.");
     return { url: new URL(path, BASE).href, bytes };
   });
   const pdfBase = manifest.pdfBase && new URL(manifest.pdfBase, BASE);
@@ -137,8 +137,20 @@ function packAssets(pack, manifest, withPdfs) {
 }
 
 async function save(id, withPdfs, reply) {
-  const manifest = await (await core(new Request(new URL(MANIFEST, BASE)))).json();
-  const pack = manifest.downloads?.find(item => item.id === id);
+  const manifestUrl = new URL(MANIFEST, BASE);
+  const manifest = await (await core(new Request(manifestUrl))).json();
+  // El catálogo puede venir perezoso (downloadsFile) en vez de inline. Su
+  // nombre es relativo a estudio-datos/ (donde vive el índice), no a BASE:
+  // se resuelve contra la URL del manifiesto y se exige respuesta válida
+  // antes de parsear (un 404 devuelve HTML y rompería el JSON).
+  const catalog = manifest.downloads ?? [];
+  if (!manifest.downloads && manifest.downloadsFile) {
+    const respuesta = await fetch(new URL(manifest.downloadsFile, manifestUrl));
+    if (!respuesta.ok) throw Error("No se pudo leer el catálogo de descargas. Vuelve a intentarlo con conexión.");
+    const datosCatalogo = await respuesta.json();
+    if (Array.isArray(datosCatalogo)) catalog.push(...datosCatalogo);
+  }
+  const pack = catalog.find(item => item.id === id);
   if (!pack) throw Error("Esta descarga ya no está disponible.");
   const content = await caches.open(CONTENT_CACHE);
   const index = await caches.open(RECORD_CACHE);
@@ -169,13 +181,12 @@ let queue = Promise.resolve();
 self.addEventListener("message", event => {
   const { type, id, withPdfs } = event.data ?? {};
   const reply = event.ports[0];
-  if (!reply || !["packs-list", "packs-save", "packs-delete", "packs-delete-legacy"].includes(type)) return;
+  if (!reply || !["packs-list", "packs-save", "packs-delete"].includes(type)) return;
   if (id !== undefined && !/^[a-z0-9-]{1,140}$/.test(id)) return;
   const task = queue.then(async () => {
     if (type === "packs-save") await save(id, withPdfs, reply);
     if (type === "packs-delete") await (await caches.open(RECORD_CACHE)).delete(RECORD(id));
-    if (type === "packs-delete-legacy") await caches.delete(LEGACY_CACHE);
-    reply.postMessage({ ok: true, packs: await overview(), legacy: await caches.has(LEGACY_CACHE) });
+    reply.postMessage({ ok: true, packs: await overview() });
   }).catch(error => {
     reply.postMessage({ ok: false, error: error.name === "QuotaExceededError" ?
       "No queda espacio para esta descarga. Libera una descarga y vuelve a intentarlo." : error.message });

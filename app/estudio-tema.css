@@ -100,7 +100,7 @@
 .gt .actions .action { flex: 0 1 auto }
 /* Lectura */
 .gt.reader { background: var(--of-sheet) }
-.gt .guided-reading { background: var(--of-sheet); color: var(--of-ink); padding: clamp(10px, 2vw, 20px) 0 }
+.gt .guided-reading { background: var(--of-sheet); color: var(--of-ink); padding: clamp(14px, 3vw, 24px) clamp(16px, 4vw, 28px) }
 .gt .guided-reading :is(h1, h2, h3, p, li) { color: inherit }
 .gt .prose { font: 1.22rem/1.7 var(--of-book); hyphens: none; max-width: 66ch; margin-inline: auto }
 .gt .prose > * + * { margin-top: 22px }
@@ -335,20 +335,26 @@
   .gt .option:not(:disabled):hover { border-color: var(--of-brand) }
 }
 @media (max-width: 620px) {
-  .gt .page { padding: 20px var(--of-gutter) 40px }
+  .gt .page { padding: 20px 12px 40px }
+  /* Sin tarjeta dentro de tarjeta en móvil: la corrección gana ancho de lectura. */
+  .gt .guided-question { padding: 14px 12px; border-radius: 12px }
+  .gt .correction { padding: 14px 12px }
   .gt .stickybar .frame { padding: 0 12px }
   .gt .stickybar .action { font-size: .86rem; padding-inline: 10px }
   .gt .stickybar .wide { display: none }
   .gt :is(.pad, .feature) { padding: 18px }
   .gt .route::before { left: 34px }
-  .gt .gt-tile { display: grid; grid-template-columns: 44px 1fr auto; gap: 3px 12px; padding: 12px }
-  .gt .gt-tile .label { grid-column: 2; justify-self: start }
-  .gt .gt-tile .chev { grid-column: 3; grid-row: 1 }
+  /* La rejilla de 3 columnas es solo para filas de ruta con número (.node):
+     las filas sin número (catálogo de temas, ejemplos, desglose) mantienen
+     el flex de base; si no, su texto cae en la columna de 44 px. */
+  .gt .gt-tile:has(> .node) { display: grid; grid-template-columns: 44px 1fr auto; gap: 3px 12px; padding: 12px }
+  .gt .gt-tile:has(> .node) .label { grid-column: 2; justify-self: start }
+  .gt .gt-tile:has(> .node) .chev { grid-column: 3; grid-row: 1 }
   .gt .breakdown { grid-template-columns: 1fr 48px auto }
   .gt .breakdown progress, .gt .wide { display: none }
   .gt .score { width: 110px; height: 110px }
   .gt .score strong { font-size: 2rem }
-  .gt .option { flex-wrap: wrap; gap: 8px }
+  .gt .option { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: start; gap: 8px }
   .gt .box { padding: 14px }
   .gt .prose { font-size: 1.14rem }
 }

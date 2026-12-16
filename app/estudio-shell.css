@@ -5,6 +5,13 @@
 .of main { padding-bottom: calc(var(--of-nav) + 32px + env(safe-area-inset-bottom)); }
 @media (min-width: 1060px) { .of main { padding-bottom: 48px; } }
 
+/* Escritorio: las cabeceras directas y los paneles de Tests/Repaso/resultado
+   comparten el eje de --of-width del contenido en vez de pegarse al borde
+   izquierdo de un <main> de 1320 px. */
+.of main > .heading,
+.of .pr-setup, .of .pr-review, .of .pr-result,
+.of .result-panel { width: min(100%, var(--of-width)); margin-inline: auto; }
+
 /* Cabecera (prototipos: .bar con logo y «Mi progreso») */
 .of .shell-bar .brand { color: var(--of-ink); }
 .of .shell-bar .brand small { display: none; }
@@ -43,6 +50,31 @@ body.of[data-sesion] .page { padding-bottom: calc(24px + env(safe-area-inset-bot
 .of:has(.of-home) .shell-bar,
 .of:has(.guided-header) .shell-bar,
 .of:has(.guided-catalog-head) .shell-bar { display: none; }
+
+/* Índice del tema (overview): su barra local «‹ Temas» es la única cabecera;
+   y el módulo .gt pone su propio padding, así que <main> cede el lateral y
+   el ancho (el padding inferior sigue mandando: barra o sesión). */
+.of:has(.gt > header) .shell-bar { display: none; }
+.of main:has(.gt > .page, .gt > .stickybar) { padding-top: 0; padding-inline: 0; max-width: none; }
+
+/* Marca visible siempre: en escritorio encabeza la barra lateral; en móvil,
+   Inicio lleva una línea de marca sobre la fecha (la cabecera va oculta ahí). */
+.of .nav-brand { display: none; }
+@media (min-width: 1060px) {
+  .of .nav-brand {
+    display: flex; align-items: center; gap: 10px; padding: 4px 18px 14px;
+    color: var(--of-ink); font-size: 1.32rem; font-weight: 750; letter-spacing: -.045em; text-decoration: none;
+  }
+  .of .nav-brand svg { width: 36px; height: 36px; flex: none; }
+}
+.of .home-brand { display: none; }
+@media (max-width: 1059px) {
+  .of .home-brand {
+    display: flex; align-items: center; gap: 8px; margin-bottom: var(--of-s3);
+    color: var(--of-ink); font-size: 1.05rem; font-weight: 750; letter-spacing: -.03em;
+  }
+  .of .home-brand svg { width: 28px; height: 28px; flex: none; }
+}
 
 /* U5-F3: <main> recibe el foco al cambiar de vista (setMain); su outline
    dejaba una raya azul en las pantallas cortas. El foco de los controles
@@ -83,11 +115,25 @@ body.of[data-sesion] .page { padding-bottom: calc(24px + env(safe-area-inset-bot
 .of .legal-foot a { color: var(--of-sub); font: 600 .84rem/1.4 var(--of-ui); }
 .of .legal-foot a:hover { color: var(--of-brand); text-decoration: underline; }
 body.of[data-sesion] .legal-foot { display: none; }
+/* Con barra inferior (móvil/tablet) el pie legal de cada pantalla duplica los
+   enlaces de «Más → Información» y flota a media altura en vistas cortas:
+   se oculta y las páginas legales viven en «Más». En escritorio (barra
+   lateral) y en legal.html (sin .dock) el pie se mantiene. */
+@media (max-width: 1059px) {
+  body.of:has(.dock) .legal-foot { display: none; }
+}
 
 /* Inicio: tiles como <button> y contenedor de 800 px (como .page) */
 .of .of-home { width: min(100%, var(--of-width)); margin-inline: auto; }
 .of .of-home button.tile { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
 .of .of-home button.label { border: 0; min-height: 44px; cursor: pointer; }
+/* Selector de oposición en Inicio: pastilla con el chevron nativo del
+   <select>, distinguible de las insignias pasivas (.label) sin flecha. */
+.of .of-home #home-program {
+  min-height: 44px; padding: 6px 10px; border: 1px solid var(--of-edge); border-radius: 30px;
+  background: var(--of-soft); color: var(--of-brand); font: 650 .83rem/1.3 var(--of-ui);
+}
+.of .of-home .home-trust { margin-top: var(--of-s3); text-align: center; }
 .of .of-home #home-index { padding-inline: 14px; margin-right: 6px; }
 .of .of-home .home-secondary { display: flex; flex-wrap: wrap; gap: var(--of-s3); }
 .of .of-home .home-secondary .action { border: 0; }
@@ -98,7 +144,7 @@ body.of[data-sesion] .legal-foot { display: none; }
    .guided-topic-grid > .guided-topic (small=etiqueta T1, h3, progress, p, button).
    La etiqueta «En curso/Leído» del prototipo no existe en ese markup: se pide
    a U2b/orquestador en el informe. */
-.of .guided { max-width: var(--of-width); }
+.of .guided { max-width: var(--of-width); margin-inline: auto; }
 .of .guided .guided-catalog-head h1 { margin-bottom: var(--of-s2); }
 .of .guided .guided-catalog-head p { color: var(--of-sub); }
 .of .guided .guided-catalog-head .button {

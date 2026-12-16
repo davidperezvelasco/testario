@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.WindowInsets;
+import android.window.OnBackInvokedDispatcher;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
 import android.webkit.WebResourceRequest;
@@ -88,6 +89,7 @@ public final class MainActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
+        settings.setSafeBrowsingEnabled(true);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0);
         web.setWebViewClient(new WebViewClient() {
@@ -97,7 +99,8 @@ public final class MainActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri target = request.getUrl();
                 if (isLocal(target)) return false;
-                if ("https".equals(target.getScheme()) && request.isForMainFrame()) {
+                if (("https".equals(target.getScheme()) || "mailto".equals(target.getScheme()))
+                        && request.isForMainFrame()) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW, target)); }
                     catch (ActivityNotFoundException ignored) { }
                 }
@@ -123,6 +126,10 @@ public final class MainActivity extends Activity {
             });
         }
         setContentView(root);
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+        }
         web.loadUrl("https://" + HOST + "/estudio.html");
     }
 
@@ -147,10 +154,15 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    @Override public void onBackPressed() {
+    private void handleBack() {
         web.evaluateJavascript("(function(){try{return window.testarioAtras?window.testarioAtras():(window.opofuenteAtras?window.opofuenteAtras():false)}catch(e){return false}})()", value -> {
             if (!"true".equals(value)) moveTaskToBack(true);
         });
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() {
+        handleBack();
     }
 
     private String readUpdateUrl() {
@@ -201,6 +213,7 @@ public final class MainActivity extends Activity {
                 }
             }
             if (resource.matches("(?:estudio(?:-[a-z0-9]+)*\\.(?:html|css|mjs|webmanifest)|estudio-icon-(?:192|512)\\.png|vendor/(?:ts-fsrs|pdfjs/pdf(?:\\.worker)?\\.min)\\.mjs)")
+                    || resource.matches("vendor/(?:ts-fsrs\\.LICENSE|pdfjs/LICENSE)")
                     || resource.matches("[a-z0-9_\\-./]+\\.(?:html|css|mjs|json|webmanifest|png|svg|jpe?g|webp|gif)")) {
                 try {
                     return response(mime(resource), 200, "OK", getAssets().open("web/" + resource));

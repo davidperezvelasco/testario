@@ -51,8 +51,10 @@ def aplicar_opciones(question, almacen, contexto=""):
     if type(question.get("c")) is not int or not entrada or entrada.get("huella") != huella_opciones(question, contexto):
         return False
     texto = entrada.get("w")
+    # Una entrada vacía en una distractor significa «mejor no mostrar nada»
+    # (se retiró la paja tautológica); la posición correcta sigue vacía.
     if not (isinstance(texto, list) and len(texto) == len(question["o"]) and texto[question["c"]] == ""
-            and all(isinstance(item, str) and item for i, item in enumerate(texto) if i != question["c"])):
+            and all(isinstance(item, str) for item in texto)):
         return False
     question["w"] = texto
     return True

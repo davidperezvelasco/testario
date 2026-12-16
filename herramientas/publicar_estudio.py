@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 import shutil
 from hashlib import sha256
 import json
@@ -165,6 +166,21 @@ def selected_letter(prose):
     return ord(match[1].lower()) - ord("a") if match else None
 
 
+_TILDES_TITULO = {"Constitucion": "Constitución", "organizacion": "organización",
+                  "Organizacion": "Organización", "Union": "Unión", "Funcion": "Función",
+                  "Contratacion": "Contratación", "proteccion": "protección",
+                  "Proteccion": "Protección", "publica": "pública", "publico": "público",
+                  "Publica": "Pública", "Publico": "Público"}
+
+
+def titulo_con_tildes(titulo):
+    """Tildes en los títulos cortos del temario heredado (word-boundary)."""
+    texto = str(titulo)
+    for sin, con in _TILDES_TITULO.items():
+        texto = re.sub(rf"\b{sin}\b", con, texto)
+    return texto
+
+
 def reading_material():
     catalog = load(D / "catalogo.js")["bloques"]
     legacy = load(D / "resumenes2.js")
@@ -176,11 +192,11 @@ def reading_material():
             data, _ = json.JSONDecoder().raw_decode(raw.split("=", 2)[2].lstrip())
             summary = legacy.get(topic, {})
             topics[topic] = {
-                "title": data["titulo"],
+                "title": titulo_con_tildes(data["titulo"]),
                 "text": clean_text(data["md"]),
                 "summary": summary.get("resumen", ""),
                 "outline": summary.get("esquema", []),
-                "source": f"Temario de la academia · {topic.upper()}",
+                "source": "Temario Testario",
             }
     previous = 0
     group = "comun"
@@ -432,6 +448,12 @@ def limpiar_publico(valor, campos_borrar, _campo=None):
         texto = _limpiar_texto_publico(valor)
         if _campo not in ("e", "x", "w", "context", "o", "code"):
             texto = quitar_fugas_visibles(texto)
+        # La «i» del icono de información del PDF se extrae como letra suelta
+        # al inicio de algunos párrafos de la lectura guiada («<p>i Título</p>»).
+        if _campo == "html":
+            texto = re.sub(r"<p>i\s+(?=[A-ZÁÉÍÓÚÑ0-9])", "<p>", texto)
+        elif _campo == "text":
+            texto = re.sub(r"^i\s+(?=[A-ZÁÉÍÓÚÑ0-9])", "", texto)
         return texto
     return valor
 
@@ -519,12 +541,18 @@ def number_cases(cases, written):
     number = 0
     for case in (*cases, *written):
         title = re.sub(r"^Supuesto práctico n[º.º ]*\d+\s*-\s*", "", case["title"], flags=re.I)
+        origen = ""
         if " · " in title and (source_prefix.match(title) or title.startswith("@PERDIDO")):
+            origen = title.rsplit(" · ", 1)[0]
             title = title.rsplit(" · ", 1)[-1]
         if title == "Bloque III":
             title = "Desarrollo de aplicaciones"
         if title == "Bloque IV":
             title = "Administración de sistemas y redes"
+        # Los supuestos oficiales comparten bloque (III/IV) entre convocatorias:
+        # sin el origen (año y turno) todos se llaman igual en el listado.
+        if origen and title in ("Desarrollo de aplicaciones", "Administración de sistemas y redes"):
+            title = f"{origen} · {title}"
         if case["id"] == "abierto-soporte-2026-ej2":
             title = "Resolución de incidencias y tareas de soporte"
         if case["questions"]:
@@ -1513,7 +1541,7 @@ def main():
         "casos": len(cases), "preguntas_de_casos_con_clave": sum("c" in q for case in cases for q in case["questions"]),
     }
     if args.publica:
-        atomic_json(ROOT / "publicacion" / "web" / "cobertura-publica.json",
+        atomic_json(ROOT / "informes" / "publicacion" / "cobertura-publica.json",
                     encode({"counts": counts, "resumen": pdf_coverage, "pendientes": pdf_pending,
                             "familias": resumen_publico}))
     else:
@@ -1576,8 +1604,30 @@ def main():
         blocks.append({"id": bid, "name": name, "file": chunk(bid, rows),
                        "playable": sum("c" in q for q in rows),
                        "explained": sum("x" in q for q in rows)})
+    # Títulos legibles para los exámenes cuyo nombre de fichero (web:*) o de
+    # registro no es presentable. Las siglas no identificables con seguridad
+    # (CFN, SEN, JE, PA) se conservan tal cual en vez de inventar un organismo.
     EXAM_TITLES = {"web:TAI_A_ejer_1_libre_jcyl_2026":
-                   "Técnicos Auxiliares de Informática · AGE · 2025 · modelo A (fichero rotulado jcyl)"}
+                   "Técnicos Auxiliares de Informática · AGE · 2025 · modelo A (fichero rotulado jcyl)",
+                   "web:aux_inf_ejer_JA_2005": "Auxiliar de Informática · Junta de Andalucía · 2005",
+                   "web:C_ejer_1_libre_CFN_2025": "Informática C1 · CFN · 2025 · libre",
+                   "web:C_ejer_1_libre_JA_2025": "Informática C1 · Junta de Andalucía · 2025 · libre",
+                   "web:C_ejer_1_libre_JCM_2019": "Informática C1 · Junta de Comunidades de Castilla-La Mancha · 2019 · libre",
+                   "web:C_ejer_1_libre_promo_SAS_2020": "Informática C1 · Servicio Andaluz de Salud · 2020 · promoción interna",
+                   "web:C_ejer_1_libre_SEN_2018": "Informática C1 · SEN · 2018 · libre",
+                   "web:C_ejer_1_libre_UCM_2023": "Informática C1 · Universidad Complutense de Madrid · 2023 · libre",
+                   "web:C_ejer_promo_JCM_2017": "Informática C1 · Junta de Comunidades de Castilla-La Mancha · 2017 · promoción interna",
+                   "web:C_ejer_UPM_2011": "Informática C1 · Universidad Politécnica de Madrid · 2011",
+                   "web:opeinf_ejer_1_JE_2015": "Operador de Informática · JE · 2015",
+                   "web:TAI_ejer_1_A_promo_AGE_2024": "TAI · AGE · 2024 · promoción interna · modelo A",
+                   "web:tai_ejer_1_JE_2015": "TAI · JE · 2015",
+                   "web:TAI_ejer_1_libre_UCLM_2019": "TAI · Universidad de Castilla-La Mancha · 2019 · libre",
+                   "web:TAI_ejer_1_PA_2016": "TAI · PA · 2016",
+                   "web:TAI_ejer_1_promo_AGE_2008": "TAI · AGE · 2008 · promoción interna",
+                   "web:TAI_ejer_libre_AGE_2008": "TAI · AGE · 2008 · libre",
+                   "web:TSI_ejer_1_promo_jcyl_2016": "Técnico de Soporte Informático · Castilla y León · 2016 · promoción interna",
+                   "cyl-r3-preguntas": "Preguntas de práctica · Soporte CyL 2026",
+                   "cyl-practica-temas": "Práctica por temas · CyL Soporte 2026"}
     exams = [{"id": k, "title": EXAM_TITLES.get(k, exam_names[k]), "count": v}
              for k, v in exam_counts.items() if v >= 10]
     exams.sort(key=lambda e: e["title"].casefold())
@@ -1630,6 +1680,15 @@ def main():
             target["minutes"] = meta["minutes"]
         if meta["denom"] is not None:
             target["denom"] = meta["denom"]
+    # Título visible final (solo el título; jamás preguntas ni claves): fuera
+    # el sufijo «· pregunta N» de los GSI, el prefijo duplicado de los TAI
+    # 2018/2019 y la fuente interna entre paréntesis; el mapa manda al final.
+    for exam in exams:
+        titulo = exam["title"]
+        titulo = re.sub(r"\s*·\s*pregunta\s+\d+\s*$", "", titulo)
+        titulo = re.sub(r"^(TAI \d{4}) · TAI · ", r"\1 · ", titulo)
+        titulo = titulo.removesuffix(" (respuestas propuestas por OpoTAI)")
+        exam["title"] = EXAM_TITLES.get(exam["id"], titulo)
     for exam in exams:
         if exam.get("keyStatus"):
             continue
@@ -1641,10 +1700,18 @@ def main():
         exam["keyOrigin"] = ("tribunal" if rows_of_exam
                              and all(q.get("keyState") == "oficial_sin_etiqueta" for q in rows_of_exam)
                              else "propuesta")
+    temas_indice = [
+        {"id": k, "title": v["title"], "count": topic_counts[k]}
+        for k, v in topics.items()
+        if not args.publica or topic_counts[k] > 0
+        or v.get("text") or v.get("summary")
+        or any(isinstance(rows, dict) and k in rows for rows in materials.values())
+    ]
     directory = {
-        "schema": 1, "blocks": blocks, "counts": counts, "exams": exams,
+        "schema": 1, "built": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "blocks": blocks, "counts": counts, "exams": exams,
         "convocatorias": load(D / "estudio-convocatorias.json"),
-        "topics": [{"id": k, "title": v["title"], "count": topic_counts[k]} for k, v in topics.items()],
+        "topics": temas_indice,
         "keyStates": dict(Counter(q.get("keyState") for rows in questions.values() for q in rows if q.get("keyState"))),
         "tags": {key: name for key, _, name, _ in CONCEPTS},
         "tagTopics": {key: topic or "b1" for key, _, _, topic in CONCEPTS},
@@ -1700,18 +1767,27 @@ def main():
                             "familias_publicadas": sorted(familias_conservadas)}))
         directory["creditosFile"] = "creditos.json"
         resumen_json = {k: (dict(v) if isinstance(v, Counter) else v) for k, v in resumen_publico.items()}
-        atomic_json(ROOT / "publicacion" / "web" / "cobertura-publica.json",
+        atomic_json(ROOT / "informes" / "publicacion" / "cobertura-publica.json",
                     encode({"counts": counts, "resumen": pdf_coverage, "pendientes": pdf_pending,
                             "familias": resumen_json}))
         print(json.dumps({"modo": "publico", "familias": resumen_json}, ensure_ascii=False))
+    # Arranque ligero: glosario, catálogo de descargas y exámenes salen del
+    # índice a ficheros perezosos que la app pide bajo demanda. El índice
+    # solo guarda sus nombres (glossaryFile/downloadsFile/examsFile).
+    directory["glossaryFile"] = chunk("glosario", directory.pop("glossary", []))
+    directory["examsFile"] = chunk("examenes", directory.pop("exams", []))
+    directory["downloadsFile"] = chunk("descargas", directory.pop("downloads", []))
     atomic_json(OUT / "indice.json", encode(directory))
     keep = {"indice.json", directory.get("caseFile"), directory.get("theoryFile"), directory.get("openFile"),
-            directory.get("examenesFile"), directory.get("creditosFile")}
+            directory.get("examenesFile"), directory.get("creditosFile"),
+            directory.get("glossaryFile"), directory.get("examsFile"), directory.get("downloadsFile")}
+    # Los packs de bloque apuntan al bloque principal (ya en keep vía blocks);
+    # el resto de packs conserva su fichero descarga-* en la lista siguiente.
+    keep.update(pack["file"] for pack in json.loads((OUT / directory["downloadsFile"]).read_text(encoding="utf-8")))
     keep.update(block.get("file") for block in directory.get("blocks") or [])
     keep.update((directory.get("materialFiles") or {}).values())
     keep.update(item["file"] for item in repository.get("topics", {}).values())
     keep.update("figuras/" + name for name in (directory.get("figureFiles") or []))
-    keep.update(pack["file"] for pack in directory["downloads"])
     for root, _, files in os.walk(OUT):
         for name in files:
             path = Path(root) / name

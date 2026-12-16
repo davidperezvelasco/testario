@@ -253,16 +253,18 @@ def build_public(package=PUBLIC_PACKAGE, version_name="1.0.0", version_code=21,
         (assets / "publico.json").write_text(json.dumps({"url": update_url}), encoding="utf-8")
         res = stage / "res"
         shutil.copytree(PUBLIC_RES, res)
-        icon = next((source_dir / name for name in ("estudio-icon-512.png", "estudio-icon-192.png")
-                     if (source_dir / name).is_file()), None)
-        if icon is None:
-            raise ValueError("El origen público no trae estudio-icon-512.png ni estudio-icon-192.png.")
+        legacy_source = next((source_dir / name for name in (
+            "estudio-icon-maskable-512.png", "estudio-icon-maskable-192.png",
+            "estudio-icon-512.png", "estudio-icon-192.png") if (source_dir / name).is_file()), None)
+        if legacy_source is None:
+            raise ValueError("El origen público no trae un icono de Testario.")
         foreground = res / "drawable-nodpi" / "ic_launcher_foreground.png"
-        foreground.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(icon, foreground)
+        if not foreground.is_file():
+            foreground.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(legacy_source, foreground)
         legacy = res / "mipmap-xxhdpi" / "ic_launcher.png"
         legacy.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(icon, legacy)
+        shutil.copy(legacy_source, legacy)
         manifest = stage / "AndroidManifest.xml"
         manifest.write_text(public_manifest(package, version_code, version_name, bool(update_url)),
                             encoding="utf-8")

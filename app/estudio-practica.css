@@ -61,7 +61,7 @@
   background: var(--of-sheet); cursor: pointer; font-weight: 600;
 }
 .of .pr-setup .actions label:has(input:checked) { background: var(--of-soft); border-color: var(--of-brand); color: var(--of-brand); }
-.of .pr-setup .actions input[type="checkbox"] { accent-color: var(--of-brand); width: 44px; height: 44px; min-width: 44px; min-height: 44px; flex: none; margin: 0; }
+.of .pr-setup .actions input[type="checkbox"] { accent-color: var(--of-brand); width: 20px; height: 20px; min-width: 20px; min-height: 20px; flex: none; margin: 0; }
 .of .pr-setup #available-count { color: var(--of-brand); font-weight: 700; font-size: 1.02rem; }
 .of .pr-setup .bank-coverage { margin-top: var(--of-s3); font-size: .94rem; }
 /* U4-D P1: formulario cerrado en como máximo dos filas de campos en tablet
@@ -91,6 +91,8 @@
 
 /* Repaso (reviewSetup) */
 .of .pr-review .actions { margin-top: var(--of-s6); gap: var(--of-s3); }
+/* Con pendientes, las acciones abren la tarjeta: sin margen superior extra. */
+.of .pr-review > .actions:first-child { margin-top: 0; }
 /* U5-F1: en oscuro debe leerse una sola acción principal. El par primario/
    secundario con tokens ya se distingue en ambos temas (primario: fondo
    --of-brand; secundario: hoja con borde). Mientras F3 no añada las clases
@@ -231,10 +233,10 @@
   font: 700 .78rem/1.5 var(--of-ui); text-transform: uppercase; letter-spacing: .11em; color: var(--of-sub);
 }
 .of .pr-session .corrected-option.accepted small { color: var(--of-brand); }
-.of .pr-session .corrected-option.incorrect small { color: var(--of-red); }
+/* Al fallar, el rótulo y la letra de la clave no se tiñen de rojo (color de
+   lo marcado mal): quedan en su tono neutro/de marca; rojo solo en el borde. */
 .of .pr-session .corrected-option strong { display: block; margin-top: 4px; font-size: 1.12rem; line-height: 1.4; }
 .of .pr-session .corrected-option .answer-letter { color: var(--of-brand); }
-.of .pr-session .corrected-option.incorrect .answer-letter { color: var(--of-red); }
 .of .pr-session .corrected-option .chosen-answer { color: var(--of-sub); margin-top: 8px; }
 .of .pr-session .insight h2 { color: var(--of-ink); font-size: 1.3rem; letter-spacing: -.02em; }
 /* U5-F1: este título (tabindex="-1") solo recibe foco programático al
@@ -330,7 +332,7 @@
   .of .pr-setup, .of .pr-review, .of .pr-result { padding: 18px; }
   .of .pr-session .question-panel, .of .pr-session .insight { padding: 18px; }
   .of .pr-session .question-title { font-size: 1.3rem; }
-  .of .pr-session .option { flex-wrap: wrap; gap: 8px; padding: 12px 14px; font-size: 1.04rem; }
+  .of .pr-session .option { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: start; gap: 8px; padding: 12px 14px; font-size: 1.04rem; }
   .of .question-workspace:has(.pr-session) .session-actions .session-hints { display: none; }
   .of .question-workspace:has(.pr-session) .session-actions .button { flex: 1 1 auto; }
 }

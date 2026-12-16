@@ -27,7 +27,7 @@ def packaged_texts():
         "java": JAVA.read_text(encoding="utf-8"),
     }
     for path in sorted(RES.rglob("*")):
-        if path.is_file():
+        if path.is_file() and path.suffix.lower() in {".xml", ".txt", ".json"}:
             texts[str(path.relative_to(ROOT))] = path.read_text(encoding="utf-8")
     return texts
 
@@ -88,11 +88,25 @@ def test_public_webview_is_locked_down():
     assert "DatagramSocket" not in java
     assert "Intent.ACTION_VIEW" in java
     assert re.search(r'"https"\.equals\(target\.getScheme\(\)\)', java)
+    assert '"mailto".equals(target.getScheme())' in java
+    assert "setSafeBrowsingEnabled(true)" in java
+    assert "OnBackInvokedDispatcher" in java
+    assert "registerOnBackInvokedCallback" in java
+    manifest = MANIFEST.read_text(encoding="utf-8")
+    assert 'android:enableOnBackInvokedCallback="true"' in manifest
 
 
 def test_public_adaptive_icon_resources_exist():
-    assert (RES / "mipmap-anydpi-v26" / "ic_launcher.xml").is_file()
-    assert (RES / "mipmap-anydpi-v26" / "ic_launcher_round.xml").is_file()
+    for name in ("ic_launcher.xml", "ic_launcher_round.xml"):
+        ruta = RES / "mipmap-anydpi-v26" / name
+        assert ruta.is_file()
+        xml = ruta.read_text(encoding="utf-8")
+        assert "@drawable/ic_launcher_background" in xml
+        assert "@drawable/ic_launcher_foreground" in xml
+        assert "@drawable/ic_launcher_monochrome" in xml
+    for layer in ("ic_launcher_foreground.png", "ic_launcher_background.png", "ic_launcher_monochrome.png"):
+        ruta = RES / "drawable-nodpi" / layer
+        assert ruta.is_file() and ruta.stat().st_size > 0
     assert (RES / "xml" / "network_security_config.xml").is_file()
     strings = (RES / "values" / "strings.xml").read_text(encoding="utf-8")
     assert ">Testario<" in strings

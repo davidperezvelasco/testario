@@ -28,10 +28,20 @@ def main():
     index = OUT / "indice.json"
     manifest = load(index)
     names = [name for name in (manifest["caseFile"], manifest["theoryFile"], manifest.get("openFile"),
-             manifest.get("examenesFile"),
+             manifest.get("examenesFile"), manifest.get("glossaryFile"), manifest.get("examsFile"),
              *(b["file"] for b in manifest["blocks"]), *manifest.get("materialFiles", {}).values()) if name]
-    names.extend(pack["file"] for pack in manifest.get("downloads", []))
+    # Catálogo perezoso: en el ZIP va su fichero; si el índice aún lo trae
+    # inline (snapshot viejo), se empaqueta desde ahí sin fichero extra.
+    downloads = manifest.get("downloads")
+    if downloads is None and manifest.get("downloadsFile"):
+        downloads = load(OUT / manifest["downloadsFile"])
+        names.append(manifest["downloadsFile"])
+    downloads = downloads or []
+    names.extend(pack["file"] for pack in downloads)
     names.extend(item["file"] for item in manifest.get("repositoryCollection", {}).get("topics", {}).values())
+    # El pack de bloque apunta al fichero principal del bloque (sin duplicar):
+    # sin dedup, ese fichero entraria dos veces en el ZIP (aviso zipfile).
+    names = list(dict.fromkeys(names))
     if any(not re.fullmatch(r"[a-z0-9-]+-[0-9a-f]{16}\.json", name) for name in names):
         raise ValueError("Hay nombres inválidos en el índice de datos.")
     figures = manifest.get("figureFiles", [])
@@ -78,8 +88,13 @@ def main():
     else:
         manifest["pdfBase"] = None
         manifest.pop("pdfCollection", None)
-        for pack in manifest.get("downloads", []):
+        for pack in downloads:
             pack["pdfs"] = []
+    # Sin PDFs, el catálogo perezoso del ZIP se reescribe sin la lista de PDFs
+    # (su fichero en disco conserva los bytes de la edición con PDF).
+    downloads_zip = None
+    if not args.con_pdf and manifest.get("downloadsFile") and manifest.get("downloads") is None:
+        downloads_zip = json.dumps(downloads, ensure_ascii=False, separators=(",", ":")).encode()
     if any(not path.is_file() for path, _ in files):
         raise ValueError("Faltan archivos para preparar la publicación.")
     dest = args.destination.resolve()
@@ -92,7 +107,10 @@ def main():
 <a href="./estudio.html">Abrir Testario</a></html>""")
         zip_file.writestr(index.relative_to(app).as_posix(), json.dumps(manifest, ensure_ascii=False))
         for path, name in files:
-            zip_file.write(path, arcname=name)
+            if downloads_zip is not None and name == f"estudio-datos/{manifest.get('downloadsFile')}":
+                zip_file.writestr(name, downloads_zip)
+            else:
+                zip_file.write(path, arcname=name)
     with ZipFile(temp) as zip_file:
         if zip_file.testzip() is not None:
             raise ValueError("El ZIP generado no ha pasado la comprobación.")

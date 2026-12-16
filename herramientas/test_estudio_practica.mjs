@@ -19,8 +19,9 @@ test("práctica U3a: envoltorios solo en Tests, Repaso, sesión y resultados de 
   // U5-F3 añadió .pad al panel de Repaso; el padding propio de .pr-review sigue aplicando.
   assert.match(mjs, /<section class="panel pad pr-review">/);
   assert.match(mjs, /panel result-panel \$\{mode === "study" \|\| mode === "review" \? "pr-result"/);
-  assert.match(mjs, /\$\{!exam && s\.mode !== "cases" \? "pr-session" : ""\}/);
-  assert.match(mjs, /\$\{result\.mode === "study" \|\| result\.mode === "review" \? "pr-session" : ""\}/);
+  // UX-27: la sesión de práctica incluye Supuestos y la corrección, todos los modos.
+  assert.match(mjs, /\$\{!exam \? "pr-session" : ""\}/);
+  assert.match(mjs, /<div class="session-grid pr-session">/);
 });
 
 test("práctica U3a: el CSS usa los tokens claro/oscuro y acota la sesión", async () => {
@@ -83,9 +84,9 @@ test("práctica U5-F1: Repaso con aire, jerarquía claro/oscuro, casilla ≥44 y
   assert.match(css, /\.pr-review \.button\.secondary,[^}]*\{[^}]*background: var\(--of-sheet\)/);
   assert.match(css, /\.pr-review \.button:not\(\.primary\):not\(\.quiet\) \{[^}]*background: var\(--of-sheet\)/);
   assert.match(css, /\.pr-review \.actions:not\(:has\(> \.button\.primary\)\) > \.button:first-of-type \{[^}]*background: var\(--of-brand\)/);
-  // (3) Casilla de Tests con zona táctil de 44 px (no solo la etiqueta).
-  assert.match(css, /\.pr-setup \.actions input\[type="checkbox"\] \{[^}]*width: 44px; height: 44px;[^}]*min-height: 44px/);
-  assert.equal(/input\[type="checkbox"\] \{[^}]*width: 20px/.test(css), false);
+  // (3) Casilla de Tests a 20 px dentro de su etiqueta de 48 px (UX-21).
+  assert.match(css, /\.pr-setup \.actions input\[type="checkbox"\] \{[^}]*width: 20px; height: 20px;[^}]*min-height: 20px/);
+  assert.equal(/input\[type="checkbox"\] \{[^}]*width: 44px/.test(css), false);
   // (4) Programa a dos columnas en la primera rejilla: «Todos los programas» entero.
   assert.match(css, /\.pr-setup#study-form > \.form-grid > \.field:first-child \{ grid-column: span 2; \}/);
 });
@@ -111,19 +112,21 @@ test("U8 banco perezoso (deepseek 1): Tests no carga al abrir, solo al usar", as
   const mjs = await read("app/estudio.mjs");
   // Sin carga en el montaje: los recuentos salen del índice (studyIndex).
   assert.equal(/updateFilters\(\);\s*\n\s*questions\(\)\.then\(rows => \{/.test(mjs), false);
-  // El banco se pide una sola vez al personalizar o al empezar el test.
+  // El banco se pide una sola vez por selección al personalizar o al empezar
+  // el test (carga acotada C: clave de selección en poolKey).
   assert.match(mjs, /const cargarBanco = \(\) => \{/);
-  assert.match(mjs, /if \(bancoPedido\) return;/);
-  assert.match(mjs, /pool = rows;\s*\n\s*showActualCount\(\);/);
+  assert.match(mjs, /if \(pool && poolKey === key\) \{ showActualCount\(\); return; \}/);
+  assert.match(mjs, /pool = rows;\s*\n\s*poolKey = key;\s*\n\s*showActualCount\(\);/);
   assert.match(mjs, /cargarBanco\(\);/);
-  assert.match(mjs, /const bank = pool \?\? await questions\(\);/);
+  assert.match(mjs, /const bank = pool && poolKey === key \? pool : await/);
+  assert.match(mjs, /const wantedFor = data => \{/);
   // Qué estudiar: sin banco al abrir; solo con «Mis fallos y repasos».
   assert.match(mjs, /if \(sort\.value === "mine"\) ensurePersonal\(\);/);
   assert.equal(/if \(cards\.size\) Promise\.all\(\[questions\(\)/.test(mjs), false);
   assert.match(mjs, /if \(personal\.cargando \|\| personal\.ready\) return;/);
   // Mi progreso: pinta primero y rellena los pendientes después.
   assert.match(mjs, /<dd id="progress-pending" aria-live="polite">…<\/dd>/);
-  assert.match(mjs, /if \(hasDetail\) questions\(\)\.then\(bank => \{/);
+  assert.match(mjs, /if \(hasDetail\) questions\(programBlocks\.length && programComplete \? programBlocks : undefined\)\.then\(bank => \{/);
   assert.match(mjs, /const slot = get\("progress-pending"\);/);
   // Arranque: el catálogo sale del SW (revalidado en fondo), sin no-cache.
   assert.match(mjs, /directory = await json\("indice\.json"\);/);

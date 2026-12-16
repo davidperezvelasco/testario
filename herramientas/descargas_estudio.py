@@ -45,12 +45,22 @@ def build_downloads(root, chunk, directory, questions, cases, open_cases, theory
     def add(identifier, kind, title, payload, rows, group=None, docs=(), *, block=None, collection=None):
         if limpiar is not None:
             payload = limpiar(payload)
+        # La teoría no se incrusta en cada pack (duplicaba MB en casos/temas):
+        # se referencia el fichero de temario ya publicado y el pack lo
+        # descarga junto al resto para poder leerlo sin conexión.
         keys = {q.get("theory") for q in rows}
+        theory_file = directory.get("theoryFile")
+        if theory_file and keys - {None}:
+            payload["theoryFile"] = theory_file
         basename = f"descarga-{identifier}"
-        payload["theory"] = {key: theory[key] for key in sorted(keys - {None}) if key in theory}
         file = chunk(basename, payload)
-        referenced = sorted(set(FIGURE.findall(json.dumps(payload, ensure_ascii=False))) & figures)
+        referenced = sorted(set(FIGURE.findall(json.dumps(payload, ensure_ascii=False)))
+                            | set(FIGURE.findall(json.dumps(
+                                {key: theory[key] for key in keys - {None} if key in theory},
+                                ensure_ascii=False))) & figures)
         files = {f"estudio-datos/{file}": (datos / file).stat().st_size}
+        if theory_file and keys - {None}:
+            files[f"estudio-datos/{theory_file}"] = (datos / theory_file).stat().st_size
         if kind == "tema" and directory.get("examenesFile"):
             exams_file = directory["examenesFile"]
             files[f"estudio-datos/{exams_file}"] = (datos / exams_file).stat().st_size
@@ -85,8 +95,23 @@ def build_downloads(root, chunk, directory, questions, cases, open_cases, theory
         identifier = block["id"]
         rows = bank[identifier]
         if rows and identifier != "sin":
+            # Sin fichero descarga-bloque-* duplicado: el pack apunta al
+            # bloque principal ya publicado (mismo contenido, sin reescribirlo).
+            # `count` sigue siendo el de preguntas jugables del bloque.
             programme = POR_ALCANCE.get(identifier, ALCANCES_EXTRA.get(identifier, "tai-2026"))
-            add(f"bloque-{identifier}", "bloque", block["name"], {"rows": rows}, rows, programme)
+            main_file = block["file"]
+            files = {f"estudio-datos/{main_file}": (datos / main_file).stat().st_size}
+            theory_file = directory.get("theoryFile")
+            keys = {q.get("theory") for q in rows}
+            if theory_file and keys - {None}:
+                files[f"estudio-datos/{theory_file}"] = (datos / theory_file).stat().st_size
+            referenced = sorted(set(FIGURE.findall(
+                (datos / main_file).read_text(encoding="utf-8"))) & figures)
+            for name in referenced:
+                files[f"estudio-datos/figuras/{name}"] = (datos / "figuras" / name).stat().st_size
+            downloads.append({"id": f"bloque-{identifier}", "kind": "bloque", "title": block["name"],
+                              "count": len(rows), "file": main_file, "group": programme,
+                              "block": None, "files": files, "pdfs": []})
 
     for case in cases:
         rows = case["questions"]

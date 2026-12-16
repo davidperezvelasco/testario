@@ -11,7 +11,11 @@
   <meta property="og:locale" content="es_ES">
   <meta property="og:title" content="Testario · Información legal">
   <meta property="og:description" content="Aviso legal, privacidad, créditos y licencias y contacto de Testario.">
-  <meta property="og:image" content="./estudio-icon-512.png">
+  <meta property="og:image" content="./og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="./legal.html">
   <title>Testario · Información legal</title>
   <link rel="icon" href="./estudio-icon-192.png">
   <link rel="apple-touch-icon" href="./estudio-icon-192.png">
@@ -26,7 +30,7 @@
   <link rel="stylesheet" href="./estudio-tokens.css">
   <link rel="stylesheet" href="./estudio-shell.css">
   <style>
-    .skip { position: absolute; left: -9999px; top: 0; padding: 10px 16px; background: #125346; color: #fff; z-index: 100; border-radius: 0 0 8px 0; }
+    .of .skip { position: absolute; left: -9999px; top: 0; padding: 10px 16px; background: var(--of-brand); color: var(--of-onbrand); z-index: 100; border-radius: 0 0 8px 0; }
     .skip:focus { left: 0; }
     .legal-wrap { width: min(100%, var(--of-width)); margin: 0 auto; padding: var(--of-s6) var(--of-gutter) 0; display: grid; gap: var(--of-s5); }
     .legal-head { display: grid; gap: var(--of-s2); padding-top: var(--of-s4); }
@@ -34,7 +38,7 @@
     .legal-index { display: flex; flex-wrap: wrap; gap: var(--of-s2); }
     .legal-index a { padding: 8px 14px; border: 1px solid var(--of-edge); border-radius: 999px; background: var(--of-sheet); color: var(--of-ink); font: 600 .9rem/1.4 var(--of-ui); text-decoration: none; }
     .legal-index a:hover { border-color: var(--of-brand); color: var(--of-brand); }
-    .legal-section { padding: clamp(18px, 3vw, 28px); display: grid; gap: var(--of-s3); scroll-margin-top: var(--of-s6); }
+    .of .panel.legal-section { padding: clamp(18px, 3vw, 28px); display: grid; gap: var(--of-s3); scroll-margin-top: var(--of-s6); }
     .legal-section p, .legal-section li { color: var(--of-ink); line-height: 1.62; }
     .legal-section ul { margin: 0; padding-left: 1.25rem; display: grid; gap: 8px; }
     .legal-section h2 { margin: 0; }
@@ -63,7 +67,7 @@
         <span>Testario</span>
       </a>
       <a class="action soft" href="./estudio.html">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12H3m7-7-7 7 7 7"/></svg>
         Volver a estudiar
       </a>
     </div>
@@ -93,6 +97,9 @@
         <h2 id="titulo-privacidad">Privacidad</h2>
         <p>Testario no requiere cuentas de usuario ni dispone de servidores propios que recojan datos personales. El progreso de estudio, las dudas, las erratas y las preferencias se guardan únicamente en tu dispositivo, en el almacenamiento local del navegador (IndexedDB y localStorage).</p>
         <p>No se utiliza analítica, publicidad ni cookies de seguimiento. Puedes exportar una copia de seguridad de tu progreso e importarla más adelante desde la propia aplicación; esa copia se descarga y se restaura de forma manual en tu dispositivo.</p>
+        <p>Como cualquier sitio web, el proveedor de alojamiento y la red de distribución de contenidos (CDN) pueden registrar de forma técnica y temporal la dirección IP y datos conexos de la petición (fecha, hora, recurso solicitado y agente de usuario) para entregar el servicio y protegerlo frente a abusos y ataques. Este tratamiento se basa en el interés legítimo del responsable en mantener el servicio seguro y operativo (artículo 6.1.f del RGPD) y se limita a lo necesario para esas finalidades.</p>
+        <p>El almacenamiento local del navegador (IndexedDB, localStorage y la caché de las descargas sin conexión) es almacenamiento técnico necesario para el funcionamiento de la propia aplicación. No se usan cookies de seguimiento ni publicidad, por lo que no se muestra ningún banner de consentimiento de cookies; si en el futuro se incorporaran herramientas que lo requirieran, se solicitaría previamente el consentimiento.</p>
+        <p>Los enlaces a sitios externos (por ejemplo, boletines oficiales o portales de administraciones públicas) se rigen por sus propias políticas de privacidad.</p>
         <p>Si en el futuro se ofreciera alguna forma opcional de sincronización, se informará de ello en esta página antes de activarla.</p>
       </section>
 
@@ -110,7 +117,7 @@
             <small>Lector de documentos PDF · licencia Apache-2.0 (<a href="./vendor/pdfjs/LICENSE" target="_blank" rel="noopener">texto de la licencia</a>)</small>
           </li>
         </ul>
-        <h3>Fuentes y aportaciones</h3>
+        <h3 id="creditos-titulo">Fuentes y aportaciones</h3>
         <ul class="legal-list" id="creditos-lista" aria-live="polite"></ul>
         <p id="creditos-vacio" class="muted" hidden></p>
       </section>
@@ -143,6 +150,8 @@
     (function () {
       "use strict";
       var creditosLista = document.getElementById("creditos-lista");
+      var creditosTitulo = document.getElementById("creditos-titulo");
+      var creditosVacio = document.getElementById("creditos-vacio");
       var contactoLista = document.getElementById("contacto-lista");
       var contactoVacio = document.getElementById("contacto-vacio");
 
@@ -163,6 +172,14 @@
         return nodo;
       }
 
+      function mostrarCreditosVacios() {
+        if (creditosTitulo) creditosTitulo.hidden = true;
+        if (creditosVacio) {
+          creditosVacio.textContent = "Sin créditos adicionales disponibles en este momento.";
+          creditosVacio.hidden = false;
+        }
+      }
+
       function cargarCreditos() {
         if (!creditosLista) return;
         fetch("./estudio-datos/creditos.json", { cache: "no-store" })
@@ -170,7 +187,7 @@
           .then(function (datos) {
             var lista = Array.isArray(datos) ? datos
               : datos && (datos.atribuciones || datos.creditos || datos.items || datos.credits || datos.entradas || datos.lista);
-            if (!Array.isArray(lista)) return;
+            if (!Array.isArray(lista)) { mostrarCreditosVacios(); return; }
             lista.forEach(function (entrada) {
               if (!entrada) return;
               var item = typeof entrada === "string" ? { nombre: entrada } : entrada;
@@ -202,8 +219,9 @@
               }
               creditosLista.appendChild(li);
             });
+            if (!creditosLista.children.length) mostrarCreditosVacios();
           })
-          .catch(function () { /* Sin créditos adicionales: la lista queda vacía. */ });
+          .catch(function () { mostrarCreditosVacios(); });
       }
 
       function cargarContacto() {

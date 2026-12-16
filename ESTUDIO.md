@@ -13,7 +13,7 @@ Los tests y las tarjetas excluyen las claves sin verificar. La corrección indic
 ver las opciones y **S** para saltar una pregunta sin contestarla. Desde la corrección puedes
 rehacer las falladas o practicar preguntas afines.
 
-Tras responder, siguen a la vista el enunciado, la respuesta correcta y la explicación breve. Si fallas, también puedes ver lo que marcaste.
+Tras responder, siguen a la vista el enunciado, la respuesta correcta y la explicación breve. Si fallas, también puedes ver lo que marcaste. **Copiar incidencia** genera un texto con la versión del banco, el tema y la pregunta para comunicar una errata; lo copia al portapapeles sin salir de la app ni enviar nada.
 **Opciones** recupera todas las alternativas y **Fuentes** reúne el origen y las referencias disponibles.
 Pulsa **PDF** junto a **Siguiente** para abrir el apartado comprobado o la ficha inicial del tema. **P** también abre el PDF desde el test.
 En tablet horizontal y escritorio, al corregir la pregunta se abre el PDF al lado. Cuando hay un apartado comprobado, el lector lo coloca al principio del panel. Si la pregunta solo tiene tema asignado, abre su ficha de repaso. En móvil el PDF se coloca debajo de la pregunta.
@@ -132,6 +132,111 @@ gitignored, regenerable). El segundo copia a `publicacion/web/` los activos est�
 interno en los JSON públicos. La raíz `publicacion/web/` se sirve tal cual con cualquier servidor
 de archivos estáticos HTTPS. El índice público lleva `pdfBase: null`, sin `pdfCollection` y con las
 descargas sin PDF: los PDF de biblioteca no forman parte de la edición pública.
+
+En `--publica`, `indice.topics` omite los temas con 0 preguntas y sin teoría
+real (sin `text`, `summary` ni material asociado): así no se listan en el
+Temario los 159 borradores CyL vacíos. El build privado mantiene el programa
+completo (los 287 temas) porque sirve para ver el temario en preparación. Los
+temas son hojas: los packs de descarga y los casos se construyen desde
+`pdfTopics`/sus preguntas, no desde `indice.topics`, y no referencian esos
+borradores; `theoryFile` se conserva para no romper referencias existentes.
+
+### Servir `/` y `/legal` en Cloudflare Pages
+
+No se renombra `estudio.html` a `index.html`: la app sigue viviendo en `estudio.html` y la raíz se
+resuelve en el hosting. `app/_redirects` (copiado a `publicacion/web/_redirects` por
+`empaquetar_web.py`) declara las reescrituras para Cloudflare Pages:
+
+```text
+/ /estudio.html 200
+/legal /legal.html 200
+```
+
+En Cloudflare Pages, configura el proyecto como sitio estático con directorio de salida
+`publicacion/web` (o sube esa carpeta con Wrangler/Pages Direct Upload). Las reglas `200` sirven
+el contenido en la URL original sin redirigir, de modo que `/` muestra Testario y `/legal` muestra
+la página legal; `estudio.html` y `legal.html` siguen funcionando igual y `index.html` queda solo
+como respaldo de redirección para otros servidores estáticos.
+
+`config-publica.json` debe llevar la URL pública en `urlWeb` (por ejemplo
+`https://testario.es`). `empaquetar_web.py` usa ese valor para convertir a absolutas las etiquetas
+`canonical`, `og:image`, las URL de `sitemap.xml` y la línea `Sitemap:` de `robots.txt`. Si
+`urlWeb` está vacío, el empaquetador avisa y deja esos valores relativos (no inventa ningún
+dominio).
+
+#### Despliegue: compresión, transformaciones y PDFs grandes
+
+- **Brotli en el CDN:** activa la compresión Brotli (en Cloudflare Pages viene
+  automática). Los JSON del banco comprimen un 15–22 % mejor que con gzip.
+  Sirve también `Cache-Control` largo en los ficheros con hash
+  (`estudio-datos/*-‹16 hex›.json`, `figuras/*`) y corto en `indice.json`.
+- **Desactiva Auto Minify y cualquier transformación del CDN** (minificar
+  HTML/JS/CSS, reescribir JSON, «rocket loader», etc.): el service worker
+  valida el tamaño exacto en bytes de cada fichero de una descarga
+  (`estudio-sw.mjs`, `packAssets`/`save`) y una transformación en el borde
+  haría fallar la descarga sin conexión con «El material cambió durante la
+  descarga». El HTML/JS/CSS ya sale limpio de `empaquetar_web.py` (sin
+  comentarios internos de agentes); no necesita más minificación.
+- **PDFs grandes en R2:** los PDF de biblioteca no van en el build público
+  (`pdfBase: null`). Si en el futuro se publican, aloja los ficheros grandes
+  en Cloudflare R2 (10 GB gratis, sin coste de salida) y enlázalos desde el
+  índice, en vez de engordar el límite por fichero de Pages (25 MiB).
+- **Figuras PNG → WebP (cola, no aplicado):** en la instantánea hay 39 PNG en
+  `figuras/` (4,73 MB). Medido con Pillow: las 25 mayores (4,11 MB) bajarían a
+  1,08 MB con WebP con pérdida q82 (−74 %) o a 2,94 MB sin pérdida (−28 %).
+  No se convierte todavía: exige reescribir en `publicar_estudio.py` todas las
+  referencias `figuras/…png` de los JSON (los nombres llevan hash de
+  contenido), recalcular tamaños de pack y revisar a ojo los diagramas de red
+  (el texto fino se difumina con pérdida). Cuando se haga, que sea sin
+  pérdida y solo para PNG de más de 100 KB, con test de referencias íntegras.
+
+### Publicar en GitHub Pages (preparado, sin desplegar)
+
+El build público (`publicacion/web/`, ~64 MB y 461 ficheros en la última
+comprobación) cabe en GitHub Pages. `empaquetar_web.py` añade `.nojekyll`
+(para que no procese el sitio con Jekyll) y `404.html` (página de error acorde
+al diseño y enlaces relativos); `index.html` sigue redirigiendo `/` a
+`estudio.html`. `sitemap.xml`, `canonical` y `og:image` quedan relativos y
+válidos mientras `urlWeb` esté vacío; al fijar un dominio se absolutizan.
+
+- **Qué se sube:** solo el contenido de `publicacion/web/` (incluido
+  `estudio-datos/` público, `vendor/`, figuras, iconos, `404.html`,
+  `.nojekyll`, `robots.txt` y `sitemap.xml`). Nunca se sube `datos/`,
+  `entrada/`, `informes/`, `biblioteca/`, `app/estudio-datos/` ni ningún
+  `fondo`: el repositorio público solo lleva código y el sitio generado.
+  `publicacion/web/` es regenerable y no se versiona en `main`.
+- **Estrategia de rama:** la recomendada es una rama huérfana `gh-pages` con
+  el contenido de `publicacion/web/` en la raíz; en Settings → Pages elige
+  Deploy from a branch → `gh-pages` → `/ (root)`. Alternativa sin segunda
+  rama: copiar ese contenido a `docs/` en la rama publicada y elegir `/docs`
+  como carpeta de Pages (no mezclar fuentes ni datos privados en `docs/`).
+- **Límites de Pages:** sitio estático, sin ejecución en servidor; límite
+  recomendado de 1 GB publicado, 100 GB/mes de tráfico y 10 compilaciones por
+  hora; ficheros individuales por debajo de 100 MB (el build actual no pasa
+  de ~4 MB por fichero). HTTPS gratuito con dominio de `github.io` o propio.
+- **Dominio propio:** crea los registros DNS del dominio (A a
+  185.199.108.153, 185.199.109.153, 185.199.110.153 y 185.199.111.153 para
+  el apex; CNAME de `www` a `<usuario>.github.io`), añade el dominio en
+  Settings → Pages → Custom domain, activa Enforce HTTPS y vuelve a generar
+  el build con `urlWeb` y `contactoEmail` en `app/config-publica.json` para
+  que `canonical`, `og:image`, `sitemap.xml` y `robots.txt` apunten al
+  dominio real. Comprueba el 404 y la carga legal tras el cambio.
+- **Actualización:** `python -B herramientas/publicar_estudio.py --publica` →
+  `python -B herramientas/empaquetar_web.py` → pruebas → reemplaza solo el
+  contenido de `publicacion/web/` en `gh-pages` (o `docs/`) y publica. El
+  service worker (`estudio-sw.mjs`) precachea solo ficheros existentes de la
+  lista `SHELL` y `estudio-datos/indice.json`; los usuarios recurrentes pueden
+  necesitar recarga limpia si cambia el índice.
+- **Validación previa:** `python -B herramientas/verificar_web.py` comprueba el
+  paquete (imprescindibles, JSON válidos, referencias del índice, lista SHELL,
+  enlaces locales, manifiesto, sitemap e índice público) y escribe el inventario
+  con hashes en `publicacion/web-inventario.json` para revisarlo antes de
+  subirlo. Sale con código 1 si hay problemas: no desplegar hasta dejarlo
+  a cero.
+- **`_redirects` es solo de Cloudflare Pages:** GitHub Pages ignora ese
+  fichero. En GitHub Pages `/` funciona por `index.html` y `/legal.html` por
+  su nombre; `/legal` sin `.html` cae en `404.html` (no hay reescrituras de
+  servidor). Si se migra de hosting, conserva `404.html` y `index.html`.
 
 La política (`politica_publica.json`, configuración versionada, no datos) declara cada familia de
 fuente con su `licencia`/`estado` (`oficial_publico`, `licencia_abierta_con_atribucion`, `propio` o

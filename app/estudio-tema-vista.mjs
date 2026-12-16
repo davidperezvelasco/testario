@@ -17,7 +17,7 @@ if (typeof document !== "undefined" && !document.querySelector('link[data-gt-css
 }
 
 export function createGuidedView({ main, render, directory, loadPack, packAvailable, esc, inline, reading,
-  questionPrompt, questionOptions, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf = () => null }) {
+  questionPrompt, questionOptions, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf = () => null, getProgram = null, setProgram = null }) {
   const formatScore = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 1 });
   const date = new Intl.DateTimeFormat("es-ES", { dateStyle: "medium", timeStyle: "short" });
   const icoCheck = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
@@ -29,7 +29,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
     return registered?.length ? registered.map(p => [p.id, p.short ?? p.id])
       : [["tai-2026", "TAI"], ["cyl-soporte-2026", "Soporte Informático CyL"]];
   };
-  let version = 0, observer = null, scrollTimer, program = "tai-2026";
+  let version = 0, observer = null, scrollTimer, program = getProgram?.() || "tai-2026";
 
   // Señal de sesión (contrato U4) y modo Enfoque. B pone lectura/enfoque en
   // sus vistas y retira la señal al salir; la preferencia vive en
@@ -518,7 +518,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
   function correction(q, answer, repetirEnLinea = true) {
     return `<section class="guided-correction correction panel pad" ${answer ? `data-correct="${answer.correct}"` : ""}>
       ${answer ? `<div class="row"><span class="node ${answer.correct ? "done" : "gt-node-bad"}" aria-hidden="true">${answer.correct ? icoCheck : icoCross}</span>
-        <h2>${answer.correct ? "¡Correcta!" : "Incorrecta."}</h2></div>` : ""}
+        <h2>${answer.correct ? "Correcta" : "Incorrecta"}</h2></div>` : ""}
       ${repetirEnLinea ? `<p class="space"><b>Respuesta correcta</b> ${inline(q.o[q.c])}</p>` : ""}
       <div class="space" style="font:1.16rem/1.58 var(--of-book)">${reading(q.x)}</div>
       </section>`;
@@ -574,11 +574,11 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         const wrong = q.w?.findIndex((reason, i) => reason && i !== q.c) ?? -1;
         return `<details class="guided-example"><summary class="gt-tile tilelike"><strong class="grow">${questionPrompt(q.e)}</strong>${chev}</summary>
           <div class="guided-example-body">${source(q)}
-          <p><b>Patrón</b> ${esc(item.pattern)}</p>
+          <p><b>Enfoque habitual</b> ${esc(item.pattern)}</p>
           ${context(q, route)}<ol type="A">${q.o.map(text => `<li>${inline(text)}</li>`).join("")}</ol>
           <details class="gt-revelar"><summary>Mostrar respuesta</summary><div class="gt-respuesta">
           <p><b>Respuesta correcta</b> ${inline(q.o[q.c])}</p>
-          ${wrong >= 0 ? `<p><b>Trampa</b> ${inline(String(q.o[wrong]).trim().replace(/\.+$/, ""))}.</p><p>${inline(q.w[wrong])}</p>` : reading(q.x)}
+          ${wrong >= 0 ? `<p><b>Error frecuente</b> ${inline(String(q.o[wrong]).trim().replace(/\.+$/, ""))}.</p><p>${inline(q.w[wrong])}</p>` : reading(q.x)}
           </div></details>
           </div></details>`;
       }).join("")}</section>`;
@@ -637,7 +637,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
               : `<div class="gt-tile gt-topic-row gt-row-off">${cuerpo}<small class="gt-row-state">Sin descargar</small></div>`;
           }).join("")}</div></details>`).join("") || '<p class="muted">No hay temas con esa búsqueda.</p>';
       }
-      host.querySelector("#guided-program").onchange = e => { program = e.target.value; updateList(); };
+      host.querySelector("#guided-program").onchange = e => { program = e.target.value; setProgram?.(program); updateList(); };
       search.oninput = updateList;
       updateList();
     } catch (error) {
@@ -666,6 +666,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
       let cardIndex = 0;
       let lastChapter = sections.has(current?.section) ? current.section : route.sections[0].id;
       program = topic.program;
+      setProgram?.(program);
       const title = `<p class="guided-topic-label">${esc(topic.label)}</p><h1>${esc(topic.title)}</h1>`;
       const overviewButton = () => button("Índice del tema", "overview");
       const finalCount = new Set([...bank.values()].map(questionKey)).size;
@@ -734,7 +735,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           <div class="split space wrap"><span>${n} de ${route.sections.length} apartados leídos</span><span class="sub">${assessed} de ${available} controles</span></div>
           <div class="tight"><progress value="${n}" max="${route.sections.length}" aria-label="Apartados leídos"></progress></div>
           <div class="row space wrap">${pasoPrincipal}${cards.length ? button("Repaso rápido", "cards", "", false, "link gt-repaso-link") : ""}</div>
-          ${resumenPdf ? `<div class="row space wrap">${button(`Resumen exprés · ${resumenPdf.pages} pág. (PDF)`, "resumen", "", false, "soft gt-resumen")}</div>` : ""}
+          ${resumenPdf ? `<div class="row space wrap">${button(`Resumen breve · ${resumenPdf.pages} pág. (PDF)`, "resumen", "", false, "soft gt-resumen")}</div>` : ""}
           <h2 class="gap">Ruta de estudio</h2>
           <div class="route panel space" role="list">
           ${(() => {
@@ -758,8 +759,16 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
               ? `<span class="node done" aria-hidden="true">${icoCheck}</span>`
               : `<span class="node" aria-hidden="true">${String(i + 1).padStart(2, "0")}</span>`;
             // Sin fila resaltada: la única acción principal es el botón de arriba.
+            // Las filas futuras no repiten «Por leer»: el estado queda en el
+            // nombre accesible. La señal visible es tener control (cuántas
+            // preguntas), no la ausencia de control en los apartados de lectura.
+            const nControl = countCheckpoint(s);
+            const etiqueta = state.label === "Por leer"
+              ? (nControl ? `<span class="label">Control · ${nControl} preg.</span>`
+                : `<span class="sr-only">${esc(state.label)}</span>`)
+              : `<span class="label ${state.tone}">${esc(state.label)}</span>`;
             return filas(grupoApartado(s)) + tileButton(`${node}<strong class="grow">${esc(s.title)}</strong>
-              <span class="label ${state.tone}">${esc(state.label)}</span>${chev}`,
+              ${etiqueta}${chev}`,
               "read", s.id, "");
           }).join("");
           })()}</div>

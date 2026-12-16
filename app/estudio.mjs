@@ -34,14 +34,28 @@ const directoryPrograms = () => directory?.programs?.length ? directory.programs
 const programEntry = id => directoryPrograms().find(p => p.id === id);
 const programShort = id => programEntry(id)?.short ?? id;
 const programName = id => programEntry(id)?.name ?? id;
-const nextProgram = id => {
-  const all = directoryPrograms().map(p => p.id);
-  return all[(all.indexOf(id) + 1 + all.length) % all.length] ?? all[0];
-};
 const programScope = id => programEntry(id)?.scope ?? "";
+// Programa activo único (UX-10): memoria (libraryChoice) y localStorage en
+// sincronía. getProgram() adopta lo guardado si el índice ya lo registra;
+// setProgram es la única vía de cambio desde Inicio, Temas, el temario,
+// Qué estudiar, Simulacros (vía defecto) y Mi progreso.
+const programStorageKey = "opofuente-programa-v1";
+const getProgram = () => {
+  try {
+    const guardado = localStorage.getItem(programStorageKey);
+    if (guardado && programEntry(guardado)) libraryChoice.program = guardado;
+  } catch { /* Sin almacenamiento: manda la memoria de esta sesión. */ }
+  return libraryChoice.program;
+};
+const setProgram = id => {
+  if (!id || !programEntry(id)) return libraryChoice.program;
+  libraryChoice.program = id;
+  try { localStorage.setItem(programStorageKey, id); } catch { /* La memoria de la sesión sí queda. */ }
+  return id;
+};
 let launchVersion = 0;
 let busy = false;
-let savedDownloads = new Map(), legacyDownload = false, packSelection = "", loadedPacks = false;
+let savedDownloads = new Map(), packSelection = "", loadedPacks = false;
 const android = location.hostname === "appassets.androidplatform.net";
 let pcConnected = false;
 let nativeLibrary = {};
@@ -101,14 +115,78 @@ function json(file, cache = true) {
   return promise;
 }
 
-async function questions(blocks = directory.blocks.map(b => b.id)) {
-  if (studyOnline() || nativeLibrary.complete || !savedDownloads.size) {
-    return (await Promise.all(directory.blocks.filter(b => blocks.includes(b.id)).map(b => json(b.file)))).flat();
+// Ficheros perezosos del índice (glossaryFile/downloadsFile/examsFile): el
+// índice ya no los trae inline y se piden bajo demanda, una sola vez. Los
+// índices antiguos con los campos inline siguen funcionando sin pedir nada.
+const lazyPromises = new Map();
+function loadLazy(field, fileField) {
+  if (Array.isArray(directory[field])) return Promise.resolve(directory[field]);
+  const file = directory[fileField];
+  if (!file) { directory[field] = []; return Promise.resolve(directory[field]); }
+  let pending = lazyPromises.get(field);
+  if (!pending) {
+    pending = json(file).then(data => {
+      directory[field] = Array.isArray(data) ? data : [];
+      if (field === "glossary") definitions = glossaryLookup(directory.glossary);
+      return directory[field];
+    }).finally(() => lazyPromises.delete(field));
+    lazyPromises.set(field, pending);
   }
-  const packs = await Promise.all([...savedDownloads.values()].filter(item => item.kind === "tema" || item.kind === "bloque")
+  return pending;
+}
+const loadGlossary = () => loadLazy("glossary", "glossaryFile");
+const loadExams = () => loadLazy("exams", "examsFile");
+const loadDownloads = () => loadLazy("downloads", "downloadsFile");
+const lazyLoaders = { glossary: loadGlossary, exams: loadExams, downloads: loadDownloads };
+async function ensureLazy(fields) {
+  await Promise.all(fields.map(field => lazyLoaders[field]?.() ?? Promise.resolve()));
+}
+// Vistas que necesitan un perezoso antes de pintar (go espera su carga).
+const lazyForView = { exam: ["exams"], agenda: ["exams"], study: ["downloads"],
+  library: ["downloads", "glossary"], guided: ["downloads", "glossary"], downloads: ["downloads"] };
+
+// Filas de un pack: los packs de tema traen {rows}, los de bloque apuntan al
+// fichero principal del bloque, que es una lista directa de preguntas.
+const packRows = data => Array.isArray(data) ? data : data?.rows ?? [];
+const packSourceRows = material => {
+  const rows = packRows(material);
+  return rows.length ? rows : material?.case?.questions ?? material?.written?.questions ?? [];
+};
+
+// Bloques que contienen las preguntas de unos temas, según el índice de
+// estudio (sin cargar el banco). Sin correspondencia: undefined (todos).
+function blocksForTopics(topicIds) {
+  const wanted = new Set();
+  for (const [block, topic] of directory.studyIndex ?? []) {
+    if (topicIds.has(topic)) wanted.add(block);
+  }
+  if (!wanted.size) {
+    for (const topic of topicIds) {
+      const prefix = String(topic).split("-")[0];
+      if (directory.blocks.some(block => block.id === prefix)) wanted.add(prefix);
+    }
+  }
+  return wanted.size ? [...wanted] : undefined;
+}
+
+async function questions(blocks = undefined, topicIds = undefined) {
+  const wanted = blocks ?? (topicIds?.length ? blocksForTopics(new Set(topicIds)) : undefined) ??
+    directory.blocks.map(b => b.id);
+  if (studyOnline() || nativeLibrary.complete || !savedDownloads.size) {
+    return (await Promise.all(directory.blocks.filter(b => wanted.includes(b.id)).map(b => json(b.file)))).flat();
+  }
+  const packs = await Promise.all([...savedDownloads.values()]
+    .filter(item => {
+      if (item.kind === "bloque") return wanted.includes(item.id.slice("bloque-".length));
+      if (item.kind !== "tema") return false;
+      if (!topicIds?.length) return true;
+      const pdfTopic = pdfTopicFor(item.id.slice("tema-".length));
+      return topicIds.includes(item.id.slice("tema-".length)) ||
+        topicIds.includes(pdfTopic?.id) || topicIds.includes(pdfTopic?.studyTopic);
+    })
     .map(item => json(item.file)));
-  const rows = new Map(packs.flatMap(item => item.rows.map(q => [q.id, q])));
-  return [...rows.values()].filter(q => blocks.includes(q.b));
+  const rows = new Map(packs.flatMap(item => packRows(item).map(q => [q.id, q])));
+  return [...rows.values()].filter(q => wanted.includes(q.b));
 }
 
 function shuffle(items) {
@@ -145,6 +223,7 @@ const masViews = ["exam", "agenda", "cases", "library", "priorities", "progress"
 function setMain(view, html, focus = true) {
   if (activeView === "guided" && view !== "guided") guided.leave();
   activeView = view;
+  document.title = `${labels[view] ?? view} · Testario`;
   if (breadcrumb) breadcrumb.textContent = labels[view] ?? "";
   closeMasSheet();
   document.querySelectorAll("#primary-nav [data-view]").forEach(btn => {
@@ -224,7 +303,7 @@ function weekPanel(extraDays = []) {
   return `<section class="panel pad gap" id="semana">
       <div class="split wrap"><h2>Esta semana</h2><span class="label">${streak ? `${streak} ${streak === 1 ? "día seguido" : "días seguidos"}` : "Sin racha aún"}</span></div>
       <div class="week gap">${week.map(day => `<div class="day">${day.label}<b class="${day.done ? "done " : ""}${day.today ? "today" : ""}"${day.done ? ' aria-label="Día de estudio"' : ""}>${day.done ? icoCheck : day.day}</b></div>`).join("")}</div>
-      <div class="split gap"><strong>Objetivo diario</strong><span class="sub">${todayCount} de 15 tarjetas activas hoy</span></div>
+      <div class="split gap"><strong>Objetivo diario</strong><span class="sub">${todayCount} de 15 preguntas hoy</span></div>
       <div class="tight"><progress aria-label="Objetivo diario" value="${Math.min(todayCount, 15)}" max="15"></progress></div>
     </section>`;
 }
@@ -295,6 +374,7 @@ function clearSavedPractice(state) {
 
 async function home() {
   setSesion(null);
+  getProgram();
   const due = [...cards.values()].filter(card => progress.isDue(card)).length;
   const resumePack = [...savedDownloads.values()].flatMap(item => [packPractice(item), packPractice(item, true)]).filter(Boolean)
     .sort((a, b) => b.savedAt - a.savedAt)[0];
@@ -325,12 +405,37 @@ async function home() {
   const guidedPrimary = Boolean(paso.temaId) && (!saved || (saved.savedAt ?? 0) <= guidedTs);
   const now = new Date();
   const fecha = civilDate.format(now).replace(/^\p{L}/u, c => c.toUpperCase());
-  const programLabel = programShort(libraryChoice.program);
   const icoBookmark = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>`;
   const icoArrow = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>`;
   const icoList = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1"/></svg>`;
   const icoCards = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h14v12H7zM3 16V4h14M11 12h6m-6 4h3"/></svg>`;
   const icoChevron = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
+  const icoLogo = `<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#125346"/><path d="M10 20l3 9m4-15 5 15" stroke="white" fill="none" stroke-width="4.3" stroke-linecap="round"/><path d="m25 10 6 19" stroke="#d8f39c" stroke-width="4.3" stroke-linecap="round"/></svg>`;
+  // Sin historial, Inicio enseña además de la lectura guiada los otros tres
+  // caminos con su cifra real, y una línea de confianza sobria al pie.
+  const sinHistorial = !guidedPrimary && !saved && !pausedExam;
+  const totalTests = directory.counts?.con_clave;
+  const totalCasos = (directory.cases?.length ?? 0) + (directory.openCases?.length ?? 0);
+  const totalExamenes = directory.exams?.length;
+  const inicioAccesos = sinHistorial ? `
+    <div class="panel tight home-start">
+      <button type="button" class="tile" data-go="study">
+        <span class="symbol">${icoList}</span>
+        <span class="grow"><strong>Hacer un test</strong><small>${totalTests ? `${number.format(totalTests)} preguntas con respuesta` : "Preguntas de todos los programas"}</small></span>
+        ${icoChevron}
+      </button>
+      <button type="button" class="tile" data-go="exam">
+        <span class="symbol">${icoCards}</span>
+        <span class="grow"><strong>Simulacros oficiales</strong><small>${totalExamenes ? `${number.format(totalExamenes)} exámenes completos` : "Exámenes oficiales completos"}</small></span>
+        ${icoChevron}
+      </button>
+      <button type="button" class="tile" data-go="cases">
+        <span class="symbol amber">${icoBookmark}</span>
+        <span class="grow"><strong>Supuestos prácticos</strong><small>${totalCasos ? `${number.format(totalCasos)} supuestos` : "Casos prácticos de desarrollo y sistemas"}</small></span>
+        ${icoChevron}
+      </button>
+    </div>
+    <p class="home-trust sub">Gratis y sin registro · Tu progreso se guarda en este dispositivo y funciona sin conexión.</p>` : "";
   const art = `<svg class="art" viewBox="0 0 340 310" fill="none" aria-hidden="true">
     <circle cx="209" cy="169" r="127" fill="#23594b"/><circle cx="208" cy="168" r="147" stroke="#60917b" stroke-dasharray="2 6"/>
     <circle cx="118" cy="94" r="40" fill="#daef9e"/><path d="M10 162h118M1 170h94M255 73h71m-55-8h58M38 115h50" stroke="#548575"/>
@@ -359,7 +464,7 @@ async function home() {
       <h2 class="space">${esc(saved.title)}</h2>
       <p class="tight sub">Pregunta ${saved.index + 1} de la tanda guardada</p>
       <div class="gap row">
-        <button type="button" class="action lime" id="resume-practice">Continuar · pregunta ${saved.index + 1} ${icoArrow}</button>${btnExam || btnIndex}
+        <button type="button" class="action lime" id="resume-practice">Continuar (pregunta ${saved.index + 1}) ${icoArrow}</button>${btnExam}
       </div>
     </div></section>` : pausedExam ? `
     <section class="feature gap">${art}<div class="feature-copy">
@@ -375,8 +480,8 @@ async function home() {
     </div></section>`;
   setMain("home", `
   <div class="of-home">
-    <div class="split wrap"><div><p class="eyebrow">${esc(fecha)}</p><h1>Tu estudio de hoy</h1></div><button type="button" class="label" id="home-program" aria-label="Cambiar de programa (actual: ${esc(programLabel)})">${esc(programLabel)}</button></div>
-    ${feature}
+    <div class="split wrap"><div><p class="home-brand" aria-hidden="true">${icoLogo}<span>Testario</span></p><p class="eyebrow">${esc(fecha)}</p><h1>Tu estudio de hoy</h1></div><label class="home-program-field"><span class="sr-only">Oposición activa</span><select id="home-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label></div>
+    ${feature}${inicioAccesos}
     ${due ? `<div class="panel tight"><button type="button" class="tile" id="home-review">
       <span class="symbol amber">${icoCards}</span>
       <span class="grow"><strong>Repasar pendientes (${number.format(due)})</strong><small>Repaso programado para hoy</small></span>
@@ -384,10 +489,11 @@ async function home() {
     </button></div>` : ""}
   </div>`);
   if (due) get("home-review").onclick = () => go("review");
-  if (get("home-program")) get("home-program").onclick = () => {
-    libraryChoice.program = nextProgram(libraryChoice.program);
-    home();
-  };
+  const homeProgram = get("home-program");
+  if (homeProgram) {
+    homeProgram.value = libraryChoice.program;
+    homeProgram.onchange = () => { setProgram(homeProgram.value); home(); };
+  }
   if (pausedExam && get("resume-exam")) get("resume-exam").onclick = resumeExam;
   if (guidedPrimary && pasoTema) get("resume-guided").onclick = () => guided.open(paso.temaId, true);
   if (get("home-index")) get("home-index").onclick = () => guided.open(paso.temaId, false);
@@ -415,10 +521,11 @@ const countOptions = (numbers, selected = numbers[0]) => numbers.map(n =>
   `<option value="${n}" ${n === selected ? "selected" : ""}>${n}</option>`).join("");
 
 function keyTag(exam) {
-  return exam.keyStatus === "definitiva" ? " · plantilla definitiva del tribunal" :
-    exam.keyStatus === "provisional" ? " · plantilla por confirmar" :
-    exam.keyStatus === "fuente" ? (exam.keyOrigin === "editorial" ? " · solucionario editorial" : " · clave cotejada con el tribunal") :
-    exam.keyStatus === "propuesta" ? " · solución propuesta (no es plantilla)" : "";
+  if (exam.keyOrigin === "editorial") return " · Respuesta orientativa";
+  if (["definitiva", "oficial", "cotejada_fuente", "fuente"].includes(exam.keyStatus)) return " · Plantilla oficial";
+  if (exam.keyStatus === "provisional") return " · Plantilla provisional";
+  if (["propuesta", "oficial_sin_etiqueta", "sin verificar", "practica", "ampliacion"].includes(exam.keyStatus)) return " · Respuesta orientativa";
+  return "";
 }
 
 const civilDate = new Intl.DateTimeFormat("es-ES", { dateStyle: "long", timeZone: "Europe/Madrid" });
@@ -463,7 +570,7 @@ function agenda() {
 }
 
 function examArchive(form) {
-  const entries = [...directory.exams, ...(directory.convocatorias?.archive ?? [])].map(exam => ({
+  const entries = [...(directory.exams ?? []), ...(directory.convocatorias?.archive ?? [])].map(exam => ({
     ...exam, year: (/^\d{4}/.exec(exam.date ?? "") || /\b(?:19|20)\d{2}\b/.exec(exam.title))?.[0],
     query: searchKey(`${exam.title} ${exam.organizer ?? ""} ${exam.date ?? ""}`),
   })).sort((a, b) => (b.year ?? "").localeCompare(a.year ?? "") || a.title.localeCompare(b.title, "es"));
@@ -550,8 +657,8 @@ function examArchive(form) {
   render();
 }
 
-function startPaperStudy(exam) {
-  go("study");
+async function startPaperStudy(exam) {
+  await go("study");
   return loadSession("study", async () => ({ title: exam.title, rows: (await questions(exam.blocks))
     .filter(q => q.exam === exam.id && usableForStudy(q)).sort((a, b) => a.examOrder - b.examOrder) }));
 }
@@ -595,7 +702,7 @@ function studySetup() {
           option(n, `${n} preguntas`)).join("")}${option("continua", "Todas las pendientes")}</select></label>
       </div>
       <details class="study-more">
-        <summary>Personalizar test</summary>
+        <summary>Más opciones</summary>
         <div class="form-grid">
           <label class="field">Bloque<select name="block">${blockOptions()}</select></label>
           <label class="field">Concepto<select name="tag">${option("", "Todos los conceptos")}</select></label>
@@ -607,7 +714,7 @@ function studySetup() {
         </div>
         <div class="actions">
           <label><input name="explained" type="checkbox"> Solo preguntas con explicación</label>
-          <label><input name="theory" type="checkbox"> Solo preguntas con PDF del tema</label>
+          ${directory.pdfBase ? `<label><input name="theory" type="checkbox"> Solo preguntas con PDF del tema</label>` : ""}
         </div>
         <p class="muted bank-coverage" id="bank-coverage"></p>
         <button type="button" class="button quiet" id="study-pack" hidden>Descargar selección</button>
@@ -636,19 +743,21 @@ function studySetup() {
     const coverage = questionCoverage(selected, questionPdfTopic, sectionForQuestion);
     get("available-count").textContent = `${number.format(remaining)} ${queue.value === "new" ? "nuevas" : "disponibles"}`;
     get("bank-coverage").textContent = coverage.total ?
-      `${number.format(coverage.pdf)} de ${number.format(coverage.total)} preguntas tienen temario en PDF · ${number.format(coverage.linked)} con apartado concreto · ${number.format(coverage.suggested)} con página orientativa` : "";
+      (directory.pdfBase ?
+        `${number.format(coverage.pdf)} de ${number.format(coverage.total)} preguntas tienen temario en PDF · ${number.format(coverage.linked)} con apartado concreto · ${number.format(coverage.suggested)} con página orientativa` :
+        `${number.format(coverage.pdf)} de ${number.format(coverage.total)} preguntas tienen tema de estudio relacionado`) : "";
     get("study-start").disabled = !remaining;
   }
   function updateFilters() {
     const available = (directory.studyIndex ?? []).filter(([b, t, , x, related]) =>
-      matchesStudyScope(b, t, scope.value) && (!explained.checked || x) && (!theory.checked || related));
+      matchesStudyScope(b, t, scope.value) && (!explained.checked || x) && (!theory?.checked || related));
     const blocks = new Set(available.map(row => row[0]));
     const chosenBlock = block.value;
     block.innerHTML = option("", "Todos los bloques") + directory.blocks.filter(b => blocks.has(b.id))
       .map(b => option(b.id, b.name)).join("");
     if (blocks.has(chosenBlock)) block.value = chosenBlock;
     const rows = available.filter(([b, , , x, related]) =>
-      (!block.value || block.value === b) && (!explained.checked || x) && (!theory.checked || related));
+      (!block.value || block.value === b) && (!explained.checked || x) && (!theory?.checked || related));
     const topics = new Set(rows.map(row => row[1]).filter(Boolean));
     const chosenTopic = topic.value;
     topic.innerHTML = studyTopicOptions(topics);
@@ -687,27 +796,58 @@ function studySetup() {
     queue.value = studyFilters.get("queue") || "new";
     presentation.value = studyFilters.get("presentation");
     explained.checked = studyFilters.has("explained");
-    theory.checked = studyFilters.has("theory");
+    if (theory) theory.checked = studyFilters.has("theory");
     for (const element of [block, topic, tag]) {
       updateFilters();
       const saved = studyFilters.get(element.name);
       if (Array.from(element.options).some(option => option.value === saved)) element.value = saved;
     }
   } else if (studyScopePreselect) scope.value = studyScopePreselect;
+  else scope.value = programScope(getProgram()) || scope.value;
   if (studyScopePreselect) studyScopePreselect = "";
   updateFilters();
   // U8 (deepseek 1): el banco (30,9 MB) no se carga al abrir Tests. Los
   // recuentos del formulario salen del índice; el banco solo se pide al
   // personalizar o al empezar el test.
-  let bancoPedido = false;
+  // Carga acotada: solo los bloques de la selección (bloque, tema o ámbito
+  // del índice). Con «solo nuevas» se añaden los bloques con intentos
+  // registrados, para que el conjunto de vistas coincida con el banco entero.
+  let poolKey = "";
+  const wantedFor = data => {
+    if (data.get("block")) return [data.get("block")];
+    if (data.get("topic")) return blocksForTopics(new Set([data.get("topic")]));
+    const scope = data.get("scope");
+    if (scope) {
+      const wanted = new Set();
+      for (const [block, topic] of directory.studyIndex ?? []) {
+        if (matchesStudyScope(block, topic, scope)) wanted.add(block);
+      }
+      if (wanted.size) return [...wanted];
+    }
+    return undefined;
+  };
+  const wantedKeyFor = data => {
+    const wanted = wantedFor(data);
+    const seenBlocks = data.get("queue") === "new"
+      ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
+        .filter(block => directory.blocks.some(entry => entry.id === block)))].sort() : [];
+    return `${(wanted ?? directory.blocks.map(block => block.id)).slice().sort().join(",")}|${seenBlocks.join(",")}`;
+  };
   const cargarBanco = () => {
-    if (bancoPedido) return;
-    bancoPedido = true;
-    questions().then(rows => {
-      if (!form.isConnected) return;
+    const data = new FormData(form);
+    const key = wantedKeyFor(data);
+    if (pool && poolKey === key) { showActualCount(); return; }
+    const wanted = wantedFor(data);
+    const seenBlocks = data.get("queue") === "new"
+      ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
+        .filter(block => wanted?.includes(block) === false))].filter(Boolean) : [];
+    const loadBlocks = wanted ? [...new Set([...wanted, ...seenBlocks])] : undefined;
+    questions(loadBlocks).then(rows => {
+      if (!form.isConnected || wantedKeyFor(new FormData(form)) !== key) return;
       pool = rows;
+      poolKey = key;
       showActualCount();
-    }).catch(() => { bancoPedido = false; });
+    }).catch(() => {});
   };
   form.addEventListener("change", () => {
     updateFilters();
@@ -720,7 +860,14 @@ function studySetup() {
     studyFilters = data;
     loadSession("study", async () => {
       const chosen = data.get("block");
-      const bank = pool ?? await questions();
+      const key = wantedKeyFor(data);
+      const bank = pool && poolKey === key ? pool : await (async () => {
+        const wanted = wantedFor(data);
+        const seenBlocks = data.get("queue") === "new"
+          ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
+            .filter(block => directory.blocks.some(entry => entry.id === block)))] : [];
+        return questions(wanted ? [...new Set([...wanted, ...seenBlocks])] : undefined);
+      })();
       const rows = filtered(baseRows(bank, data), bank, data);
       const full = data.get("count") === "continua";
       const count = full ? rows.length : Number(data.get("count"));
@@ -739,7 +886,7 @@ function studySetup() {
 /* Defecto por programa (indice.json → programs: TAI 80 en 120 min −1/3;
    CyL 97 min −1/4; GSI 100 en 100 min −1/3). */
 const formatoSimulacro = () => {
-  const exam = programEntry(libraryChoice.program)?.exam;
+  const exam = programEntry(getProgram())?.exam;
   return exam ? { questions: exam.questions, minutes: exam.minutes, denom: exam.denom } : { questions: 80, minutes: 120, denom: 3 };
 };
 
@@ -750,7 +897,7 @@ function examSetup() {
       <div class="form-grid">
         <label class="field span-two">Origen<select name="origin">
           ${option("", "Preguntas aleatorias con clave oficial")}
-          <optgroup label="Convocatorias · preguntas disponibles">${directory.exams.map(e => option(e.id, `${e.title} (${e.count})${keyTag(e)}${e.programTopics ? ` · programa de ${e.programTopics} temas` : ""}`)).join("")}</optgroup>
+          <optgroup label="Convocatorias · preguntas disponibles">${(directory.exams ?? []).map(e => option(e.id, `${e.title} (${e.count})${keyTag(e)}${e.programTopics ? ` · programa de ${e.programTopics} temas` : ""}`)).join("")}</optgroup>
         </select></label>
         <label class="field" id="exam-block">Bloque<select name="block">${blockOptions()}</select></label>
         <label class="field" id="exam-length">Preguntas<select name="count">${countOptions([15, 30, 50, 80, 100], formato.questions ?? 80)}</select></label>
@@ -775,16 +922,16 @@ function examSetup() {
     const official = Boolean(form.elements.origin.value);
     get("exam-block").hidden = official;
     get("exam-length").hidden = official;
-    const chosen = directory.exams.find(paper => paper.id === form.elements.origin.value);
+    const chosen = (directory.exams ?? []).find(paper => paper.id === form.elements.origin.value);
     const formato = formatoSimulacro();
     form.elements.minutes.value = chosen?.minutes ?? formato.minutes;
     form.elements.denom.value = String(chosen?.denom ?? formato.denom);
     get("exam-note").innerHTML = chosen ? [
-      chosen.keyStatus ? `${chosen.keyOrigin === "editorial" ? "Clave" : "Plantilla"}: ${esc(keyTag(chosen).replace(" · ", ""))}.` : "",
+      chosen.keyStatus && keyTag(chosen) ? `${esc(keyTag(chosen).replace(" · ", ""))}.` : "",
       chosen.annulled?.length ? `Anuladas: ${esc(chosen.annulled.join(", "))}.` : "",
       chosen.reserveUsed?.length ? `Reservas activadas: ${esc(chosen.reserveUsed.join(", "))}.` : "",
       chosen.simulationNote ? esc(chosen.simulationNote) :
-        chosen.excluded ? `${number.format(chosen.excluded)} preguntas apartadas en la revisión editorial.` : "",
+        chosen.excluded ? `${number.format(chosen.excluded)} preguntas anuladas o excluidas de este cuestionario.` : "",
       chosen.denom == null || !chosen.minutes ? "Los campos sin dato oficial usan valores ajustables." : "",
       external(chosen.sourceUrl, chosen.sourceUrl === chosen.keyUrl ? "Cuadernillo con respuestas" : "Cuestionario o fuente"),
       chosen.sourceUrl !== chosen.keyUrl ? external(chosen.keyUrl, chosen.keyOrigin === "editorial" ? "Referencia de las respuestas" : "Plantilla de respuestas") : "",
@@ -795,9 +942,9 @@ function examSetup() {
     e.preventDefault();
     const data = new FormData(form);
     loadSession("exam", async () => {
-      const origin = directory.exams.find(exam => exam.id === data.get("origin"));
+      const origin = (directory.exams ?? []).find(exam => exam.id === data.get("origin"));
       const block = data.get("block");
-      const editorial = new Set(directory.exams.filter(exam => exam.keyOrigin === "editorial").map(exam => exam.id));
+      const editorial = new Set((directory.exams ?? []).filter(exam => exam.keyOrigin === "editorial").map(exam => exam.id));
       const rows = (await questions(origin?.blocks ?? (block ? [block] : undefined))).filter(p => {
         if (!origin) return p.proof === "oficial" && !editorial.has(p.exam);
         return p.exam === origin.id && (origin.keyOrigin === "editorial" ? usableForStudy(p) :
@@ -834,12 +981,13 @@ function reviewSetup() {
   setMain("review", heading("Repaso") + `
     <section class="panel pad pr-review">
       ${nada ? `<p>Todo al día: no tienes nada pendiente de repasar.</p>
-      <div class="actions"><button type="button" class="button primary" id="review-home">Volver al estudio</button></div>` :
+      <p class="sub">Aquí aparecerán automáticamente las preguntas que falles o marques como duda, para repasarlas a su tiempo.</p>
+      <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-home">Volver al estudio</button></div>` :
       `<div class="actions">
-        ${due.length ? button(`Repasar pendientes (${number.format(due.length)})`, "due", "secondary") : ""}
-        ${wrong.length ? button(`Repetir falladas (${number.format(wrong.length)})`, "mistakes", "primary") : ""}
+        ${due.length ? button(`Repasar pendientes (${number.format(due.length)})`, "due", "primary") : ""}
+        ${wrong.length ? button(`Repetir falladas (${number.format(wrong.length)})`, "mistakes", due.length ? "secondary" : "primary") : ""}
         ${errata.length ? button(`Revisar erratas (${number.format(errata.length)})`, "errata", "secondary") : ""}
-        ${button("Tarjetas rápidas", "review-cards", wrong.length ? "secondary" : "primary")}
+        ${button("Tarjetas rápidas", "review-cards", due.length || wrong.length ? "secondary" : "primary")}
       </div>`}
     </section>`);
   const start = (items, title) => loadSession("review", async () => {
@@ -858,6 +1006,7 @@ function reviewSetup() {
       .map(c => references.get(c.id)).filter(Boolean).slice(0, 50);
     return { title, rows };
   });
+  if (get("review-test")) get("review-test").onclick = () => go("study");
   if (get("due")) get("due").onclick = () => start(due, "Repaso programado");
   if (get("review-cards")) get("review-cards").onclick = startQuickCards;
   if (get("mistakes")) get("mistakes").onclick = () => start(wrong, "Preguntas falladas");
@@ -992,6 +1141,7 @@ const caseContextAction = (state, q) => state.context || q.context
   ? `<button type="button" class="button quiet" id="show-case-context" aria-haspopup="dialog" aria-keyshortcuts="E">${figureOnly(q.context) ? (state.context ? "Enunciado y figura" : "Figura") : "Enunciado"}</button>` : "";
 
 async function prepareCase(id, pack = undefined) {
+  try { await loadGlossary(); } catch { /* Sin glosario: la guía no muestra términos. */ }
   pack ??= savedDownloads.get(`caso-${id}`);
   const version = ++launchVersion;
   try {
@@ -1010,9 +1160,10 @@ async function prepareCase(id, pack = undefined) {
     const themes = (guide?.topics ?? []).map(pdfTopicFor).filter(pdfAvailable);
     const amplified = found.questions.filter(q => q.ampliacion).length;
     setMain("cases", heading(esc(displayCase(found))) + `<div class="of-extras">
+      <div class="actions"><button type="button" class="quiet" id="back-case-top">‹ Supuestos</button></div>
       <div class="case-workspace">
         <section class="panel"><h2>Enunciado</h2><div class="reading">${readingText(found.context)}</div>
-        ${amplified ? `<p class="muted case-amplified">${amplified} de las ${found.questions.length} preguntas son ampliaciones originales, no oficiales, que completan el supuesto.</p>` : ""}
+        ${amplified ? `<p class="muted case-amplified">Incluye ${amplified} preguntas adicionales de práctica para completar el supuesto.</p>` : ""}
         </section>
         <section class="panel case-draft"><label class="field case-notes" for="case-notes">Tu planteamiento <small>(opcional)</small></label>
           <textarea id="case-notes" rows="2" maxlength="12000" placeholder="Datos relevantes, pasos y cálculos…">${esc(draft ?? "")}</textarea>
@@ -1061,6 +1212,7 @@ async function prepareCase(id, pack = undefined) {
       }));
     };
     get("back-case").onclick = () => go(pack ? "downloads" : "cases");
+    if (get("back-case-top")) get("back-case-top").onclick = () => go(pack ? "downloads" : "cases");
     main.querySelectorAll("[data-case-pdf]").forEach(btn => {
       btn.onclick = () => openPdf(themes.find(t => t.id === btn.dataset.casePdf));
     });
@@ -1070,6 +1222,7 @@ async function prepareCase(id, pack = undefined) {
 }
 
 async function openPractice(id, pack = undefined) {
+  try { await loadGlossary(); } catch { /* Sin glosario: no se muestran términos. */ }
   pack ??= savedDownloads.get(`escrito-${id}`);
   const version = ++launchVersion;
   let found;
@@ -1281,7 +1434,7 @@ function openReader(entry, start = "") {
     const show = () => {
       const index = Number(selection.value);
       const chapter = chapters[index];
-      page.innerHTML = `${entry.review ? `<p class="review-note">Texto pendiente de revisión final; puede contener errores de transcripción.</p>` : ""}<h3>${esc(chapter.title)}</h3><div class="reader-copy">${readingText(chapter.text)}</div>`;
+      page.innerHTML = `${entry.review ? `<p class="review-note">Tema en actualización. Contrasta las referencias con la norma vigente.</p>` : ""}<h3>${esc(chapter.title)}</h3><div class="reader-copy">${readingText(chapter.text)}</div>`;
       page.scrollTop = 0;
       if (previous) previous.disabled = index === 0;
       if (next) next.disabled = index === chapters.length - 1;
@@ -1318,7 +1471,7 @@ function topicSheet(entry, materials, table, info, id) {
   const source = entry.url?.startsWith("https://")
     ? `<a class="source" href="${esc(entry.url)}" rel="noopener" target="_blank">${esc(entry.source)}</a>`
     : `<small class="source">${esc(entry.source)}</small>`;
-  const badge = materials.status ? `<span class="topic-badge ${materials.status === "cotejado" ? "ok" : "review"}">${materials.status === "cotejado" ? "Contenido revisado" : "Contenido en ampliación"}</span>` : "";
+  const badge = materials.status && materials.status !== "cotejado" ? `<span class="topic-badge review">Borrador de estudio</span>` : "";
   return `<div class="topic-heading">
     <h2>${esc(entry.title)} ${badge}</h2>
     ${entry.program ? `<p class="muted">${esc(entry.program)}</p>` : ""}
@@ -1328,7 +1481,7 @@ function topicSheet(entry, materials, table, info, id) {
     ${tabs.length ? `<div class="topic-tabs" aria-label="Material del tema">${tabs.map(([key, label]) =>
       `<button type="button" class="quiet" data-topic-view="${key}" aria-pressed="false">${label}</button>`).join("")}</div>
       <div id="topic-content" class="topic-content"></div>` :
-      `<p class="muted">${id.startsWith("cyl-") ? "Epígrafe del programa oficial. Desarrollo pendiente." : "Contenido en ampliación."}</p>`}`;
+      `<p class="muted">${id.startsWith("cyl-") ? "Epígrafe del programa oficial. Borrador de estudio." : "Borrador de estudio."}</p>`}`;
 }
 
 function hydrateTopicSheet(entry, materials, table, info, id) {
@@ -1337,22 +1490,12 @@ function hydrateTopicSheet(entry, materials, table, info, id) {
     texto: () => {
       const long = materials.long;
       const content = long?.text ?? entry.text;
-      const pending = materials.pending ?? [];
-      const sources = materials.sourcesDetail ?? [];
-      const doubts = materials.suspectPages ?? {};
-      return `${materials.reviewed === false ? `<p class="review-note">Texto pendiente de revisión final; puede contener errores de transcripción.</p>` : ""}
+      return `${materials.reviewed === false ? `<p class="review-note">Tema en actualización. Contrasta las referencias con la norma vigente.</p>` : ""}
         <p>${esc(teachingSections(content)[0]?.title ?? entry.title)}</p>
         <div class="actions">${button("Leer por apartados", "open-topic-reader")}${materials.hasCase ? button("Abrir caso práctico", "open-topic-case") : ""}</div>
         <small class="source">${esc(long?.source ?? entry.source)}${materials.updated ? ` · actualizado ${esc(materials.updated)}` : ""}</small>
-        ${doubts.count ? `<details class="topic-sources suspect-pages"><summary>Páginas por verificar (${number.format(doubts.count)})</summary>
-          <p class="muted">${Object.entries(doubts.byConfidence ?? {}).map(([key, value]) => `${esc(key)}: ${number.format(value)}`).join(" · ")}</p>
-          ${(doubts.sample ?? []).length ? `<ul>${doubts.sample.map(page => `<li>${esc(page)}</li>`).join("")}</ul>` : ""}</details>` : ""}
-        ${materials.cotejo ? `<small class="source">Revisión editorial: ${number.format(materials.cotejo.checks)} comprobaciones en ${number.format(materials.cotejo.pages)} páginas${materials.coverage ? ` · cobertura ${esc(materials.coverage)}` : ""}</small>` : ""}
-        ${sources.length ? `<details class="topic-sources"><summary>Fuentes y páginas (${sources.length})</summary>
-          <ul>${sources.map(item => `<li>${esc(item.label)}${item.pages ? ` · págs. ${esc(item.pages)}` : ""}${item.count ? ` (${number.format(item.count)} págs.)` : ""}${item.url ? ` · <a href="${esc(item.url)}" target="_blank" rel="noopener">fuente oficial</a>` : ""}</li>`).join("")}</ul></details>` : ""}
         ${(materials.officialSources ?? []).length ? `<details class="topic-sources"><summary>Normativa y documentos oficiales (${materials.officialSources.length})</summary>
-          <ul>${materials.officialSources.map(item => `<li>${esc(item.title)}${item.edition ? ` · ${esc(item.edition)}` : ""}${item.url ? ` · <a href="${esc(item.url)}" target="_blank" rel="noopener">abrir</a>` : ""}</li>`).join("")}</ul></details>` : ""}
-        ${pending.length ? `<div class="pending"><h4>Próximas ampliaciones</h4><ul>${pending.map(item => `<li>${esc(item)}</li>`).join("")}</ul></div>` : ""}`;
+          <ul>${materials.officialSources.map(item => `<li>${esc(item.title)}${item.edition ? ` · ${esc(item.edition)}` : ""}${item.url ? ` · <a href="${esc(item.url)}" target="_blank" rel="noopener">abrir</a>` : ""}</li>`).join("")}</ul></details>` : ""}`;
     },
     resumen: () => `<article class="reading">${readingText(entry.summary)}</article>`,
     esquema: () => `<ul class="topic-outline">${entry.outline.map(item => `<li>${esc(item)}</li>`).join("")}</ul>`,
@@ -1389,7 +1532,7 @@ function hydrateTopicSheet(entry, materials, table, info, id) {
   if (info?.count) {
     get("start-topic").onclick = () => loadSession("study", async () => ({
       title: entry.title,
-      rows: studySample((await questions()).filter(p => p.t === id && usableForStudy(p) && p.x), 15),
+      rows: studySample((await questions(undefined, [id])).filter(p => p.t === id && usableForStudy(p) && p.x), 15),
     }));
   }
 }
@@ -1448,10 +1591,12 @@ function pdfTopicFor(id) {
   return (directory.pdfTopics ?? []).find(topic => topic.id === id || topic.studyTopic === id);
 }
 
-// Resumen exprés (PDF corto por tema); null si el tema aún no lo tiene.
+// Resumen breve (PDF corto por tema); null si el tema aún no lo tiene o si
+// esta edición no sirve PDFs (pdfBase null: el botón no debe pintarse).
 function summaryOf(topic) {
+  if (!directory.pdfBase) return null;
   const source = pdfTopicFor(topic?.id);
-  return source?.summary ? { ...source, ...source.summary, title: `${source.title} · Resumen exprés` } : null;
+  return source?.summary ? { ...source, ...source.summary, title: `${source.title} · Resumen breve` } : null;
 }
 
 function pdfAvailable(topic) {
@@ -1597,7 +1742,7 @@ function glossaryDetails(entries, className, label = "Términos") {
 function startTopicPractice(topic, related = false, size = 15) {
   return loadSession("study", async () => {
     const ids = new Set(related ? topic.related : [topic.studyTopic, topic.id]);
-    const pool = await questions();
+    const pool = await questions(undefined, [...ids]);
     const selected = pool.filter(p => inStudyBank(p) && (ids.has(p.t) || ids.has(questionPdfTopic(p)?.id)));
     const pending = pendingQuestions(selected, pool, cards);
     return { title: related ? `Temas afines · ${topic.label}` : topic.title,
@@ -1608,7 +1753,7 @@ function startTopicPractice(topic, related = false, size = 15) {
 
 async function chooseTopicPractice(topic) {
   const stamp = launchVersion;
-  const pool = await questions();
+  const pool = await questions(undefined, [topic.studyTopic, topic.id]);
   if (launchVersion !== stamp) return;
   const rows = pool.filter(p => inStudyBank(p) && questionPdfTopic(p)?.id === topic.id);
   const total = new Set(rows.map(questionKey)).size;
@@ -1645,6 +1790,7 @@ function pdfShelf() {
 }
 
 function priorityView() {
+  getProgram();
   const topics = (directory.pdfTopics ?? []).filter(topic => topic.priority && topic.review);
   const since = topics[0]?.priority.since;
   const changes = {
@@ -1676,7 +1822,7 @@ function priorityView() {
         <label class="field">Buscar tema<input id="priority-query" type="search" placeholder="Ej. SQL o seguridad"></label>
       </div>
       <details class="priority-method"><summary>Cómo se calculan estas prioridades</summary>
-        <p>Se cuentan series de examen y preguntas distintas en la muestra. Una pregunta puede tocar varios temas. Las referencias complementarias incluyen otras oposiciones, series sin plantilla definitiva y ADAMS. Un tema nuevo puede tener pocas coincidencias. El orden personal usa tu último resultado y los repasos pendientes.</p>
+        <p>La prioridad refleja la frecuencia de cada tema en exámenes oficiales recientes. El orden personal prioriza los temas donde acumulas más fallos o repasos pendientes.</p>
       </details>
     </section><div id="priority-list"></div></div>`);
   get("tai-roadmap").onclick = event => {
@@ -1691,6 +1837,7 @@ function priorityView() {
     }
   };
   const list = get("priority-list"), program = get("priority-program"), sort = get("priority-sort"), query = get("priority-query");
+  program.value = libraryChoice.program;
   const personal = { counts: new Map(), ready: !cards.size };
   let limit = 12;
   const histories = (t, group) => t.priority[group].series;
@@ -1748,15 +1895,27 @@ function priorityView() {
     if (personal.cargando || personal.ready) return;
     personal.cargando = true;
     if (!cards.size) { personal.ready = true; return; }
-    Promise.all([questions(), json(directory.caseFile)]).then(([items, cases]) => {
+    // Pack mínimo: solo los bloques con tarjetas tuyas; el fichero de casos
+    // entero solo si quedan tarjetas sin resolver en esos bloques.
+    const cardBlocks = [...new Set([...cards.values()].map(card => card.block)
+      .filter(block => directory.blocks.some(entry => entry.id === block)))];
+    questions(cardBlocks.length ? cardBlocks : undefined).then(async items => {
+      let extra = [];
+      if ([...cards.keys()].some(id => !items.some(question => question.id === id))) {
+        const cases = await json(directory.caseFile);
+        extra = cases.flatMap(c => c.questions).filter(question => cards.has(question.id));
+      }
+      return [...items, ...extra];
+    }).then(items => {
       if (!list.isConnected) return;
-      personal.counts = topicProgress(topics, [...items, ...cases.flatMap(c => c.questions)], cards, progress.isDue);
+      personal.counts = topicProgress(topics, items, cards, progress.isDue);
       personal.ready = true;
       if (sort.value === "mine") render();
     }).catch(error => { personal.cargando = false; if (list.isConnected) notify(error.message); });
   };
   const update = () => { limit = 12; if (sort.value === "mine") ensurePersonal(); render(); };
-  program.onchange = sort.onchange = query.oninput = update;
+  program.onchange = () => { setProgram(program.value); update(); };
+  sort.onchange = query.oninput = update;
   list.onclick = event => {
     const target = event.target.closest("button");
     if (target?.id === "priority-more") {
@@ -1780,7 +1939,7 @@ function bindPdfShelf() {
   if (!shelf) return;
   const program = get("pdf-program"), search = get("pdf-search"), blocks = get("pdf-blocks");
   const packs = new Map((directory.downloads ?? []).filter(pack => pack.kind === "tema").map(pack => [pack.id, pack]));
-  program.value = libraryChoice.program;
+  program.value = getProgram();
   const fold = s => s.normalize("NFD").replace(/\p{Mark}/gu, "").toLowerCase();
   function render() {
     const terms = fold(search.value.trim()).split(/\s+/).filter(Boolean);
@@ -1844,7 +2003,7 @@ function bindPdfShelf() {
         </article>`).join("")}</div>`;
     }
   }
-  program.onchange = () => { libraryChoice.program = program.value; render(); };
+  program.onchange = () => { setProgram(program.value); render(); };
   search.oninput = render;
   shelf.onclick = event => {
     const btn = event.target.closest("[data-pdf], [data-practice], [data-guided-topic]");
@@ -1852,7 +2011,7 @@ function bindPdfShelf() {
     if (btn.dataset.guidedTopic) return guided.open(btn.dataset.guidedTopic);
     const topic = pdfTopicFor(btn.dataset.pdf || btn.dataset.practice);
     if (!topic) return;
-    if (btn.dataset.summary && topic.summary) openPdf({ ...topic, ...topic.summary, title: `${topic.title} · Resumen exprés` });
+    if (btn.dataset.summary && topic.summary) openPdf({ ...topic, ...topic.summary, title: `${topic.title} · Resumen breve` });
     else if (btn.dataset.reading && topic.reading) openPdf({ ...topic, ...topic.reading, title: `${topic.title} · Lectura de estudio` });
     else if (btn.dataset.pdf) openPdf(topic, (btn.dataset.quick ? topic.quickPage || topic.overviewPage : topic.overviewPage || topic.quickPage) || 1);
     else chooseTopicPractice(topic).catch(error => notify(error.message));
@@ -1917,8 +2076,8 @@ const leerFechaCopia = key => {
 function avisoCopia() {
   const ultima = leerFechaCopia(copiaKey);
   if ((Date.now() - ultima) / 86400000 <= 7 || (Date.now() - leerFechaCopia(avisoCopiaKey)) / 86400000 <= 7) return "";
-  const texto = ultima ? `Última copia: hace ${Math.floor((Date.now() - ultima) / 86400000)} días` : "Última copia: nunca";
-  return `<p class="backup-nudge" id="backup-nudge">${texto} · <button type="button" class="quiet" id="backup-now">Exportar ahora</button>
+  const texto = ultima ? `Última copia: hace ${Math.floor((Date.now() - ultima) / 86400000)} días` : "Aún no has guardado una copia de seguridad.";
+  return `<p class="backup-nudge" id="backup-nudge">${texto} <button type="button" class="quiet" id="backup-now">Exportar ahora</button>
     <button type="button" class="quiet" id="backup-later" aria-label="Descartar el recordatorio">Descartar</button></p>`;
 }
 
@@ -1936,7 +2095,7 @@ async function progressView() {
     const assisted = all.reduce((total, card) => total + (card.assisted ?? 0), 0);
     const resolved = [...directory.cases, ...directory.openCases].filter(item => completions[item.id] > 0).length;
     const rows = exams.sort((a, b) => b.date - a.date).slice(0, 12);
-    const programa = libraryChoice.program;
+    const programa = getProgram();
     const programaLabel = programShort(programa);
     const temas = (directory.pdfTopics ?? []).filter(t => t.program === programa && t.guided);
     const porId = new Map(temas.map(t => [t.id, t]));
@@ -1965,6 +2124,7 @@ async function progressView() {
       </details>` : "";
     setMain("progress", heading("Mi progreso") + `<div class="of-extras">
       <section class="panel">
+        <label class="field">Oposición activa<select id="progress-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>
         <h2>${esc(programaLabel)}</h2>
         ${metrics([["Apartados leídos", number.format(leidos)],
           ["Controles completados", number.format(controles)], ["Fallos por revisar", number.format(fallos)]])}
@@ -1972,13 +2132,25 @@ async function progressView() {
       ${weekPanel(filas.map(row => row.updated))}${detalle}
       <section class="panel">
         <h2>Copia de seguridad</h2>
-        ${avisoCopia()}
+        ${hasDetail ? avisoCopia() : ""}
         <p>Exporta tu progreso para llevarlo a otro navegador o dispositivo.</p>
         <div class="actions">${button("Exportar progreso", "export")} ${button("Importar progreso", "import")}
           <input type="file" accept=".json,application/json" id="import-file" hidden></div>
       </section>
       </div>`, false);
-    if (hasDetail) questions().then(bank => {
+    const selectorPrograma = get("progress-program");
+    if (selectorPrograma) {
+      selectorPrograma.value = programa;
+      selectorPrograma.onchange = () => { setProgram(selectorPrograma.value); progressView(); };
+    }
+    // Pendientes acotados al programa visible (las métricas de arriba ya lo
+    // son); si un tema del programa no cae en un bloque claro, banco entero.
+    const programPrefixes = temas.flatMap(t => [t.id.split("-")[0], t.studyTopic?.split("-")[0]]);
+    const programBlocks = [...new Set(programPrefixes.filter(block =>
+      directory.blocks.some(entry => entry.id === block)))];
+    const programComplete = temas.every(t => [t.id.split("-")[0], t.studyTopic?.split("-")[0]]
+      .some(block => directory.blocks.some(entry => entry.id === block)));
+    if (hasDetail) questions(programBlocks.length && programComplete ? programBlocks : undefined).then(bank => {
       if (activeView !== "progress") return;
       const eligible = bank?.filter(inStudyBank) ?? [];
       const pending = new Set(pendingQuestions(eligible, bank, cards).map(questionKey)).size;
@@ -1992,10 +2164,27 @@ async function progressView() {
     const exportarCopia = async () => {
       try {
         const data = await progress.exportProgress();
-        const href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+        const text = JSON.stringify(data);
+        const name = `testario-progreso-${madridDay.format(new Date())}.json`;
+        // En móvil, compartir el fichero (Drive, correo…) en vez de descargar;
+        // si el usuario cancela, no se marca como guardada. Sin compartir
+        // disponible, descarga como hasta ahora.
+        try {
+          const file = new File([text], name, { type: "application/json" });
+          if (navigator.canShare?.({ files: [file] })) {
+            await navigator.share({ files: [file], title: "Copia de seguridad de Testario" });
+            try { localStorage.setItem(copiaKey, String(Date.now())); } catch {}
+            get("backup-nudge")?.remove();
+            return;
+          }
+        } catch (error) {
+          if (error?.name === "AbortError") return;
+          // Compartir no disponible o fallido: se sigue con la descarga.
+        }
+        const href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
         const a = document.createElement("a");
         a.href = href;
-        a.download = "opofuente-progreso.json";
+        a.download = name;
         a.click();
         setTimeout(() => URL.revokeObjectURL(href), 1000);
         try { localStorage.setItem(copiaKey, String(Date.now())); } catch {}
@@ -2012,8 +2201,16 @@ async function progressView() {
     get("import-file").onchange = async e => {
       const file = e.target.files[0];
       if (!file) return;
+      let data;
       try {
-        await progress.importProgress(JSON.parse(await file.text()));
+        data = JSON.parse(await file.text());
+      } catch {
+        e.target.value = "";
+        notify("El archivo está dañado o incompleto; no se ha cambiado nada.");
+        return;
+      }
+      try {
+        await progress.importProgress(data);
         await refreshCards();
         if (activeView === "progress") await progressView();
         notify("Progreso importado.");
@@ -2032,6 +2229,7 @@ const guidedPack = topic => savedDownloads.get(`tema-${topic.id}`) ??
 const guided = createGuidedView({
   main, directory: () => directory, render: html => setMain("guided", html),
   loadPack: async topic => {
+    try { await ensureLazy(["downloads", "glossary", "exams"]); } catch { /* Sin conexión: manda la copia guardada. */ }
     const id = `tema-${topic.id}`;
     const online = studyOnline() || nativeLibrary.complete;
     const saved = savedDownloads.get(id);
@@ -2050,17 +2248,24 @@ const guided = createGuidedView({
     (studyOnline() || nativeLibrary.complete || savedDownloads.has(`tema-${topic.id}`))),
   esc, inline: readingInline, reading: readingText, questionPrompt, questionOptions, whyNot, questionCode,
   questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf,
+  getProgram, setProgram,
 });
 
 const pages = { home, guided: guided.catalog, study: studySetup, exam: examSetup, agenda, review: reviewSetup,
   cases: caseSetup, library, priorities: priorityView, progress: progressView, downloads: downloadsView };
 
-function go(view) {
+async function go(view) {
   if (session?.mode === "exam") return leaveExam(view);
-  ++launchVersion;
+  const version = ++launchVersion;
   session = null;
   result = null;
   setSesion(null);
+  const needs = lazyForView[view];
+  if (needs?.length) {
+    try { await ensureLazy(needs); } catch { /* Sin el perezoso, la vista pinta lo que haya en el índice. */ }
+    if (version !== launchVersion) return;
+  }
+  getProgram();
   const guidedProgram = activeView === "guided" ? document.querySelector("#guided-program")?.value : "";
   studyScopePreselect = view === "study" && (activeView === "home" || activeView === "guided") ? studyScopeForProgram(guidedProgram || libraryChoice.program) : "";
   pages[view]();
@@ -2114,6 +2319,9 @@ async function loadSession(mode, load) {
   const restore = view === "results" ? showResult : pages[view];
   try {
     setMain(view, '<p role="status">Preparando preguntas…</p>');
+    // La sesión usa glosario (definiciones) y exámenes (etiqueta de clave):
+    // se piden aquí, una vez por sesión de app, sin bloquear el índice.
+    try { await ensureLazy(["glossary", "exams", "downloads"]); } catch { /* Offline sin copia: la sesión sigue sin glosario. */ }
     const data = await load();
     if (launchVersion !== stamp) return;
     if (!data.rows.length) {
@@ -2210,10 +2418,13 @@ function correctedQuestion(q, chosen) {
 }
 
 function questionPdfAction(q, beforeAnswer = false) {
+  // Sin PDFs en esta edición (pdfBase null) nunca se promete un PDF: ni el
+  // lector ni un pack «sin descargar» que jamás contendría el documento.
+  if (!directory.pdfBase) return "";
   const topic = questionPdfTopic(q);
   if (!pdfAvailable(topic)) {
     const pack = topic && directory.downloads?.find(item => item.id === `tema-${topic.id}`);
-    return pack ? `<button type="button" class="button quiet" data-pack-go="${esc(pack.id)}">PDF sin descargar</button>` : "";
+    return pack?.pdfs?.length ? `<button type="button" class="button quiet" data-pack-go="${esc(pack.id)}">PDF sin descargar</button>` : "";
   }
   const section = sectionForQuestion(q, topic);
   const label = beforeAnswer ? "Consultar apuntes" : "Temario del test";
@@ -2229,14 +2440,15 @@ function questionCode(q, open = false) {
 
 function answerBody(q, choice, compact = false, context) {
   if (!gradable(q)) return '<section><h2>Plantilla pendiente</h2></section>';
-  const labels = { definitiva: "Clave definitiva del tribunal", provisional: "Clave por confirmar",
-    cotejada_fuente: "Clave cotejada con fuente", fuente: "Clave de la fuente", propuesta: "Respuesta propuesta",
-    oficial_sin_etiqueta: "Evidencia heredada, sin plantilla", "sin verificar": "Clave sin verificar", oficial: "Clave oficial",
-    practica: "Ejercicio de práctica", ampliacion: "Ampliación original del supuesto (no oficial)" };
-  const editorial = q.exam && directory.exams.some(exam => exam.id === q.exam && exam.keyOrigin === "editorial");
-  const proof = q.collectionAuthor === "haddouche" ? "Clave del autor · Ismail Haddouche" :
-    editorial && q.keyState === "cotejada_fuente" ? "Solucionario editorial cotejado" :
-    labels[q.keyState] ?? labels[q.keyStatus] ?? labels[q.proof] ?? "Clave sin verificar";
+  const labels = { definitiva: "Plantilla oficial", oficial: "Plantilla oficial",
+    cotejada_fuente: "Plantilla oficial", fuente: "Plantilla oficial",
+    provisional: "Plantilla provisional",
+    propuesta: "Respuesta orientativa", oficial_sin_etiqueta: "Respuesta orientativa",
+    "sin verificar": "Respuesta orientativa", practica: "Respuesta orientativa",
+    ampliacion: "Respuesta orientativa" };
+  const editorial = q.exam && (directory.exams ?? []).some(exam => exam.id === q.exam && exam.keyOrigin === "editorial");
+  const proof = q.collectionAuthor === "haddouche" || editorial ? "Respuesta orientativa" :
+    labels[q.keyState] ?? labels[q.keyStatus] ?? labels[q.proof] ?? "Respuesta orientativa";
   const { main: explanation, rest } = explanationBlocks(q.x, compact);
   const topic = questionPdfTopic(q);
   const section = sectionForQuestion(q, topic);
@@ -2248,7 +2460,7 @@ function answerBody(q, choice, compact = false, context) {
     /^[A-Z][A-Z0-9-]{1,10}$/.test(term) && !searchKey(reason || "").includes(searchKey(name)) && meaning.length <= 205) ?? [];
   return `<section><h2 id="feedback-title" tabindex="-1">Explicación</h2>
     ${reason ? `<div class="answer-reading answer-key-idea">${readingText(reason)}</div>` :
-      `<p>${q.collectionAuthor ? "Consulta Temario PDF para repasar este concepto." : "Explicación pendiente."}</p>`}
+      `<p>${q.collectionAuthor ? (directory.pdfBase ? "Consulta Temario PDF para repasar este concepto." : "Consulta el apartado del tema en Temas para repasar este concepto.") : "Explicación pendiente."}</p>`}
     ${term ? `<p class="answer-term"><strong>${esc(term)}</strong> ${esc(meaning)}</p>` : ""}
     <div class="answer-links">
     <details class="answer-detail-group" name="correction-detail"><summary>Detalle de la corrección</summary>
@@ -2278,7 +2490,8 @@ async function attachTheory(q) {
   if (!target || !q.theory) return;
   try {
     const material = (session ?? result)?.material;
-    const entry = material?.theory?.[q.theory] ?? (await json(directory.theoryFile))[q.theory];
+    const theoryFile = material?.theoryFile ?? directory.theoryFile;
+    const entry = material?.theory?.[q.theory] ?? (theoryFile ? (await json(theoryFile))[q.theory] : undefined);
     if (!target.isConnected) return;
     if (!entry) return target.remove();
     const hints = (Array.isArray(entry.outline) ? entry.outline : []).filter(x => typeof x === "string").slice(0, 3);
@@ -2337,6 +2550,30 @@ function bindMarkers(q) {
   }
   if (get("doubt")) get("doubt").onclick = e => toggle("doubt", e.currentTarget, "Duda");
   if (get("report")) get("report").onclick = e => toggle("errata", e.currentTarget, "Errata");
+}
+
+function askConfirm({ title, message, confirmLabel = "Aceptar", cancelLabel = "Cancelar" }) {
+  return new Promise(resolve => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "topic-practice-dialog";
+    dialog.setAttribute("aria-labelledby", "confirm-title");
+    dialog.setAttribute("aria-describedby", "confirm-message");
+    dialog.innerHTML = `<form method="dialog"><h2 id="confirm-title">${esc(title)}</h2>
+      <p id="confirm-message">${esc(message)}</p>
+      <div class="actions"><button class="button primary" value="confirm">${esc(confirmLabel)}</button>
+      <button class="button quiet" value="cancel" autofocus>${esc(cancelLabel)}</button></div></form>`;
+    document.body.append(dialog);
+    dialog.addEventListener("close", () => {
+      const ok = dialog.returnValue === "confirm";
+      dialog.remove();
+      resolve(ok);
+    }, { once: true });
+    dialog.addEventListener("click", event => {
+      if (event.target === dialog) dialog.close("cancel");
+    });
+    dialog.showModal();
+    dialog.querySelector('[value="cancel"]')?.focus();
+  });
 }
 
 function renderSession(focus = true, afterAnswer = false) {
@@ -2398,7 +2635,7 @@ function renderSession(focus = true, afterAnswer = false) {
       <div class="reading">${readingText(caseText)}</div></details>` : ""}
     ${!caseText && !s.context && q.context && !(inlineFigure && reveal) ? `<details class="panel context question-context${inlineFigure ? " question-figure" : ""}" ${reveal ? "" : "open"}>
       <summary>${inlineFigure ? "Figura del enunciado" : "Contexto"}</summary><div class="reading">${readingText(q.context)}</div></details>` : ""}
-    <div class="session-grid ${s.compact ? "compact-session" : ""} ${!exam && s.mode !== "cases" ? "pr-session" : ""}">
+    <div class="session-grid ${s.compact ? "compact-session" : ""} ${!exam ? "pr-session" : ""}">
       <article class="question-panel">
         ${questionMeta(q, !exam && reveal)}
         ${reveal ? correctedQuestion(q, chosen) + questionCode(q) : `<h1 class="question-title">${questionPrompt(q.e)}</h1>
@@ -2436,9 +2673,13 @@ function renderSession(focus = true, afterAnswer = false) {
   if (exam) {
     const seconds = Math.max(0, Math.ceil((s.deadline - Date.now()) / 1000));
     get("clock").textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-    const submitExam = () => {
+    const submitExam = async () => {
       const blank = s.questions.length - Object.keys(s.answers).length;
-      if (!blank || confirm(`Quedan ${blank} preguntas en blanco. ¿Entregar el simulacro?`)) finishSession();
+      if (!blank || await askConfirm({ title: "Entregar simulacro",
+        message: `Quedan ${blank} preguntas en blanco. ¿Entregar el simulacro?`,
+        confirmLabel: "Entregar", cancelLabel: "Cancelar" })) {
+        if (session === s) finishSession();
+      }
     };
     if (get("submit-exam")) get("submit-exam").onclick = submitExam;
     if (get("submit-exam-sheet")) get("submit-exam-sheet").onclick = submitExam;
@@ -2489,7 +2730,7 @@ function renderSession(focus = true, afterAnswer = false) {
     const trigger = get("variant-next");
     trigger.disabled = true;
     try {
-      const pool = s.packId ? s.questions : await questions();
+      const pool = s.packId ? s.questions : await questions(undefined, q.t ? [q.t] : undefined);
       if (session !== s || s.index !== index) return;
       const used = s.questions.slice(0, index + 1);
       const [next] = variants(pool, [q], used, 1);
@@ -2746,12 +2987,13 @@ function resultQuestion(index) {
   clearQuestionPdf(result);
   setQuestionMain("results", `
     ${questionPosition("Corrección", index + 1, result.questions.length)}
-    <div class="session-grid ${result.mode === "study" || result.mode === "review" ? "pr-session" : ""}"><article class="question-panel">
+    <div class="session-grid pr-session"><article class="question-panel">
       ${questionMeta(q, true)}${correctedQuestion(q, choice)}</article>
       <aside class="insight" aria-label="Explicación">${answerBody(q, choice, false, result.context)}</aside>
     </div>
     <div class="session-actions">
       ${button("Resultado", "summary-result")}${index ? button("Anterior", "previous-result") : ""}${caseContextAction(result, q)}${questionPdfAction(q)}
+      ${button("Copiar incidencia", "copy-incident", "quiet")}
       ${index + 1 < result.questions.length ? button("Siguiente", "next-result", "primary") : ""}
     </div>`);
   attachTheory(q);
@@ -2760,13 +3002,67 @@ function resultQuestion(index) {
   bindQuestionPdf(q);
   revealCorrectionDetails();
   get("summary-result").onclick = showResult;
+  get("copy-incident").onclick = () => incidentDialog(q);
   if (get("previous-result")) get("previous-result").onclick = () => resultQuestion(index - 1);
   if (get("next-result")) get("next-result").onclick = () => resultQuestion(index + 1);
 }
 
+function incidentText(q, comment) {
+  const key = Number.isInteger(q.c) ? "ABCD"[q.c] : "—";
+  const topic = questionPdfTopic(q)?.label || blockNames[q.b] || "Supuesto práctico";
+  return ["Testario · incidencia",
+    `Fecha: ${new Date().toISOString().slice(0, 10)}`,
+    `Banco: ${directory.built || "banco local"}`,
+    `Tema: ${topic}`,
+    `Pregunta: ${q.id}`,
+    `Clave mostrada: ${key}`,
+    `Comentario: ${comment.trim() || "—"}`,
+  ].join("\n");
+}
+
+function incidentDialog(q) {
+  const focused = document.activeElement;
+  const dialog = document.createElement("dialog");
+  dialog.className = "incident-dialog";
+  dialog.setAttribute("aria-labelledby", "incident-title");
+  dialog.innerHTML = `<div class="reader-head"><div><small>Incidencia</small>
+    <h2 id="incident-title">Copiar incidencia</h2></div>
+    <form method="dialog"><button class="quiet">Cerrar</button></form></div>
+    <div class="incident-body">
+    <label class="field">Tu comentario (opcional)<textarea id="incident-comment" rows="3" maxlength="500"></textarea></label>
+    <p class="muted">Se copia este texto, sin salir de la app ni enviar nada:</p>
+    <pre id="incident-text" class="incident-preview"></pre>
+    <div class="actions"><button type="button" class="button primary" id="incident-copy">Copiar</button></div>
+    </div>`;
+  document.body.append(dialog);
+  const comment = dialog.querySelector("#incident-comment");
+  const preview = dialog.querySelector("#incident-text");
+  const refresh = () => { preview.textContent = incidentText(q, comment.value); };
+  comment.oninput = refresh;
+  refresh();
+  dialog.querySelector("#incident-copy").onclick = async () => {
+    const text = preview.textContent;
+    try {
+      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
+      else {
+        const scratch = document.createElement("textarea");
+        scratch.value = text;
+        document.body.append(scratch);
+        scratch.select();
+        try {
+          if (!document.execCommand("copy")) throw Error("portapapeles");
+        } finally { scratch.remove(); }
+      }
+      notify("Incidencia copiada.");
+      dialog.close();
+    } catch { notify("No se pudo copiar."); }
+  };
+  dialog.addEventListener("close", () => { dialog.remove(); focused?.focus(); }, { once: true });
+  dialog.showModal();
+}
+
 function updateDownloads(data) {
   savedDownloads = new Map(data.packs.map(pack => [pack.id, pack]));
-  legacyDownload = data.legacy;
   loadedPacks = true;
 }
 
@@ -2802,13 +3098,13 @@ async function startDownloadTest(pack, short = false, previous = packPractice(pa
   if (!previous) return loadSession("study", async () => {
     const data = await json(pack.file);
     return { title: pack.title, pack, material: data, short,
-      rows: short ? studySample(data.rows, 15, true) : data.rows };
+      rows: short ? studySample(packRows(data), 15, true) : packRows(data) };
   });
   const stamp = ++launchVersion;
   try {
     const material = await json(pack.file);
     if (launchVersion !== stamp) return;
-    const source = material.rows ?? material.case?.questions ?? [];
+    const source = packSourceRows(material);
     const byId = new Map(source.map(q => [q.id, q]));
     const questions = previous.questionIds.map(id => byId.get(id));
     if (questions.some(q => !q)) {
@@ -2828,7 +3124,7 @@ async function openDownload(pack, action) {
     const version = launchVersion;
     const material = await json(pack.file);
     if (version !== launchVersion) return;
-    const rows = (material.rows ?? material.case?.questions ?? []).filter(q => progress.needsRetry(cards.get(q.id)));
+    const rows = packSourceRows(material).filter(q => progress.needsRetry(cards.get(q.id)));
     if (!rows.length) return notify("No hay preguntas falladas pendientes en esta descarga.");
     return loadSession(material.case ? "cases" : "study", async () => ({
       title: `Falladas · ${pack.title}`, rows, pack, material, retry: true,
@@ -2907,13 +3203,12 @@ function downloadsView() {
       <section id="download-device" aria-label="En este dispositivo">
         <div class="downloads-heading"><h2 class="sr-only">En este dispositivo</h2><p id="download-storage" class="muted" hidden></p></div>
         <div id="download-saved"></div>
-        <button type="button" class="button quiet" id="remove-legacy" hidden>Borrar la antigua descarga general</button>
       </section>
       <p class="sr-only" id="download-selection" aria-live="polite"></p>
     </section></div>`);
   const area = get("download-saved"), list = get("download-results"), formKind = get("download-kind");
   const group = get("download-group"), block = get("download-block"), search = get("download-query");
-  const removeLegacy = get("remove-legacy"), catalogPanel = get("download-catalog"), devicePanel = get("download-device");
+  const catalogPanel = get("download-catalog"), devicePanel = get("download-device");
   const showCatalog = get("show-catalog"), showSaved = get("show-saved");
   const storage = get("download-storage"), status = get("download-connection");
   const scopeFor = () => scope ?? (studyOnline() ? "catalog" : "saved");
@@ -2945,18 +3240,17 @@ function downloadsView() {
 
   function render() {
     if (!area.isConnected) return;
-    const connected = studyOnline(), saved = scopeFor() === "saved";
+    const saved = scopeFor() === "saved";
     const items = activeItems();
     updateFilters(items);
     catalogPanel.hidden = saved;
     devicePanel.hidden = !saved;
-    status.textContent = android ? (connected ? "PC conectado por Wi‑Fi" : "PC sin conexión") : (connected ? "" : "Sin conexión");
+    status.textContent = navigator.onLine ? "" : "Sin conexión";
     showCatalog.setAttribute("aria-pressed", String(!saved));
     showSaved.setAttribute("aria-pressed", String(saved));
     const total = [...downloadAssets([...savedDownloads.values()]).values()].reduce((sum, size) => sum + size, 0);
     storage.hidden = !total;
     storage.textContent = total ? `${megabytes(total)} guardados` : "";
-    removeLegacy.hidden = !legacyDownload;
     get("download-tabs").querySelectorAll("[data-download-tab]").forEach(button => {
       button.setAttribute("aria-pressed", String(button.dataset.downloadTab === tab));
     });
@@ -3041,7 +3335,6 @@ function downloadsView() {
     }
   }
 
-  removeLegacy.onclick = () => mutate("packs-delete-legacy", null, null, removeLegacy);
   for (const section of [area, list]) section.onclick = event => {
     const trigger = event.target.closest("[data-pack-action]");
     if (!trigger || operation) return;
@@ -3056,7 +3349,7 @@ function downloadsView() {
 
   if (!enableDownloads()) {
     loadedPacks = true;
-    area.innerHTML = '<p>Abre Testario mediante su dirección HTTPS para descargar en la tablet.</p>';
+    area.innerHTML = '<p>Las descargas sin conexión solo están disponibles al abrir Testario mediante HTTPS.</p>';
     list.querySelectorAll('[data-pack-action="download"]').forEach(btn => { btn.disabled = true; });
     return;
   }
@@ -3078,7 +3371,7 @@ function renderLibraryStatus() {
   status.textContent = state.syncing && state.total ? `Descargando la biblioteca · ${percent} %` :
     state.updated ? "Biblioteca nueva descargada. Se aplica al volver a Inicio." :
     state.error || (state.complete ? `Biblioteca completa disponible sin conexión · ${megabytes(state.size)}` :
-      state.connected ? "Comprobando la biblioteca con el PC…" : "La biblioteca se descargará al abrir la app en la Wi‑Fi de casa.");
+      state.connected ? "Comprobando actualizaciones de la biblioteca…" : "Conéctate a internet para descargar la biblioteca sin conexión.");
 }
 
 async function init() {
@@ -3086,7 +3379,8 @@ async function init() {
   // U8 (deepseek 4): la copia del service worker responde al instante y se
   // revalida en segundo plano; sin no-cache en cada arranque.
   directory = await json("indice.json");
-  if (android) { const offlineLabel = get("offline")?.querySelector(".bar-label"); if (offlineLabel) offlineLabel.textContent = "Biblioteca"; }
+  // Sin PDFs en esta edición, «Temario en PDF» de Más no promete nada: se oculta.
+  document.querySelectorAll('[data-view="library"]').forEach(tile => { tile.hidden = !directory.pdfBase; });
   checkStudyConnection();
   window.addEventListener("online", checkStudyConnection);
   window.addEventListener("offline", checkStudyConnection);
@@ -3095,6 +3389,9 @@ async function init() {
     setInterval(() => { if (!document.hidden) checkStudyConnection(); }, 6000);
   }
   definitions = glossaryLookup(directory.glossary ?? []);
+  // El glosario perezoso se pide tras el primer pintado; las vistas que lo
+  // necesitan lo esperan con ensureLazy (go/loadSession).
+  loadGlossary().catch(() => {});
   blockNames = Object.fromEntries(directory.blocks.map(b => [b.id, b.name.split(" · ")[0]]));
   await progress.migrateLegacy();
   await refreshCards();
@@ -3180,7 +3477,7 @@ async function init() {
 }
 
 init().catch(error => {
-  main.innerHTML = `<section class="panel"><h1>El estudio no se ha podido cargar</h1><p>${esc(error.message)}</p>
+  main.innerHTML = `<section class="panel pad"><h1>El estudio no se ha podido cargar</h1><p>${esc(error.message)}</p>
     <p><button class="button primary" id="reload">Volver a intentar</button></p></section>`;
   get("reload").onclick = () => location.reload();
 });

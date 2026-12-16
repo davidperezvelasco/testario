@@ -11,12 +11,27 @@
   <meta property="og:locale" content="es_ES">
   <meta property="og:title" content="Testario · Estudio">
   <meta property="og:description" content="Temario, tests corregidos, simulacros y supuestos prácticos para preparar oposiciones. Tu progreso se guarda solo en tu dispositivo.">
-  <meta property="og:image" content="./estudio-icon-512.png">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="./og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="./estudio.html">
   <title>Testario · Estudio de oposiciones</title>
   <link rel="icon" href="./estudio-icon-192.png">
   <link rel="apple-touch-icon" href="./estudio-icon-192.png">
   <link rel="manifest" href="./estudio.webmanifest">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "Testario",
+      "applicationCategory": "EducationalApplication",
+      "operatingSystem": "Web, Android",
+      "inLanguage": "es",
+      "description": "Estudio de oposiciones con temario, tests corregidos, simulacros, supuestos prácticos y repaso espaciado. Funciona sin conexión en tu dispositivo.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
+    }
+  </script>
   <script>
     /* Tema claro/oscuro/automático (U2a): se aplica antes del primer pintado. */
     try {
@@ -47,6 +62,10 @@
   </main>
   <nav class="dock" id="primary-nav" aria-label="Navegación principal" inert>
     <div class="frame">
+      <a class="nav-brand brand" href="./estudio.html" aria-label="Testario, inicio">
+        <svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#125346"/><path d="M10 20l3 9m4-15 5 15" stroke="white" fill="none" stroke-width="4.3" stroke-linecap="round"/><path d="m25 10 6 19" stroke="#d8f39c" stroke-width="4.3" stroke-linecap="round"/></svg>
+        <span>Testario</span>
+      </a>
       <button type="button" class="navitem" data-view="home" aria-current="page">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3l9 7v11h-7v-7h-4v7H3z"/></svg>Inicio
       </button>
@@ -164,15 +183,14 @@
   </footer>
   <div id="notification" role="status" aria-live="polite"></div>
   <noscript>
-    <section class="panel"><h1>Testario necesita JavaScript</h1>
+    <section class="panel pad"><h1>Testario necesita JavaScript</h1>
       <p>Esta aplicación de estudio carga el temario, los tests y tu progreso en el propio navegador. Activa JavaScript para usarla.</p>
-      <p>Si acabas de abrir el archivo directamente, inicia el servidor local de Testario desde el ordenador y vuelve a entrar con la dirección que muestra.</p>
     </section>
   </noscript>
   <script>
     if (location.protocol === "file:") {
       const main = document.getElementById("principal");
-      main.innerHTML = '<section class="panel"><h1>Testario</h1><p>Inicia el servidor local de Testario desde el ordenador y abre la dirección que muestra; así el navegador puede cargar el temario y guardar tu progreso.</p></section>';
+      main.innerHTML = '<section class="panel pad"><h1>Testario</h1><p>Abre Testario desde su dirección web para cargar el temario y guardar tu progreso.</p></section>';
     }
   </script>
 </body>

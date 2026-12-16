@@ -102,11 +102,11 @@ test("armazón U4: sesión sin marco global, una cabecera y heredados en oscuro"
 
 test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y marca", async () => {
   const [mjs, shell] = await Promise.all([read("estudio.mjs"), read("estudio-shell.css")]);
-  // (1) Repaso: panel con aire y una sola acción primaria según haya falladas.
+  // (1) Repaso: panel con aire y una sola acción primaria (las pendientes mandan).
   assert.match(mjs, /class="panel pad pr-review"/);
-  assert.match(mjs, /button\(`Repetir falladas \(\$\{number\.format\(wrong\.length\)\}\)`, "mistakes", "primary"\)/);
-  assert.match(mjs, /button\("Tarjetas rápidas", "review-cards", wrong\.length \? "secondary" : "primary"\)/);
-  assert.match(mjs, /button\(`Repasar pendientes \(\$\{number\.format\(due\.length\)\}\)`, "due", "secondary"\)/);
+  assert.match(mjs, /button\(`Repetir falladas \(\$\{number\.format\(wrong\.length\)\}\)`, "mistakes", due\.length \? "secondary" : "primary"\)/);
+  assert.match(mjs, /button\("Tarjetas rápidas", "review-cards", due\.length \|\| wrong\.length \? "secondary" : "primary"\)/);
+  assert.match(mjs, /button\(`Repasar pendientes \(\$\{number\.format\(due\.length\)\}\)`, "due", "primary"\)/);
   // (2) Pregunta en test: Salir visible; Marcar/Saltar/apuntes/qué repasar en el menú «⋯».
   assert.match(mjs, /class="session-exit" id="exit-session"/);
   assert.match(mjs, /class="session-more question-more" id="question-more"/);
@@ -141,7 +141,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
   assert.match(shell, /\.topic-more > summary/);
 });
 
-test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes y legacy", async () => {
+test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes", async () => {
   const sw = await read("estudio-sw.mjs");
   assert.match(sw, /opofuente-estudio-shell-v18/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
@@ -168,7 +168,7 @@ test("U6-G1 SW: shell v10 y activate purga opofuente-* salvo vigentes y legacy",
   handlers.activate({ waitUntil: promise => { waited = promise; } });
   await waited;
   assert.equal(claimed, true);
-  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9"]);
+  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9", "opofuente-estudio-v1"]);
 });
 
 test("U8 SW v12: indice.json sirve la copia y revalida en segundo plano", async () => {
@@ -218,6 +218,74 @@ test("U8 SW v12: indice.json sirve la copia y revalida en segundo plano", async 
   assert.equal(await respuesta, fresca);
 });
 
+test("UX-06 SW: save() pide el catálogo perezoso bajo estudio-datos/, no en la raíz", async () => {
+  const handlers = {};
+  const tiendas = new Map();
+  const claveDe = peticion => typeof peticion === "string" ? peticion : peticion.url ?? peticion.href;
+  const tienda = nombre => {
+    if (!tiendas.has(nombre)) {
+      const datos = new Map();
+      tiendas.set(nombre, {
+        // Como la Cache API real: cada match entrega una copia legible.
+        match: async peticion => {
+          const guardada = datos.get(claveDe(peticion));
+          return guardada && typeof guardada.clone === "function" ? guardada.clone() : guardada;
+        },
+        put: async (peticion, respuesta) => { datos.set(claveDe(peticion), respuesta); },
+        keys: async () => [...datos.keys()].map(url => ({ url })),
+        delete: async peticion => datos.delete(claveDe(peticion)),
+      });
+    }
+    return tiendas.get(nombre);
+  };
+  globalThis.self = {
+    registration: { scope: "https://example.test/app/" },
+    location: { origin: "https://example.test" },
+    addEventListener: (type, fn) => { handlers[type] = fn; },
+    skipWaiting: async () => {},
+    clients: { claim: async () => {} },
+  };
+  globalThis.caches = {
+    keys: async () => [...tiendas.keys()],
+    delete: async nombre => tiendas.delete(nombre),
+    open: async nombre => tienda(nombre),
+    match: async () => undefined,
+    has: async () => false,
+  };
+  const manifiesto = { downloadsFile: "descargas-0123456789abcdef.json", blocks: [], pdfBase: null };
+  const catalogo = [{ id: "tema-x", file: "estudio-datos/descarga-x-0123456789abcdef.json",
+    title: "Tema X", kind: "tema", count: 1, group: "", block: "b1",
+    files: { "estudio-datos/descarga-x-0123456789abcdef.json": 3 }, pdfs: [] }];
+  const pedidas = [];
+  globalThis.fetch = async peticion => {
+    const url = claveDe(peticion);
+    pedidas.push(url);
+    if (url.includes("estudio-datos/indice.json")) {
+      const respuesta = { ok: true, status: 200, json: async () => manifiesto, clone() { return this; } };
+      return respuesta;
+    }
+    if (url.includes("/descargas-")) {
+      return { ok: true, status: 200, json: async () => catalogo };
+    }
+    return { ok: true, status: 200, blob: async () => new Blob(["abc"]),
+      headers: { get: () => null } };
+  };
+  await import("../app/estudio-sw.mjs?ux06-descargas");
+  const mensajes = [];
+  let esperada;
+  handlers.message({
+    data: { type: "packs-save", id: "tema-x", withPdfs: false },
+    ports: [{ postMessage: mensaje => mensajes.push(mensaje) }],
+    waitUntil: promesa => { esperada = promesa; },
+  });
+  await esperada;
+  // La URL exacta del catálogo perezoso: junto al índice, no en la raíz.
+  assert.ok(pedidas.includes("https://example.test/app/estudio-datos/descargas-0123456789abcdef.json"),
+    pedidas.join(", "));
+  assert.equal(pedidas.includes("https://example.test/app/descargas-0123456789abcdef.json"), false);
+  assert.equal(mensajes.at(-1).ok, true, JSON.stringify(mensajes));
+});
+
 test("U6-G1 Más: inert al abrir, foco contenido y backdrop fuera del tabulador", async () => {
   const [html, mjs] = await Promise.all([read("estudio.html"), read("estudio.mjs")]);
   assert.match(html, /class="mas-backdrop"[^>]*tabindex="-1"/);
@@ -232,7 +300,7 @@ test("U6-G1 Más: inert al abrir, foco contenido y backdrop fuera del tabulador"
 test("U6-G1 simulacro: defecto por programa, Anterior en el pie y reloj 1 s/250 ms", async () => {
   const mjs = await read("estudio.mjs");
   // Defecto por programa (indice.json → programs) y aviso sin dato oficial.
-  assert.match(mjs, /const exam = programEntry\(libraryChoice\.program\)\?\.exam;/);
+  assert.match(mjs, /const exam = programEntry\(getProgram\(\)\)\?\.exam;/);
   assert.match(mjs, /\{ questions: exam\.questions, minutes: exam\.minutes, denom: exam\.denom \}/);
   assert.match(mjs, /countOptions\(\[15, 30, 50, 80, 100\], formato\.questions \?\? 80\)/);
   assert.match(mjs, /chosen\?\.minutes \?\? formato\.minutes/);
@@ -248,14 +316,23 @@ test("U6-G1 simulacro: defecto por programa, Anterior en el pie y reloj 1 s/250 
   assert.doesNotMatch(mjs, /setInterval\(tick, 250\)/);
 });
 
-test("U6-G1 Inicio: pastilla-botón de programa y texto del control veraz", async () => {
-  const [mjs, shell] = await Promise.all([read("estudio.mjs"), read("estudio-shell.css")]);
-  assert.match(mjs, /<button type="button" class="label" id="home-program" aria-label="Cambiar de programa/);
-  assert.doesNotMatch(mjs, /<span class="label">\$\{esc\(programLabel\)\}<\/span>/);
-  assert.match(mjs, /libraryChoice\.program = nextProgram\(libraryChoice\.program\);\s*\n\s*home\(\);/);
-  assert.match(mjs, /const nextProgram = id => \{/);
+test("UX-04/UX-10 Inicio: selector de oposición visible y programa único persistido", async () => {
+  const [mjs, shell, vista] = await Promise.all([read("estudio.mjs"), read("estudio-shell.css"), read("estudio-tema-vista.mjs")]);
+  // Selector explícito (no rotación ciega): <select> con las opciones visibles.
+  assert.match(mjs, /<select id="home-program" aria-label="Oposición activa">/);
+  assert.doesNotMatch(mjs, /id="home-program" aria-label="Cambiar de programa/);
+  assert.doesNotMatch(mjs, /nextProgram/);
+  assert.match(mjs, /homeProgram\.onchange = \(\) => \{ setProgram\(homeProgram\.value\); home\(\); \};/);
+  // Fuente única persistida y compartida con Temas.
+  assert.match(mjs, /const programStorageKey = "opofuente-programa-v1";/);
+  assert.match(mjs, /const getProgram = \(\) => \{/);
+  assert.match(mjs, /const setProgram = id => \{/);
+  assert.match(vista, /getProgram = null, setProgram = null/);
+  assert.match(vista, /program = getProgram\?\.\(\) \|\| "tai-2026"/);
+  assert.match(vista, /setProgram\?\.\(program\); updateList\(\);/);
   assert.match(mjs, /Lectura guiada con un control con preguntas del apartado\./);
   assert.match(shell, /\.of-home button\.label \{[^}]*min-height: 44px/);
+  assert.match(shell, /\.of-home #home-program \{/);
 });
 
 test("U6-G1 fallada única (needsRetry) y regex de negativos en plural", async () => {
@@ -366,4 +443,139 @@ test("U7-I2 avisos (astra 9): #notification sobre la barra inferior real, sin ta
   assert.match(shell, /@media \(min-width: 1060px\) \{[^}]*\.of:not\(\[data-sesion\]\) #notification \{ bottom: calc\(16px \+ env\(safe-area-inset-bottom\)\); \}/);
   // En sesión no aplica: manda estudio-practica.css (pie de la sesión).
   assert.match(shell, /\.of:not\(\[data-sesion\]\) #notification/);
+});
+
+test("B accesibilidad y estado: skip, contraste oscuro, diálogo de entrega, título, denom y estados de clave", async () => {
+  const [css, tokens, mjs, progreso] = await Promise.all([
+    read("estudio.css"), read("estudio-tokens.css"), read("estudio.mjs"), read("estudio-progreso.mjs"),
+  ]);
+  assert.match(css, /\.skip \{[^}]*background: var\(--of-brand\); color: var\(--of-onbrand\)/);
+  assert.match(tokens, /\[data-theme="dark"\][\s\S]*?--green: var\(--of-brand\); --red: var\(--of-red\);/);
+  assert.ok(mjs.includes("document.title = `${labels[view] ?? view} · Testario`;"));
+  assert.doesNotMatch(mjs, /\bconfirm\(/);
+  assert.match(mjs, /function askConfirm\(/);
+  assert.match(mjs, /setAttribute\("aria-labelledby", "confirm-title"\)/);
+  assert.match(mjs, /setAttribute\("aria-describedby", "confirm-message"\)/);
+  assert.match(progreso, /\[0, 2, 3, 4\]\.includes\(row\.denom\)/);
+  assert.doesNotMatch(progreso, /\[3, 4\]\.includes\(row\.denom\)/);
+  assert.doesNotMatch(mjs, /plantilla definitiva del tribunal|solucionario editorial|solución propuesta/);
+  assert.match(mjs, /Plantilla oficial/);
+  assert.match(mjs, /Plantilla provisional/);
+  assert.match(mjs, /Respuesta orientativa/);
+});
+
+test("B SEO y legal: canonical, og:image, robots, sitemap, JSON-LD, créditos estáticos y contacto", async () => {
+  const [estudio, legal, robots, sitemap, config] = await Promise.all([
+    read("estudio.html"), read("legal.html"), read("robots.txt"), read("sitemap.xml"), read("config-publica.json"),
+  ]);
+  const cfg = JSON.parse(config);
+  const base = typeof cfg.urlWeb === "string" && cfg.urlWeb.trim()
+    ? cfg.urlWeb.trim().replace(/\/+$/, "/") : "";
+  for (const [html, page] of [[estudio, "estudio.html"], [legal, "legal.html"]]) {
+    assert.match(html, /<link rel="canonical" href="[^"]+">/);
+    assert.match(html, /<meta name="twitter:card" content="summary_large_image">/);
+    if (base) {
+      // La fuente puede guardar la forma relativa: empaquetar_web la absolutiza en el build.
+      assert.ok(html.includes(`<link rel="canonical" href="${base}${page}">`) || html.includes(`<link rel="canonical" href="./${page}">`));
+      assert.ok(html.includes(`<meta property="og:image" content="${base}og-image.png">`) || html.includes('<meta property="og:image" content="./og-image.png">'));
+    } else {
+      assert.ok(html.includes(`<link rel="canonical" href="./${page}">`));
+      assert.ok(html.includes('<meta property="og:image" content="./og-image.png">'));
+    }
+  }
+  assert.match(estudio, /"@type": "WebApplication"/);
+  assert.match(estudio, /"applicationCategory": "EducationalApplication"/);
+  assert.match(robots, /Allow: \//);
+  assert.match(robots, /Allow: \/legal\.html/);
+  assert.match(robots, /Disallow: \/estudio-datos\//);
+  assert.match(sitemap, /<loc>[^<]*estudio\.html<\/loc>/);
+  assert.match(sitemap, /<loc>[^<]*legal\.html<\/loc>/);
+  const og = await readFile(new URL("../app/og-image.png", import.meta.url));
+  assert.ok(og.length > 1000 && og[0] === 0x89 && og[1] === 0x50, "og-image.png PNG");
+  assert.match(legal, /<strong>ts-fsrs<\/strong>[\s\S]{0,220}MIT/);
+  assert.match(legal, /<strong>pdf\.js<\/strong>[\s\S]{0,220}Apache-2\.0/);
+  assert.match(legal, /.\/vendor\/ts-fsrs\.LICENSE/);
+  assert.match(legal, /.\/vendor\/pdfjs\/LICENSE/);
+  assert.match(legal, /6\.1\.f/);
+  assert.match(legal, /banner de consentimiento de cookies/);
+  assert.match(legal, /fetch\("\.\/config-publica\.json"/);
+  assert.match(legal, /contactoEmail/);
+  assert.match(legal, /mailto:/);
+  assert.match(legal, /Aún no hay canales de contacto publicados\./);
+});
+
+test("C Fase 1: .skip con especificidad .of, diálogo con backdrop y foco explícito", async () => {
+  const [css, legal, mjs] = await Promise.all([
+    read("estudio.css"), read("legal.html"), read("estudio.mjs"),
+  ]);
+  // `.of .skip` (0,2,0) gana a `.of :is(a,…)` color:inherit (0,1,1) de tokens.
+  assert.match(css, /\.of \.skip \{[^}]*background: var\(--of-brand\); color: var\(--of-onbrand\)/);
+  assert.match(legal, /\.of \.skip \{[^}]*background: var\(--of-brand\); color: var\(--of-onbrand\)/);
+  assert.match(mjs, /event\.target === dialog/);
+  assert.match(mjs, /dialog\.close\("cancel"\)/);
+  assert.match(mjs, /querySelector\('\[value="cancel"\]'\)\?\.focus\(\)/);
+});
+
+test("C rendimiento: índice partido, carga acotada, packs y compartir copia", async () => {
+  const [mjs, sw] = await Promise.all([read("estudio.mjs"), read("estudio-sw.mjs")]);
+  // Índice partido: perezosos bajo demanda con reserva inline para índices viejos.
+  for (const fragmento of ["glossaryFile", "downloadsFile", "examsFile", "ensureLazy", "loadGlossary", "lazyForView"]) {
+    assert.ok(mjs.includes(fragmento), fragmento);
+  }
+  assert.match(mjs, /if \(Array\.isArray\(directory\[field\]\)\) return Promise\.resolve/);
+  // Carga acotada de questions(): por bloques o por temas, nunca todo por defecto en Tests.
+  assert.match(mjs, /async function questions\(blocks = undefined, topicIds = undefined\)/);
+  assert.match(mjs, /function blocksForTopics\(topicIds\)/);
+  assert.match(mjs, /questions\(undefined, \[\.\.\.ids\]\)/);
+  assert.match(mjs, /questions\(undefined, q\.t \? \[q\.t\] : undefined\)/);
+  assert.match(mjs, /wantedFor/);
+  assert.match(mjs, /cardBlocks/);
+  // Packs: filas de bloque (lista) y de tema ({rows}) con el mismo lector.
+  assert.match(mjs, /Array\.isArray\(data\) \? data : data\?\.rows/);
+  assert.match(mjs, /packSourceRows\(material\)/);
+  // Teoría por referencia al fichero de temario del pack.
+  assert.match(mjs, /material\?\.theoryFile \?\? directory\.theoryFile/);
+  // Exportar copia: compartir fichero si se puede, si no descargar (nombre con fecha intacto).
+  assert.match(mjs, /navigator\.canShare\?\.\(\{ files: \[file\] \}\)/);
+  assert.match(mjs, /navigator\.share\(\{ files: \[file\], title:/);
+  assert.match(mjs, /testario-progreso-\$\{madridDay\.format\(new Date\(\)\)\}\.json/);
+  // SW: catálogo perezoso y packs con bloque principal/fichero de teoría conocidos.
+  assert.match(sw, /manifest\.downloadsFile/);
+  assert.match(sw, /conocidos\.has\(path\)/);
+  assert.match(sw, /manifest\.theoryFile/);
+});
+
+test("C revisión: async de go, degradación sin perezosos y ruta sin «Por leer»", async () => {
+  const [mjs, vista] = await Promise.all([read("estudio.mjs"), read("estudio-tema-vista.mjs")]);
+  // startPaperStudy debe esperar a go (que ahora espera perezosos) antes de loadSession.
+  assert.match(mjs, /async function startPaperStudy\(exam\) \{\s*\n\s*await go\("study"\);/);
+  // Sin índice perezoso disponible, los exámenes no rompen la vista ni la sesión.
+  assert.equal(/directory\.exams\.(?:some|find|map|filter)\(/.test(mjs), false);
+  assert.ok(mjs.includes("(directory.exams ?? []).some"));
+  // Referencia muerta al antiguo botón #offline retirada (nota U4a).
+  assert.equal(mjs.includes('get("offline")'), false);
+  // Ruta del tema: «Por leer» pasa a sr-only; la señal visible es el control.
+  assert.match(vista, /state\.label === "Por leer"/);
+  assert.match(vista, /<span class="sr-only">\$\{esc\(state\.label\)\}<\/span>/);
+  assert.match(vista, /Control · \$\{nControl\} preg\./);
+  assert.doesNotMatch(vista, /<span class="label muted">Sin control<\/span>/);
+});
+
+test("Ronda 2: incidencia copiable sin red y error amable al importar", async () => {
+  const [mjs, css] = await Promise.all([read("estudio.mjs"), read("estudio.css")]);
+  // Botón en la corrección + diálogo con vista previa y comentario editable.
+  assert.ok(mjs.includes('button("Copiar incidencia", "copy-incident", "quiet")'));
+  assert.ok(mjs.includes('get("copy-incident").onclick = () => incidentDialog(q);'));
+  assert.match(mjs, /function incidentText\(q, comment\) \{/);
+  assert.match(mjs, /function incidentDialog\(q\) \{/);
+  assert.ok(mjs.includes("Testario · incidencia"));
+  assert.ok(mjs.includes("Se copia este texto, sin salir de la app ni enviar nada:"));
+  // Sin red: solo portapapeles (con alternativa) y nada de fetch/envíos.
+  assert.match(mjs, /navigator\.clipboard\?\.writeText/);
+  assert.match(mjs, /document\.execCommand\("copy"\)/);
+  assert.match(mjs, /Incidencia copiada\./);
+  assert.match(css, /\.incident-dialog \{/);
+  assert.match(css, /\.incident-preview \{/);
+  // Importar: JSON roto avisa en claro y no toca nada (resetea el input).
+  assert.ok(mjs.includes("El archivo está dañado o incompleto; no se ha cambiado nada."));
 });

@@ -26,7 +26,7 @@ h1 { font-size: clamp(1.85rem, 4vw, 3rem); letter-spacing: -.055em; line-height:
 h2 { font-size: 1.38rem; line-height: 1.22; letter-spacing: -.025em; }
 h3 { font-size: 1.06rem; line-height: 1.28; }
 small, .muted { color: var(--muted); }
-.skip { position: fixed; top: -200px; left: 1rem; z-index: 9; background: white; padding: .65rem; }
+.of .skip { position: fixed; top: -200px; left: 1rem; z-index: 9; background: var(--of-brand); color: var(--of-onbrand); padding: .65rem; }
 .skip:focus { top: .6rem; }
 .layout { display: grid; grid-template-columns: 226px minmax(0, 1fr); min-height: 100vh; }
 .sidebar {
@@ -261,6 +261,10 @@ main:has(.pdf-shelf) .heading h1 { font-size: clamp(1.55rem, 2.5vw, 1.95rem); }
 .pdf-topic .topic-actions button:is([data-practice], [data-pack-go]) { grid-column: 1 / -1; justify-self: start; }
 .topic-practice-dialog { max-width: min(94vw, 36rem); border: 1px solid var(--line); border-radius: 12px; padding: 1rem; background: var(--paper); color: var(--ink); }
 .topic-practice-dialog::backdrop { background: #121b2370; }
+.incident-dialog { max-width: min(94vw, 36rem); border: 1px solid var(--line); border-radius: 12px; padding: 0; background: var(--paper); color: var(--ink); }
+.incident-dialog::backdrop { background: #121b2370; }
+.incident-body { padding: 1rem; display: grid; gap: .7rem; }
+.incident-preview { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: .7rem; margin: 0; }
 .bank-coverage { margin: .65rem 0 0; font-size: .85rem; }
 @media (min-width: 900px) and (orientation: landscape) {
   main:has(#study-form) { padding-block-start: 1.1rem; }

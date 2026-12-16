@@ -16,6 +16,11 @@ def fail(where, detail):
     problems.append([where, detail])
 
 index = json.load(open(INDEX, encoding="utf-8"))
+# Índice partido: glosario/descargas/exámenes pueden venir en ficheros
+# perezosos (glossaryFile/downloadsFile/examsFile) en vez de inline.
+for campo, fichero in (("glossary", "glossaryFile"), ("downloads", "downloadsFile"), ("exams", "examsFile")):
+    if campo not in index and index.get(fichero):
+        index[campo] = json.load(open(os.path.join(OUT, index[fichero]), encoding="utf-8"))
 blocks = {b["id"]: b for b in index["blocks"]}
 rows = {}
 for bid, block in blocks.items():
@@ -715,11 +720,17 @@ else:
         fail("exámenes en el temario", "la descarga del tema no incluye el índice de preguntas de examen")
 
 # El service worker rechaza («Archivo de descarga inválido») todo fichero de un paquete cuyo nombre no
-# cumpla CHUNK o FIGURE; se leen sus patrones para que una publicación no pueda romper las descargas.
+# cumpla CHUNK o FIGURE, salvo los bloques principales y el fichero de teoría nombrados en el
+# índice (packs de bloque y teoría por referencia); se leen sus patrones para que una publicación
+# no pueda romper las descargas.
 worker_source = open(os.path.join(BASE, "app", "estudio-sw.mjs"), encoding="utf-8").read()
 worker_patterns = [re.compile(re.search(r"const %s = /(.+)/;" % name, worker_source).group(1)) for name in ("CHUNK", "FIGURE")]
+known_files = {"estudio-datos/" + block["file"] for block in index["blocks"]}
+if index.get("theoryFile"):
+    known_files.add("estudio-datos/" + index["theoryFile"])
 for item in index["downloads"]:
-    rejected = [path for path in item["files"] if not any(pattern.match(path) for pattern in worker_patterns)]
+    rejected = [path for path in item["files"] if path not in known_files
+                and not any(pattern.match(path) for pattern in worker_patterns)]
     if rejected:
         fail("descargas", "%s incluye ficheros que el service worker rechaza: %s" % (item["id"], rejected[:2]))
         break

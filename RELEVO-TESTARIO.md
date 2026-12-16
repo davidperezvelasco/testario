@@ -418,3 +418,178 @@ Pendiente de decisión de David: licencias de las fuentes de terceros (¿pedir p
 **2009-LI Ejercicio 3** (`GSI-2009-LI-Ejercicio-3.pdf`, cuestionario 09/SUGSIL 3, 5 págs.): no es tipo test ni tiene plantilla hallable en `entrada/` (solo este PDF). Son dos supuestos prácticos escritos a elegir en 3 horas: bloque III, plataforma de información web para la Presidencia española del Consejo de la UE (diagramas de casos de uso, paquetes, componentes y despliegue, diagrama de secuencia de acreditaciones y planificación Gantt); bloque IV, pliego de prescripciones técnicas de una red multiservicio para un centro hospitalario. No se construye lote ni se inventan claves. Recomendación: aprovecharlo solo si se catalogan los enunciados como supuestos abiertos de referencia con rúbrica propia redactada por el equipo, nunca como preguntas con clave oficial.
 
 **Validación.** `validar_programa.py preguntas <lote> gsi-2026`: 0 errores en los 6 lotes tocados. `publicar_estudio.py` (privado, exit 0; 21.516 con clave, 8.321 con clave oficial), `publicar_estudio.py --publica` (13.243 con estructura válida; familias `oficial-gsi` 4.235 preguntas) y `empaquetar_web.py` OK. `probar_publicacion.py`: `"problems": []` (26.540 preguntas, 339 exámenes). `auditar_explicaciones_estudio.py`: 20.941 puntuables, 0 sin explicación. `pytest herramientas`: 459 passed, 1 skipped. `node --test herramientas/test_estudio_*.mjs`: 73 pass. No se ejecutaron `compilar_tablet.py` ni `empaquetar_estudio.py` (otro agente trabaja en `compilar_tablet.py`). Sin commit ni push.
+
+## 15/16-12-2026: ronda Neon+Astra cruzada (Ember/DeepSeek) + integración
+
+Cuatro pasos encadenados con revisión cruzada (cada agente revisa al anterior
+antes de implementar): A (Ember: 24 puntos de textos UI + entradillas +
+`distractora` + `c1-05622`), B (DeepSeek: revisa A + a11y/SEO/legal/Android),
+C (Ember: revisa B + rendimiento/build), D (DeepSeek: revisa C + inventario
+Astra + tandas de reescritura). Informes en
+`informes/publicacion/neon-A-textos-datos.md`, `neon-B-*.md`,
+`neon-C-rendimiento-build.md`, `astra-D.md`. El coordinador añadió la limpieza
+de entradillas resto (`informes/publicacion/neon-coma-resto.md`: 572 coma,
+sin-letra, porque-con-coma y paréntesis; respaldo en
+`%TEMP%\neon-coma-respaldo`), el dedup del ZIP y esta integración. Sin commit
+ni push; nada publicado ni desplegado.
+
+- **Textos:** mojibake, PC/Wi-Fi, `Personalizar test`→`Más opciones`,
+  `Resumen exprés`→`Resumen breve`, 10 estados de clave→3
+  (`Plantilla oficial/provisional`, `Respuesta orientativa`, también en
+  `keyTag()` de Simulacros), fuera insignias y bloques editoriales de la
+  ficha de tema, fuera `LEGACY_CACHE`, `testario-progreso-AAAA-MM-DD.json`.
+- **Datos:** entradillas `La correcta es…` en pública 529→77 (privada
+  1280→708); `distractora/tienta` reformuladas (39 artefactos corregidos en
+  revisión); `c1-05622` restaurado desde `p-82d8b19117`; tanda D de letras
+  (200) y `w` vacíos (123 retirados); colas en
+  `cola-letras-opciones.json` (2.301) y `cola-distractores-w.json` (626).
+  `c`/`o` intactos en todas las pasadas (verificado contra respaldos).
+- **Web:** `.skip` legible, contraste oscuro, `<dialog>` de entrega,
+  `document.title` por vista, `denom` 0/2, canonical/robots/sitemap/JSON-LD/
+  `og-image.png`/`_redirects` (relativos hasta que haya `urlWeb`), cláusulas
+  6.1.f + cookies en privacidad, pie legal oculto en móvil (vive en Más),
+  filas de Temas a ancho completo en móvil.
+- **Rendimiento:** sin `descarga-bloque-*` (−34,6 MB), teoría por referencia
+  (−10,6 MB), `questions()` acotado, índice partido (−55 % gzip en arranque),
+  strip de comentarios de agentes en build público (0 marcadores),
+  `navigator.share`. Web pública: 461 ficheros, 66,9 MB.
+- **Android público:** `mailto:`, SafeBrowsing, `OnBackInvokedCallback`,
+  Adaptive Icons con monocromo. APK+AAB 18,4 MB (`es.testario.app` 1.0.0/21).
+  ZIP privado 228,8 MB con biblioteca; APK privada recompilada
+  (`--host 192.168.1.133`, sin instalar: adb sin dispositivos).
+- **Astra:** inventario completo en `astra-D.md`; nuevo: ruta sin «Por leer»
+  visible y «Sin control» en excepciones. Resto ya hecho o diferido con
+  motivo (CyL propia, `pdfSection` restante, tablet física, etc.).
+
+Estado: 468 pytest + 78 node en verde, `probar_publicacion.py` 14 checks /
+0 problems, navegador (móvil+escritorio) verificado sin errores de consola.
+OJO: `JAVA_HOME` de la sesión apuntaba a una ruta inexistente; compilar con
+`$env:JAVA_HOME='C:\Program Files\Java\jdk-17'`.
+
+Pendiente de David (sin cambios): `urlWeb`, `contactoEmail`, identificación
+LSSI del aviso legal, hosting/dominio, cuenta de Play. Colas editoriales
+pendientes: letras (2.301), `w` (626), entradillas resto (~708 en privada),
+enunciados OCR (diferido), WebP (medido, no convertido).
+
+## 16-12-2026 (madrugada): colas Neon — letras tanda 2, W FIX, entradillas resto
+
+Trabajo del coordinador sobre las colas que dejó la ronda cruzada. Sin
+commit ni push; nada publicado ni desplegado; APK sin instalar.
+
+- **Letras tanda 2** (`tanda-letras-opciones-1/2.json`): la tanda 1 de D se
+  reconstruyó desde el diff de bytes (el informe decía «b1 182+b2 18, todo
+  GSI»; los bytes dicen b1:132 b2:19 b3:33 b4:16 en 11 familias).
+  Tanda 2: 300 planificadas/aplicadas con moldes 2d/2e (coma y duplicados).
+  Cola de letras: 2.300→2.000. `c`/`o` intactos (2.216 ids).
+- **W FIX** (`tanda-w-fix-1.json`): triage manual de 335 filas de
+  `cola-distractores-w.json` (193 públicas + b1/b2 no públicos); 191
+  motivos reescritos con el dato correcto en
+  `datos/fondo/aportes/opciones-incorrectas.json` (un solo fichero; la
+  `huella` cubre la pregunta, no el `w`). 0 retiradas: fila a fila casi
+  todas aportaban; se reforzaron con el dato en vez de vaciarse.
+  Cola W: 626→435 (alta 0);
+  las 191 entran en `INFORMATIVAS` de `limpiar_distractores_w.py` para que
+  `recuento` no las re-activen por coincidencia sintáctica.
+- **Entradillas resto** (`tanda-entradillas-resto-1.json`, 845 registros):
+  colon `La correcta es la X:` (633), `bold` heredados sup3-10 (37) y sin
+  comillas sup3-01 (34+1 manual), `Correcta la x)` (18), `Es falsa/`/
+  `afirmación/incorrecta` (25), variantes `La correcta…` (88) y eco de
+  respuesta 2020pi (56). Revisión tabular completa antes de aplicar;
+  respaldo en `%TEMP%\neon-respaldo2`; `c`/`o`/`e` idénticos contra
+  respaldo. Quedan 41 en `cola-entradillas-resto.json` (18 con aviso de
+  discrepancia de clave, 23 para reescritura manual).
+- **Republicación:** privada (26.540 válidas, 21.510 con explicación) y
+  pública (13.243) + `empaquetar_web.py` (aviso esperado: `urlWeb` vacío).
+  Instantánea nueva: moldes de entradilla a 0 salvo los 36 publicados de
+  la cola resto; `c1-05622` completo; 0 `LEGACY_CACHE`. APK privada
+  recompilada (`--host 192.168.1.133`) y pública APK+AAB 19,3 MB
+  (`es.testario.app` 1.0.0/21) desde `publicacion/web/`.
+- **Pruebas:** 468 pytest + 1 skipped, node 2/11/12/23/30, `probar_publicacion.py`
+  14 checks / 0 problems.
+
+Pendiente de David (sin cambios): `urlWeb`, `contactoEmail`, identificación
+LSSI, hosting/dominio, cuenta de Play. Colas editoriales: letras (2.000),
+`w` media (435: b3/b4/caso sin triar + resto b1/b2), entradillas (41),
+enunciados OCR (diferido), WebP (medido, no convertido). OJO: tras
+republicar, los usuarios recurrentes pueden necesitar recarga limpia por
+`indice.json` cacheado; `JAVA_HOME` debe ser el JDK 17 del sistema.
+
+## 16-12-2026 (mañana): publicable — Astra RAG + DeepSeek + ronda 2
+
+Astra (GPT-6 Astra) peinó el RAG de `F:\Inforepositorios` (8 necesidades,
+18 fichas): [rag-astra-opofuente.md](informes/publicacion/rag-astra-opofuente.md).
+Aprovechable: StudyAI (MIT) como referencia, botón «copiar incidencia» sin
+telemetría, inventario con hashes previo al despliegue y prueba de ida y
+vuelta del exportar/importar (el exportar/importar ya existía). Nada útil
+sobre límites de Pages ni visor más ligero que pdf.js.
+
+DeepSeek dejó la app publicable ([deepseek-publicable.md](informes/publicacion/deepseek-publicable.md)):
+41/41 entradillas a mano (cola a 0, manifiesto `tanda-entradillas-resto-2.json`,
+respaldo en `%TEMP%\deepseek-entradillas-resto-2-respaldo`); `--publica`
+filtra los 159 temas CyL vacíos (público 287→128, privado intacto);
+`app/404.html` + `app/.nojekyll` via `empaquetar_web.py`; sección GitHub
+Pages en `ESTUDIO.md`; QA estático verde.
+
+Ronda 2 del coordinador: botón «Copiar incidencia» en la corrección
+(diálogo con vista previa + comentario, solo portapapeles, sello `built`
+nuevo en el índice); `herramientas/verificar_web.py` + `test_verificar_web.py`
+(valida el paquete público y escribe `publicacion/web-inventario.json`);
+importar avisa en claro si el archivo está dañado. Tests: 471 pytest +
+1 skipped, node 2/11/12/24/30, `probar_publicacion` 14/0, `verificar_web`
+463 ficheros / 0 problemas. APK privada y pública (APK+AAB 19,3 MB)
+recompiladas, sin instalar. Navegador (móvil iPhone + flujos): inicio,
+temario TAI/CyL filtrado, test final guiado, test con corrección inmediata,
+diálogo de incidencia completo (copia + aviso), 404 y legal con contacto
+neutro; consola limpia y todo 200/304. Sin commit ni push.
+
+GitHub: versionado 164 ficheros / 3,9 MB; `publicacion/web` 63,8 MB en
+463 ficheros (máx. ~4 MB) cabe en Pages. NO subir todo (57 GB con fondo
+de terceros con copyright ni cabe ni debe). Estrategia en `ESTUDIO.md`:
+rama huérfana `gh-pages` (o `docs/`) solo con el contenido de
+`publicacion/web/`.
+
+Pendiente de David (sin cambios): `urlWeb`, `contactoEmail`, identificación
+LSSI, hosting/dominio, cuenta de Play (y ahora: aprobar rama `gh-pages` o
+`docs/`). Colas editoriales: letras (2.000), `w` media (435), entradillas
+(0), enunciados OCR (diferido), WebP (medido, no convertido). Teoría: TAI
+completa; CyL/GSI sin texto (solo test + «Borrador de estudio»).
+
+## 16-12-2026 (mediodía): UX final de Neon + despliegue en GitHub Pages
+
+Neon entregó dos revisiones: v1 por código (35 hallazgos UX-01…UX-35,
+[restaurada](informes/publicacion/neon-ux-final-v1.md) tras ser
+sobrescrita) y v2 verificada en navegador real
+([neon-ux-final.md](informes/publicacion/neon-ux-final.md): 4
+bloqueantes B1–B4, D1–D9, N1–N4). Ember implementó los 5 bloqueantes
+v1 (UX-06 SW descargas, UX-07 botón PDF muerto, UX-08 bucle PDF,
+UX-09 menús PDF, UX-27 oscuro ilegible) + lote 2
+(UX-01/02/03/04/10/13/18/19/20/21/32/35) + extras v2 sin solape
+(B2 rejilla opciones iPhone, B3 padding lectura/legal, D3 KPIs,
+D4 correcta en verde, D5 «i» residual + títulos de supuestos, D6
+señal de control, D8 vacíos Repaso/guardado/textarea):
+[neon-ux-fix.md](informes/publicacion/neon-ux-fix.md). `c`/`o`
+intactos (verificado en git: `datos/`, `app/estudio-datos/` sin
+cambios). `urlWeb` fijada a
+`https://davidperezvelasco.github.io/testario/`; `cobertura-publica.json`
+movido a `informes/publicacion/`; `contactoEmail` sigue vacío.
+
+Republicación `--publica` + `empaquetar_web`: 462 ficheros, 66,9 MB,
+0 problemas/avisos; títulos GSI sin «· pregunta N», sin «Temario de
+la academia», sin `<p>i `, 404 con URLs absolutas. Tests: 471 pytest
++ 1 skipped, node 2/11/12/25/30 (nueva prueba UX-06),
+`probar_publicacion` 14/0. Navegador (escritorio + iPhone, claro y
+oscuro): inicio, test con corrección, Más/oscuro, supuestos con
+corrección oscura legible, temas/índice sin botón PDF muerto.
+
+Despliegue: rama huérfana `gh-pages` solo con `publicacion/web/`
+(vía worktree temporal, ya eliminado), Pages activado por API como
+sitio de proyecto en `https://davidperezvelasco.github.io/testario/`
+(repo renombrado de `ErDeivih/opofuente-estudio` a
+`davidperezvelasco/testario`; `origin` actualizado a la URL canónica).
+Verificado en vivo: `/` → `estudio.html`, `legal.html`, 404 propia.
+
+Pendiente de David: `contactoEmail` (legal muestra aviso neutro),
+identificación LSSI, dominio propio, cuenta de Play. Post-lanzamiento
+Neon: UX-11 (hash SPA, único trabajo mayor), UX-12/14/15/28/29/30/31,
+pulido UX-05/16/17/22–26/33/34 y N1–N4. Colas editoriales sin cambios:
+letras (2.000), `w` media (435).

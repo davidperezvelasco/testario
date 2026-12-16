@@ -47,6 +47,13 @@ def _filas_bloques(indice):
     return [q for b in indice["blocks"] for q in _cargar(b["file"])]
 
 
+def _lazy(indice, campo, fichero):
+    """Campo perezoso del índice: inline en snapshots viejos, fichero en los nuevos."""
+    if campo in indice:
+        return indice[campo]
+    return _cargar(indice[fichero]) if indice.get(fichero) else []
+
+
 def test_politica_declara_las_familias_pedidas(politica):
     por_id = {f["id"]: f for f in politica["familias"]}
     for fid in ("telegram", "drive-preparatai", "adams", "acid", "astro", "pastilla",
@@ -135,7 +142,7 @@ def test_build_sin_prefijos_prohibidos(build):
     abiertos = _cargar(build["openFile"]) if build.get("openFile") else []
     ids = ([q["id"] for q in filas] + [c["id"] for c in casos]
            + [q["id"] for c in casos for q in c["questions"]] + [c["id"] for c in abiertos]
-           + [e["id"] for e in build["exams"]]
+           + [e["id"] for e in _lazy(build, "exams", "examsFile")]
            + [q["exam"] for q in filas if q.get("exam")])
     prohibidos = [i for i in ids if i.startswith(PREFIJOS_PROHIBIDOS)]
     assert prohibidos == []
@@ -172,7 +179,7 @@ def test_build_indices_coherentes(build):
     assert build["counts"]["con_clave"] == sum("c" in q for q in filas)
 
     conteo_exams = collections.Counter(q["exam"] for q in filas if q.get("exam") and "c" in q)
-    for exam in build["exams"]:
+    for exam in _lazy(build, "exams", "examsFile"):
         assert exam["count"] == conteo_exams[exam["id"]], exam["id"]
 
     conteo_temas = collections.Counter(q["t"] for q in filas if "c" in q and q.get("t"))
@@ -197,15 +204,31 @@ def test_build_indices_coherentes(build):
     for figura in build["figureFiles"]:
         assert (DATOS / "figuras" / figura).is_file(), figura
 
-    for pack in build["downloads"]:
+    # Índice partido: si hay ficheros perezosos, los campos ya no van inline.
+    if build.get("downloadsFile"):
+        assert "downloads" not in build and "exams" not in build and "glossary" not in build
+    for pack in _lazy(build, "downloads", "downloadsFile"):
         assert pack["pdfs"] == [], pack["id"]
         payload = _cargar(pack["file"])
         if pack["kind"] == "caso":
             assert pack["count"] == len(payload["case"]["questions"])
         elif pack["kind"] == "escrito":
             assert pack["count"] == len(payload["written"]["questions"])
+        elif pack["kind"] == "bloque" and build.get("downloadsFile"):
+            # Sin descarga-bloque-*: el pack apunta al bloque principal y su
+            # count es el de preguntas jugables de ese fichero.
+            assert not pack["file"].startswith("descarga-bloque-"), pack["id"]
+            assert pack["file"] in {b["file"] for b in build["blocks"]}, pack["id"]
+            assert pack["count"] == sum(
+                type(q.get("c")) is int and q.get("keyState") != "sin_verificar"
+                and not q.get("outsideProgram") for q in payload), pack["id"]
         else:
             assert pack["count"] == len(payload["rows"])
+        if isinstance(payload, dict) and payload.get("theoryFile"):
+            # Teoría por referencia: sin texto incrustado y con su fichero en el pack.
+            assert "theory" not in payload, pack["id"]
+            assert payload["theoryFile"] == build["theoryFile"], pack["id"]
+            assert f"estudio-datos/{build['theoryFile']}" in pack["files"], pack["id"]
         for relativo, tamano in pack["files"].items():
             ruta = DATOS / relativo.removeprefix("estudio-datos/")
             assert ruta.is_file() and ruta.stat().st_size == tamano, (pack["id"], relativo)
@@ -240,3 +263,32 @@ def test_web_publica_no_copia_el_privado(build):
     if indice_privado.is_file():
         privado = json.loads(indice_privado.read_text(encoding="utf-8"))
         assert {b["file"] for b in build["blocks"]} != {b["file"] for b in privado["blocks"]}
+
+
+def test_empaquetar_web_absolutiza_seo_solo_con_url_web(tmp_path):
+    from empaquetar_web import aplicar_url_web, base_web
+    assert base_web("") == ""
+    assert base_web("http://testario.example") == ""
+    assert base_web("https://testario.example") == "https://testario.example/"
+    assert base_web("https://testario.example/sub/") == "https://testario.example/sub/"
+    (tmp_path / "estudio.html").write_text(
+        '<link rel="canonical" href="./estudio.html">'
+        '<meta property="og:image" content="./og-image.png">', encoding="utf-8")
+    (tmp_path / "legal.html").write_text(
+        '<link rel="canonical" href="./legal.html">'
+        '<meta property="og:image" content="./og-image.png">', encoding="utf-8")
+    (tmp_path / "sitemap.xml").write_text("<urlset><url><loc>/estudio.html</loc></url></urlset>", encoding="utf-8")
+    (tmp_path / "robots.txt").write_text("User-agent: *\nDisallow: /estudio-datos/\n", encoding="utf-8")
+    aplicar_url_web(tmp_path, base_web("https://testario.example"))
+    assert '<link rel="canonical" href="https://testario.example/estudio.html">' in (
+        tmp_path / "estudio.html").read_text(encoding="utf-8")
+    assert 'content="https://testario.example/og-image.png"' in (
+        tmp_path / "legal.html").read_text(encoding="utf-8")
+    assert "https://testario.example/legal.html" in (tmp_path / "sitemap.xml").read_text(encoding="utf-8")
+    assert "Sitemap: https://testario.example/sitemap.xml" in (
+        tmp_path / "robots.txt").read_text(encoding="utf-8")
+    # Sin urlWeb no se inventa dominio: los ficheros quedan relativos.
+    (tmp_path / "estudio.html").write_text(
+        '<link rel="canonical" href="./estudio.html">', encoding="utf-8")
+    aplicar_url_web(tmp_path, base_web(""))
+    assert 'href="./estudio.html"' in (tmp_path / "estudio.html").read_text(encoding="utf-8")

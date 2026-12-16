@@ -135,7 +135,7 @@
 .of .of-extras .archive-filters label:has(input[type="checkbox"]) {
   display: flex; align-items: center; gap: 8px; min-height: 52px; font-weight: 650; cursor: pointer;
 }
-.of .of-extras .archive-filters input[type="checkbox"] { width: 44px; height: 44px; min-width: 44px; min-height: 44px; accent-color: var(--of-brand); flex: none; margin: 0; }
+.of .of-extras .archive-filters input[type="checkbox"] { width: 20px; height: 20px; min-width: 20px; min-height: 20px; accent-color: var(--of-brand); flex: none; margin: 0; }
 .of .of-extras #archive-count { margin-top: var(--of-s3); }
 .of .of-extras .archive-item {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--of-s2) var(--of-s4);
@@ -315,7 +315,10 @@ body[data-sesion="examen"] .option.selected::after,
 .of main .metrics > div + div { border-left: 1px solid var(--of-edge); }
 .of main .metrics dt {
   font: 700 .78rem/1.5 var(--of-ui); text-transform: uppercase; letter-spacing: .08em; color: var(--of-sub);
-  overflow-wrap: anywhere;
+}
+@media (max-width: 479px) {
+  .of main .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .of main .metrics > div:nth-child(3) { border-left: 0; }
 }
 .of main .metrics dd { margin: 2px 0 0; font-size: clamp(1.3rem, 3vw, 1.7rem); font-weight: 750; letter-spacing: -.03em; overflow-wrap: anywhere; }
 
@@ -646,7 +649,9 @@ body[data-sesion="examen"] .option.selected::after,
 
 /* Resultado del simulacro (panel compartido con Tests: solo métricas y
    el bloque «practica lo que fallaste», sin tocar su estructura). */
-.of .result-panel { color: var(--of-ink); }
+/* Sin .pr-result (Simulacros/Supuestos), .panel de tokens va con padding 0:
+   el resultado necesita el mismo aire que Tests y Repaso. */
+.of .result-panel { color: var(--of-ink); padding: clamp(18px, 3vw, 28px); }
 .of .of-extras .result-next,
 .of .result-panel .result-next {
   margin-top: var(--of-s5); padding: var(--of-s5);
@@ -667,7 +672,7 @@ body[data-sesion="examen"] .option.selected::after,
 /* U8 (astra 8): «Tu planteamiento» es su propia tarjeta entre el enunciado y
    el inicio: sin margen superior heredado y con dos líneas que crecen. */
 .of .of-extras .case-draft .case-notes { margin-top: 0; }
-.of .of-extras .case-draft #case-notes { width: 100%; min-height: 0; max-height: 38vh; overflow-y: auto; }
+.of .of-extras .case-draft #case-notes { width: 100%; min-height: 0; max-height: 38vh; overflow-y: auto; background: var(--of-sheet); color: var(--of-ink); border: 1px solid var(--of-sub); border-radius: var(--of-r); padding: 10px 14px; font: 400 1rem/1.4 var(--of-ui); }
 /* U8 (spark 7): recordatorio de copia en una línea, descartable. */
 .of .of-extras .backup-nudge { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; margin: 0 0 var(--of-s3); font-size: .92rem; color: var(--of-sub); }
 .of .of-extras .backup-nudge .quiet { min-height: 44px; }

@@ -34,6 +34,7 @@
        en las reglas acotadas de abajo. */
     --ink: var(--of-ink); --muted: var(--of-sub); --line: var(--of-edge);
     --ground: var(--of-bg); --paper: var(--of-sheet); --soft: var(--of-soft);
+    --green: var(--of-brand); --red: var(--of-red);
   }
 }
 :root[data-theme="dark"] {
@@ -45,6 +46,7 @@
   --of-focus: #8fcbff; --of-shadow: 0 3px 12px #0002;
   --ink: var(--of-ink); --muted: var(--of-sub); --line: var(--of-edge);
   --ground: var(--of-bg); --paper: var(--of-sheet); --soft: var(--of-soft);
+  --green: var(--of-brand); --red: var(--of-red);
 }
 /* Heredados en oscuro (U4): el verde antiguo como texto no llega a 4,5 a 1
    (1,83 a 1 sobre sheet); estos usos comunes pasan al verde del tema. */
@@ -53,6 +55,28 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) :is(.quiet, .insight .outcome, .question-extra summary, .agenda-heading span) { color: var(--of-brand); }
   :root:not([data-theme="light"]) .button:hover { background: var(--of-soft); }
+}
+/* Heredados fuera de .pr-session (sesión de examen y lector web, p. ej. el
+   selector de apartado): estudio.css fija fondos claros (#eaf8f0, white,
+   #fce5bc) que con la tinta oscura del tema quedan ilegibles. En oscuro
+   mandan los tokens, como ya hacen .pr-session y .of-extras. */
+:root[data-theme="dark"] .question-title mark { background: var(--of-sand); color: var(--of-amber); }
+:root[data-theme="dark"] :is(.field select, .field input) { background: var(--of-sheet); color: var(--of-ink); border-color: var(--of-edge); }
+:root[data-theme="dark"] kbd { background: var(--of-soft); color: var(--of-ink); }
+:root[data-theme="dark"] .option.correct { background: var(--of-soft); }
+:root[data-theme="dark"] .option.correct .letter { background: var(--of-brand); color: var(--of-onbrand); }
+:root[data-theme="dark"] .option.wrong { background: var(--of-pink); }
+:root[data-theme="dark"] .option.wrong .letter { background: var(--of-red); color: var(--of-pink); }
+:root[data-theme="dark"] .answer-why-not li.chosen strong { color: var(--of-red); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .question-title mark { background: var(--of-sand); color: var(--of-amber); }
+  :root:not([data-theme="light"]) :is(.field select, .field input) { background: var(--of-sheet); color: var(--of-ink); border-color: var(--of-edge); }
+  :root:not([data-theme="light"]) kbd { background: var(--of-soft); color: var(--of-ink); }
+  :root:not([data-theme="light"]) .option.correct { background: var(--of-soft); }
+  :root:not([data-theme="light"]) .option.correct .letter { background: var(--of-brand); color: var(--of-onbrand); }
+  :root:not([data-theme="light"]) .option.wrong { background: var(--of-pink); }
+  :root:not([data-theme="light"]) .option.wrong .letter { background: var(--of-red); color: var(--of-pink); }
+  :root:not([data-theme="light"]) .answer-why-not li.chosen strong { color: var(--of-red); }
 }
 :root[data-theme="light"] { color-scheme: light; }
 .of { font: 1rem/1.48 var(--of-ui); color: var(--of-ink); background: var(--of-bg); margin: 0; min-height: 100vh; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
