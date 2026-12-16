@@ -229,7 +229,7 @@ body[data-sesion="examen"] .option.selected::after,
   background: linear-gradient(to top, transparent, var(--of-sheet));
 }
 .of .number-grid button {
-  position: relative; width: 46px; height: 46px; min-height: 46px; padding: 0;
+  position: relative; width: auto; min-width: 52px; height: 46px; min-height: 46px; padding-inline: 6px;
   border: 1px solid var(--of-edge); border-radius: 12px; scroll-margin-block: 5rem;
   background: var(--of-sheet); color: var(--of-ink); font: 650 .95rem var(--of-ui);
 }
@@ -250,6 +250,24 @@ body[data-sesion="examen"] .option.selected::after,
   outline: 3px solid var(--of-brand); outline-offset: 2px;
 }
 .of .study-sheet { margin-bottom: var(--of-s3); }
+.of .result-sheet { margin-top: var(--of-s4); }
+.of .result-breakdown { margin-top: var(--of-s5); display: grid; gap: var(--of-s3); }
+.of .result-breakdown h2 { font: 700 1.05rem/1.35 var(--of-ui); margin: 0; }
+.of .result-breakdown-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 180px) auto; gap: var(--of-s3); align-items: center; }
+.of .result-breakdown-row progress { width: 100%; height: 8px; accent-color: var(--of-brand); }
+.of .result-breakdown-row small { color: var(--of-sub); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.of .answer-chosen-reason {
+  margin-top: var(--of-s3); padding: 12px 16px; border-radius: var(--of-r);
+  background: var(--of-pink); color: var(--of-ink); border-inline-start: 4px solid var(--of-red);
+}
+.of .answer-chosen-reason strong { color: var(--of-red); }
+.of .number-grid button[data-doubt="true"]::before {
+  content: ""; position: absolute; top: 4px; inset-inline-end: 4px;
+  width: 8px; height: 8px; border-radius: 50%; background: var(--of-amber);
+}
+.of .sheet-filters { display: flex; flex-wrap: wrap; gap: var(--of-s2); margin-top: var(--of-s3); }
+.of .sheet-filters button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--of-edge); border-radius: 999px; background: var(--of-sheet); color: var(--of-brand); font: 650 .9rem var(--of-ui); }
+.of .sheet-filters button[aria-pressed="true"] { background: var(--of-soft); border-color: var(--of-brand); font-weight: 750; }
 .of .number-grid button:focus-visible { outline: 3px solid var(--of-focus); outline-offset: 2px; }
 /* Hoja plegada (la pliega C en el DOM): cerrada ocupa una sola fila.
    Se acota por clase prevista y, en genérico, por el <details> que
@@ -332,7 +350,11 @@ body[data-sesion="examen"] .option.selected::after,
 .of .of-extras .case-topics { margin-top: var(--of-s4); }
 
 /* Práctica escrita desplegable */
-.of .of-extras .written-actions { margin-top: 0; }
+.of .of-extras .written-actions {
+  margin-top: 0; position: sticky; top: 0; z-index: 2;
+  padding-block: 8px; border-bottom: 1px solid var(--of-edge);
+  background: var(--of-sheet);
+}
 .of .of-extras #written-complete[aria-pressed="true"] { background: var(--of-brand); color: var(--of-onbrand); }
 .of .of-extras .case-context { margin-top: var(--of-s4); }
 .of .of-extras .topic-sources { margin-top: var(--of-s4); }
@@ -371,6 +393,25 @@ body[data-sesion="examen"] .option.selected::after,
 .of .of-extras .case-rubric ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
 .of .of-extras .case-rubric li { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; font-size: .9rem; line-height: 1.45; }
 .of .of-extras .case-rubric li b { flex: none; white-space: nowrap; color: var(--of-ink); }
+.of .of-extras .case-rubric-fold > summary {
+  display: flex; align-items: center; min-height: 48px;
+  color: var(--of-brand); font-weight: 700; cursor: pointer; list-style: none;
+}
+.of .of-extras .case-rubric-fold > summary::-webkit-details-marker { display: none; }
+.of .of-extras .case-rubric li label { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; cursor: pointer; }
+.of .of-extras .case-rubric li input[type="checkbox"] { width: 20px; height: 20px; min-width: 20px; min-height: 20px; margin-top: 2px; accent-color: var(--of-brand); flex: none; }
+.of .of-extras .rubric-progress { margin-top: var(--of-s4); font-weight: 700; color: var(--of-brand); }
+.of .of-extras .case-group-title {
+  margin: var(--of-s5) 0 var(--of-s3);
+  font: 700 .82rem/1.5 var(--of-ui); text-transform: uppercase; letter-spacing: .09em; color: var(--of-sub);
+}
+.of .of-extras .case-progress-pill {
+  display: inline-flex; margin-inline-start: 8px; padding: 2px 10px; border-radius: 999px;
+  background: var(--of-sand); color: var(--of-amber); font: 700 .8rem/1.5 var(--of-ui);
+}
+.of .of-extras .case-meta { color: var(--of-sub); font-weight: 650; margin-top: var(--of-s2); }
+.of .of-extras .case-timer { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; font-weight: 650; cursor: pointer; }
+.of .of-extras .case-timer input[type="checkbox"] { width: 20px; height: 20px; min-width: 20px; min-height: 20px; accent-color: var(--of-brand); }
 
 /* Diálogo del enunciado durante las preguntas de un supuesto */
 .of .case-reader {
@@ -528,6 +569,7 @@ body[data-sesion="examen"] .option.selected::after,
 .of .of-extras .pdf-topic .topic-actions {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: auto; padding-top: 10px;
 }
+.of .of-extras .pdf-topic .topic-actions:has(> :nth-child(3)) > .button:first-child { grid-column: 1 / -1; }
 .of .of-extras .pdf-topic .topic-actions .button { min-height: 48px; padding-inline: 10px; font-size: .9rem; line-height: 1.2; text-align: center; }
 .of .of-extras .pdf-topic .topic-details { margin-top: 4px; }
 .of .of-extras .complementary > summary {
@@ -615,8 +657,28 @@ body[data-sesion="examen"] .option.selected::after,
 .of study-pdf .pdf-links { position: absolute; inset: 0; pointer-events: none; }
 .of study-pdf .pdf-link {
   position: absolute; display: block; padding: 0; margin: 0; border: 0; border-radius: 3px;
+  min-height: 0; min-width: 0;
   background: transparent; color: transparent; cursor: pointer; pointer-events: auto;
 }
+.of study-pdf[data-night] canvas { filter: invert(.88) hue-rotate(180deg) contrast(.95); }
+.of study-pdf .pdf-outline-open { display: none; }
+.of study-pdf .pdf-outline-open[hidden] { display: none; }
+@media (min-width: 760px) { .of study-pdf .pdf-outline-open { display: inline-flex; } }
+.of study-pdf .pdf-outline {
+  position: absolute; inset-block-start: 56px; inset-inline-end: 8px; z-index: 6;
+  width: min(340px, 82%); max-height: 72%; overflow: auto;
+  padding: var(--of-s3); border: 1px solid var(--of-edge); border-radius: var(--of-card);
+  background: var(--of-sheet); color: var(--of-ink); box-shadow: var(--of-shadow);
+}
+.of study-pdf .pdf-outline[hidden] { display: none; }
+.of study-pdf .pdf-outline header { display: flex; align-items: center; justify-content: space-between; gap: var(--of-s3); margin-bottom: var(--of-s2); }
+.of study-pdf .pdf-outline nav { display: grid; gap: 2px; }
+.of study-pdf .pdf-outline nav button {
+  width: 100%; min-height: 44px; padding: 8px 10px; border: 0; border-radius: 10px;
+  background: transparent; color: var(--of-ink); font: 600 .95rem/1.35 var(--of-ui); text-align: start;
+}
+.of study-pdf .pdf-outline nav button:hover { background: var(--of-soft); }
+.of study-pdf .pdf-find-nav { display: inline-flex; align-items: center; gap: var(--of-s2); }
 .of study-pdf .pdf-link:hover, .of study-pdf .pdf-link:focus-visible {
   background: color-mix(in srgb, var(--of-brand) 16%, transparent);
   outline: 2px solid var(--of-brand); outline-offset: 1px;

@@ -11,7 +11,7 @@
   --of-red: #a5333b; --of-pink: #ffedef; --of-purple: #624394; --of-mauve: #f2effc;
   --of-focus: #176bb2; --of-shadow: 0 3px 8px #132f2410, 0 1px 2px #132f2405;
   font: 1rem/1.48 var(--of-ui); color: var(--of-ink); background: var(--of-bg);
-  margin: 0; min-height: 100vh; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
+  margin: 0; min-height: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .gt {
@@ -57,6 +57,9 @@
 .gt .soft { background: var(--of-soft); color: var(--of-brand) }
 .gt .link { color: var(--of-brand); background: none; padding: 6px 0 }
 .gt .lime { background: var(--of-lime); color: var(--of-onlime) }
+/* UX-33: lima solo sobre .feature; sobre fondo claro, botón de marca con borde. */
+.gt .action.lime { background: var(--of-brand); color: var(--of-onbrand); border: 1px solid var(--of-brand) }
+.gt .feature .action.lime { background: var(--of-lime); color: var(--of-onlime); border-color: transparent }
 .gt .label { display: inline-flex; font: 650 .83rem/1.3 var(--of-ui); border-radius: 30px; padding: 6px 11px; gap: 6px; background: var(--of-soft); color: var(--of-brand); min-height: 0 }
 .gt .amber { background: var(--of-sand); color: var(--of-amber) }
 .gt .blue { background: var(--of-ice); color: var(--of-blue) }
@@ -97,7 +100,7 @@
 .gt .actions { display: flex; gap: var(--of-s3); flex-wrap: wrap; align-items: center }
 .gt .actions .action { flex: 0 1 auto }
 /* Lectura */
-.gt.reader { background: var(--of-sheet) }
+.gt.reader { background: var(--of-sheet); min-height: 100vh }
 .gt .guided-reading { background: var(--of-sheet); color: var(--of-ink); padding: clamp(14px, 3vw, 24px) clamp(16px, 4vw, 28px) }
 .gt .guided-reading :is(h1, h2, h3, p, li) { color: inherit }
 .gt .prose { font: 1.22rem/1.7 var(--of-book); hyphens: none; max-width: 66ch; margin-inline: auto }
@@ -126,7 +129,8 @@
 .gt .prose .fuente { font: 400 .92rem/1.5 var(--of-ui); color: var(--of-sub) }
 .gt .prose .fuente code { font-size: .92em; overflow-wrap: anywhere }
 .gt .scroll, .gt .gt-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; scrollbar-gutter: stable }
-.gt .gt-scroll table { min-width: 600px }
+.gt .gt-scroll table { min-width: 0; width: 100% }
+.gt .gt-scroll:is([data-cols="4"], [data-cols="5"], [data-cols="6"], [data-cols="7"], [data-cols="8"], [data-cols="9"]) table { min-width: 600px }
 .gt .gt-scroll :is(td, th) { overflow-wrap: normal; hyphens: auto }
 .gt .gt-scroll:focus-visible { outline-offset: -3px }
 .gt table { border-collapse: collapse; width: 100%; text-align: left; font: 1.03rem/1.5 var(--of-ui) }
@@ -244,7 +248,8 @@
 .gt .guided-essentials .ge-list li > strong { grid-column: 2; font: 700 .76rem/1.35 var(--of-ui); letter-spacing: .04em; text-transform: uppercase }
 .gt .guided-essentials .ge-list li > span { grid-column: 2; font: 1.02rem/1.55 var(--of-book); color: var(--of-ink) }
 .gt .guided-essentials .ge-more { margin-top: 8px; border-top: 1px solid var(--of-edge); padding-top: 4px }
-.gt .gt-idea-group { counter-reset: idea; background: var(--of-sheet); border: 1px solid var(--of-edge); border-inline-start: 4px solid var(--of-brand); padding: 16px 18px }
+.gt .gt-idea-group { counter-reset: idea; background: transparent; border: 0; padding: 0 }
+.gt .gt-idea-group > h3 { font: 700 1.06rem/1.4 var(--of-ui); color: var(--of-brand) }
 .gt .gt-idea-group .gt-idea {
   counter-increment: idea; position: relative; margin-top: 10px; padding: 10px 12px 10px 38px;
   background: var(--of-bg); border: 1px solid var(--of-edge); border-radius: 12px;
@@ -252,9 +257,23 @@
 .gt .gt-idea-group .gt-idea + .gt-idea { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--of-edge) }
 .gt .gt-idea-group .gt-idea::before {
   content: counter(idea); position: absolute; left: 10px; top: 11px; display: grid; place-items: center;
-  width: 22px; height: 22px; border-radius: 50%; background: var(--of-brand); color: var(--of-onbrand);
+  width: 26px; height: 26px; border-radius: 50%; background: var(--of-brand); color: var(--of-onbrand);
   font: 700 .72rem/1 var(--of-ui);
 }
+/* Repaso de un vistazo: modo activo, meta, pills y posición compacta */
+.gt .gt-repaso-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--of-s3); margin-top: var(--of-s4) }
+.gt .gt-repaso-controls label { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; font-weight: 650; cursor: pointer }
+.gt .gt-repaso-controls input[type="checkbox"] { width: 20px; height: 20px; min-width: 20px; min-height: 20px; accent-color: var(--of-brand) }
+.gt table.gt-repaso-activo td.decision, .gt table.gt-repaso-activo th.decision { visibility: hidden }
+.gt table.gt-repaso-activo tr.revealed td.decision { visibility: visible }
+.gt table.gt-repaso-activo tbody tr { cursor: pointer }
+.gt .gt-repaso-meta { margin-top: var(--of-s2); color: var(--of-sub); font-weight: 650 }
+.gt .gt-preguntas-pills { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--of-s2); margin-top: var(--of-s3) }
+.gt .gt-preguntas-pills li { padding: 8px 14px; border: 1px solid var(--of-edge); border-radius: 999px; background: var(--of-bg); font-size: .98rem }
+.gt .gt-posicion { display: none }
+@media (max-width: 620px) { .gt .gt-posicion { display: inline } }
+.gt .gt-margin-b { display: none }
+.gt.gt-enfoque .gt-margin-b { display: block; position: fixed; bottom: 0; left: 0; right: 0; height: 26px; z-index: 8 }
 .gt .guided-card { background: var(--of-sheet); border: 1px solid var(--of-edge); border-radius: var(--of-card); padding: var(--of-s5) var(--of-s6) }
 .gt .guided-card-prompt { font: 1.15rem/1.6 var(--of-book) }
 .gt .guided-card-answer summary { color: var(--of-brand); font-weight: 650; margin-top: 12px }

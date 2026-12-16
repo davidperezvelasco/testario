@@ -13,7 +13,7 @@
   <script>
     try {
       var tema = localStorage.getItem("opofuente-tema-v1");
-      document.documentElement.dataset.theme = (tema === "dark" || tema === "auto") ? (tema === "dark" ? "dark" : "") : "light";
+      document.documentElement.dataset.theme = (tema === "dark" || tema === "light") ? tema : "";
       if (!document.documentElement.dataset.theme) document.documentElement.removeAttribute("data-theme");
     } catch (e) { /* Sin almacenamiento: manda prefers-color-scheme. */ }
   </script>

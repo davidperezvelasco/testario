@@ -537,11 +537,11 @@ kbd { padding: .12rem .32rem; border-radius: .26rem; background: var(--soft); co
 .question-workspace .session-actions { background: var(--paper); }
 .question-workspace .question-pdf { border-radius: 0; }
 #feedback-title { font-size: 1.04rem; }
-.question-workspace:not(:has(.question-pdf:not([hidden]))) .question-flow { max-width: 1050px; margin-inline: auto; }
-.question-workspace:not(:has(.insight:not([hidden]))) .question-flow { max-width: 46rem; }
+.question-workspace:not(:has(.question-pdf:not([hidden]))) .question-flow { max-width: var(--of-width); margin-inline: auto; }
+.question-workspace:not(:has(.insight:not([hidden]))) .question-flow { max-width: var(--of-width); margin-inline: auto; }
 .question-workspace:not(:has(.insight:not([hidden]))) .session-head { padding-inline: .85rem; }
 .question-workspace:not(:has(.insight:not([hidden]))) .question-panel { padding: .62rem .85rem 1rem; }
-.question-workspace:not(:has(.question-pdf:not([hidden]))) .question-flow:has(.corrected-option) { max-width: 46rem; }
+.question-workspace:not(:has(.question-pdf:not([hidden]))) .question-flow:has(.corrected-option) { max-width: var(--of-width); }
 .question-workspace:not(:has(.question-pdf:not([hidden]))) .session-grid:has(.corrected-option) { grid-template-columns: minmax(0, 1fr); }
 .session-grid:not(:has(.insight:not([hidden]))) { grid-template-columns: minmax(0, 56rem); justify-content: center; }
 @media (min-width: 760px) {

@@ -17,7 +17,7 @@ if (typeof document !== "undefined" && !document.querySelector('link[data-gt-css
 }
 
 export function createGuidedView({ main, render, directory, loadPack, packAvailable, esc, inline, reading,
-  questionPrompt, questionOptions, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf = () => null, getProgram = null, setProgram = null }) {
+  questionPrompt, questionOptions, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf = () => null, getProgram = null, setProgram = null, practiceTopic = null, goView = null }) {
   const formatScore = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 1 });
   const date = new Intl.DateTimeFormat("es-ES", { dateStyle: "medium", timeStyle: "short" });
   const icoCheck = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
@@ -246,6 +246,10 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
       if (table.parentElement?.classList.contains("gt-scroll")) return;
       const wrap = document.createElement("div");
       wrap.className = "gt-scroll";
+      // Solo las tablas de 4+ columnas llevan scroll horizontal (CSS);
+      // data-cols deja constancia del ancho para 2–3 columnas sin min-width.
+      const cols = table.querySelector("tr")?.children.length ?? 0;
+      if (cols) wrap.dataset.cols = String(cols);
       wrap.tabIndex = 0;
       wrap.setAttribute("aria-label", "Tabla con desplazamiento horizontal");
       table.parentElement.insertBefore(wrap, table);
@@ -489,10 +493,76 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
   }, { passive: true });
   window.addEventListener("pagehide", () => flush().catch(() => {}));
 
+  // Repaso de un vistazo (Neon P1/P2): meta breve, «Qué te preguntan» como
+  // pastillas y tabla Mapa con modo activo que oculta la decisión por fila.
+  function prepararRepaso(article) {
+    if (!article || article.dataset.repasoListo) return;
+    article.dataset.repasoListo = "1";
+    const copy = article.querySelector(".guided-copy");
+    if (!copy) return;
+    const esMapa = table => {
+      const head = [...table.querySelectorAll("th")].map(th => th.textContent.trim().toLowerCase()).join(" ");
+      return /pista/.test(head) && /decisi/.test(head);
+    };
+    const mapa = [...copy.querySelectorAll("table")].find(esMapa);
+    // «Qué te preguntan» en pastillas si el párrafo siguiente es texto plano.
+    copy.querySelectorAll("h4").forEach(h4 => {
+      if (!/qué te preguntan/i.test(h4.textContent)) return;
+      const parrafo = h4.nextElementSibling;
+      if (!parrafo || parrafo.tagName !== "P" || parrafo.querySelector("button, a")) return;
+      const partes = parrafo.textContent.split(/(?=¿)/).map(t => t.trim()).filter(Boolean);
+      if (partes.length < 2) return;
+      const ul = document.createElement("ul");
+      ul.className = "gt-preguntas-pills";
+      partes.forEach(texto => { const li = document.createElement("li"); li.textContent = texto; ul.append(li); });
+      parrafo.replaceWith(ul);
+    });
+    if (mapa) {
+      const celdas = mapa.querySelectorAll("th, td");
+      celdas.forEach(celda => { if (celda.cellIndex === 1) celda.classList.add("decision"); });
+      const wrap = mapa.closest(".gt-scroll") ?? mapa;
+      const controls = document.createElement("div");
+      controls.className = "gt-repaso-controls";
+      controls.innerHTML = `<label><input type="checkbox" class="gt-repaso-toggle"> Modo repaso activo (ocultar decisiones)</label>
+        <button type="button" class="button action gt-repaso-all" disabled>Revelar todo</button>`;
+      wrap.before(controls);
+      const toggle = controls.querySelector(".gt-repaso-toggle");
+      const revelar = controls.querySelector(".gt-repaso-all");
+      toggle.onchange = () => {
+        mapa.classList.toggle("gt-repaso-activo", toggle.checked);
+        revelar.disabled = !toggle.checked;
+        if (!toggle.checked) mapa.querySelectorAll("tr.revealed").forEach(tr => tr.classList.remove("revealed"));
+      };
+      revelar.onclick = () => mapa.querySelectorAll("tbody tr").forEach(tr => tr.classList.add("revealed"));
+      mapa.querySelectorAll("tbody tr").forEach(tr => {
+        tr.tabIndex = 0;
+        tr.setAttribute("aria-label", "Fila del mapa: pulsa para revelar la decisión");
+        tr.addEventListener("click", () => { if (toggle.checked) tr.classList.toggle("revealed"); });
+        tr.addEventListener("keydown", event => {
+          if (toggle.checked && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); tr.classList.toggle("revealed"); }
+        });
+      });
+    }
+    // Línea meta bajo el título (~2 min · N pistas · N ideas).
+    const titulo = article.querySelector("header h1");
+    if (titulo && !article.querySelector(".gt-repaso-meta")) {
+      const pistas = mapa ? Math.max(0, mapa.querySelectorAll("tbody tr").length) :
+        copy.querySelectorAll(".gt-preguntas-pills li").length;
+      const ideas = article.querySelectorAll(".gt-idea, .guided-essentials .ge-list li").length;
+      const meta = document.createElement("p");
+      meta.className = "sub gt-repaso-meta";
+      meta.textContent = `~2 min${pistas ? ` · ${pistas} ${pistas === 1 ? "pista" : "pistas"}` : ""}${ideas ? ` · ${ideas} ${ideas === 1 ? "idea" : "ideas"}` : ""}`;
+      titulo.after(meta);
+    }
+  }
+
   function essentials(items) {
     if (!items?.length) return "";
-    const lista = grupo => `<ul class="ge-list">${grupo.map(item => `<li><strong>${esc(item.type)}</strong>
-      <span>${inline(item.text)}</span></li>`).join("")}</ul>`;
+    const lista = grupo => `<ul class="ge-list">${grupo.map(item => {
+      const tipo = String(item.type ?? "").trim();
+      const etiqueta = tipo && tipo.toLowerCase() !== "idea" ? `<strong>${esc(tipo)}</strong>` : "";
+      return `<li>${etiqueta}<span>${inline(item.text)}</span></li>`;
+    }).join("")}</ul>`;
     const resto = items.slice(3);
     return `<section class="guided-essentials" aria-label="Con qué me quedo">
       <div class="ge-head"><span class="ge-kicker">Para recordar</span><h2>Con qué me quedo</h2></div>
@@ -606,8 +676,8 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
       const pasoReciente = recentTopic ? siguientePaso(recentTopic.program, records, topics) : null;
       const host = display(`<header class="guided-catalog-head"><h1>Temas</h1>
         <p>Lee por apartados, comprueba lo aprendido y repasa los fallos del test final.</p>
-        ${recentTopic && packAvailable(recentTopic) ? actions(button(
-          `${pasoReciente?.etiqueta ?? "Continuar lectura"} · ${recentTopic.label}`, "read", recentTopic.id, true)) : ""}</header>
+        <span id="guided-continue">${recentTopic && packAvailable(recentTopic) ? actions(button(
+          `${pasoReciente?.etiqueta ?? "Continuar lectura"} · ${recentTopic.label}`, "read", recentTopic.id, true)) : ""}</span></header>
         <div class="guided-filters"><label class="field">Programa<select id="guided-program">
           ${programList().map(([id, title]) => `<option value="${id}" ${program === id ? "selected" : ""}>${title}</option>`).join("")}
           </select></label><label class="field">Buscar tema<input id="guided-search" type="search" placeholder="Título o número"></label></div>
@@ -615,6 +685,9 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
       const search = host.querySelector("#guided-search");
       const list = host.querySelector("#guided-topics");
       function updateList() {
+        const continueSlot = host.querySelector("#guided-continue");
+        if (continueSlot) continueSlot.innerHTML = recentTopic && recentTopic.program === program && packAvailable(recentTopic)
+          ? actions(button(`${pasoReciente?.etiqueta ?? "Continuar lectura"} · ${recentTopic.label}`, "read", recentTopic.id, true)) : "";
         const query = searchKey(search.value.trim());
         const visible = topics.filter(t => t.program === program && searchKey(t.label + " " + t.title).includes(query));
         const grouped = Map.groupBy ? Map.groupBy(visible, t => t.block) :
@@ -629,7 +702,9 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
             const passed = new Set(row?.history.filter(x => x.kind === "checkpoint").map(x => x.section)).size;
             const enCurso = Object.keys(row?.active ?? {}).length > 0;
             const estado = enCurso ? "En curso" : read ? `${read} de ${t.guided.sections} leídos` +
-              (passed ? ` · ${passed} controles` : "") : last ? `Último test · ${notes(last)} / 10` : "";
+              (passed ? ` · ${passed} controles` : "") : last ? `Último test · ${notes(last)} / 10` :
+              [t.guided?.sections ? `${t.guided.sections} apartados` : "", t.guided?.questions ? `${t.guided.questions} preguntas` : ""]
+                .filter(Boolean).join(" · ");
             const cuerpo = `<span class="grow"><small class="gt-row-label">${esc(t.label)}</small>
               <strong class="gt-row-title">${esc(t.title)}</strong>
               ${estado ? `<small class="gt-row-state">${esc(estado)}</small>` : ""}</span>`;
@@ -642,7 +717,9 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
       search.oninput = updateList;
       updateList();
     } catch (error) {
-      if (stamp === version) display(`<h1>Estudiar tema</h1><p role="alert">${esc(error.message)}</p>`);
+      if (stamp === version) display(`<h1>Temas</h1><p role="alert">${esc(error.message)}</p>
+        ${actions(button("Reintentar", "catalog", "", true), button("Ir a Descargas", "downloads"))}`,
+        action => action === "downloads" ? goView?.("downloads") : catalog());
     }
   }
 
@@ -856,7 +933,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         const host = display(`<header class="stickybar guided-reader-head">
             <div class="frame split">
               ${button("‹ Índice", "overview", "", false, "link")}
-              <span class="sub wide">${esc(topic.label)} · Apartado ${index + 1} de ${route.sections.length}</span>
+              <span class="sub wide">${esc(topic.label)} · Apartado ${index + 1} de ${route.sections.length}</span><span class="sub gt-posicion" aria-label="Apartado ${index + 1} de ${route.sections.length}">${index + 1}/${route.sections.length}</span>
               <div class="row">${button("Enfoque", "focus", "", false, "soft")}
               ${pdfAvailable(topic) ? button(pdfLabel, "pdf", sid, false, "soft") : ""}
               <details class="gt-reader-more">
@@ -885,8 +962,9 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
             ${hasClaveBox ? "" : essentials(section.essential)}
             ${hasExamenBox ? "" : examples(section.examples, bank, route, 1)}
             ${tarjetaControl}${pieLectura}
+            ${bank.size ? `<div class="actions gap">${button("Practicar 10 preguntas de este tema", "practice10", "", true)}</div>` : ""}
           </article></div>
-          <div class="gt-margin gt-margin-l" aria-hidden="true"></div><div class="gt-margin gt-margin-r" aria-hidden="true"></div>
+          <div class="gt-margin gt-margin-l" aria-hidden="true"></div><div class="gt-margin gt-margin-r" aria-hidden="true"></div><div class="gt-margin-b" aria-hidden="true"></div>
           <div class="gt-enfoque-bar" role="group" aria-label="Enfoque">
             <span class="gt-enfoque-hint">Toca el margen para salir</span>
             ${button("Salir de Enfoque", "unfocus", "", false, "lime")}
@@ -901,16 +979,25 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         if (primeroCopia && esTituloTemaRepetido(primeroCopia.textContent, topic.label, topic.title))
           primeroCopia.remove();
         prepareReading(article, topic.id);
+        prepararRepaso(article);
         aplicarLetra(article);
         
         const more = host.querySelector("details.gt-reader-more");
+        const actualizarLetra = () => {
+          const paso = letraGuardada();
+          more?.querySelectorAll("[data-letra]").forEach(boton => {
+            boton.disabled = Number(boton.dataset.letra) < 0 ? paso === 0 : paso === 2;
+          });
+        };
         more?.querySelectorAll("[data-letra]").forEach(boton => {
           boton.onclick = () => {
             const paso = Math.min(2, Math.max(0, letraGuardada() + Number(boton.dataset.letra)));
             try { localStorage.setItem(LETRA_KEY, String(paso)); } catch {}
             aplicarLetra(article);
+            actualizarLetra();
           };
         });
+        actualizarLetra();
         more?.addEventListener("toggle", () => {
           if (!more.open || !more.isConnected) return;
           const fuera = event => {
@@ -1352,6 +1439,8 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
       }
 
       async function dispatch(action, value) {
+        if (action === "practice10") return practiceTopic?.(topic);
+        if (action === "downloads") return goView?.("downloads");
         if (action === "catalog") return catalog();
         if (action === "resumen") { const resumen = summaryOf(topic); return resumen && openPdf(resumen); }
         if (action === "pdf") {
@@ -1422,7 +1511,8 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
       } else overview();
     } catch (error) {
       if (stamp === version) display(`<h1>${esc(topic.title)}</h1><p role="alert">${esc(error.message)}</p>
-        ${actions(button("Todos los temas", "catalog"))}`, catalog);
+        ${actions(button("Todos los temas", "catalog"), button("Ir a Descargas", "downloads"))}`,
+        action => action === "downloads" ? goView?.("downloads") : catalog());
     }
   }
 

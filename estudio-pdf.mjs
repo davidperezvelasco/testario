@@ -61,13 +61,18 @@ class StudyPdf extends HTMLElement {
     this.searchVersion = 0;
     this.paragraphCache = new Map();
     this.inFlight = new Map();
+    this.historyStack = [];
+    this.findMatches = [];
+    this.findIndex = -1;
     this.innerHTML = `<div class="pdf-toolbar"><form class="pdf-controls pdf-main-controls" aria-label="Controles del PDF">
       <button type="button" data-back aria-label="Página anterior">‹</button>
       <label><input type="number" inputmode="numeric" aria-label="Número de página" min="1" required disabled></label>
       <button type="submit" data-pdf-go class="sr-only" tabindex="-1" disabled>Ir</button>
       <button type="button" data-next aria-label="Página siguiente">›</button>
+      <button type="button" data-history aria-label="Volver al apartado anterior" hidden>‹ p. 1</button>
       <output aria-live="polite">Cargando…</output>
       <button type="button" data-exams class="pdf-exams-toggle" aria-pressed="false" title="Preguntas de examen de este apartado" hidden>Examen<span data-exam-count></span></button>
+      <button type="button" data-outline-open class="pdf-outline-open" aria-expanded="false">Índice</button>
       <button type="button" data-search aria-label="Buscar en el PDF" title="Buscar en el PDF">⌕</button>
       <details class="pdf-menu"><summary aria-label="Opciones del PDF" title="Opciones del PDF">⋯</summary><div>
         <select data-outline aria-label="Índice del PDF" hidden><option value="">Índice</option></select>
@@ -77,6 +82,7 @@ class StudyPdf extends HTMLElement {
         <button type="button" data-section hidden>Apartado</button>
         <button type="button" data-overview hidden>Repaso</button>
         <button type="button" data-text-mode>Leer texto</button>
+        <button type="button" data-night aria-pressed="false">Lectura nocturna</button>
         <a class="pdf-download" data-download download aria-label="Descargar PDF" title="Descargar PDF">Descargar PDF</a>
         <button type="button" data-expand hidden>Ampliar visor</button>
       </div></details>
@@ -87,8 +93,9 @@ class StudyPdf extends HTMLElement {
         <button type="submit">Buscar</button>
         <button type="button" data-close-find>Cerrar</button>
       </form>
-      <div class="pdf-results"><p role="status"></p><select aria-label="Coincidencias del PDF" hidden></select></div>
+      <div class="pdf-results"><p role="status"></p><span class="pdf-find-nav"><button type="button" data-find-prev aria-label="Coincidencia anterior" disabled>‹</button><output data-find-count aria-live="polite"></output><button type="button" data-find-next aria-label="Coincidencia siguiente" disabled>›</button></span><select aria-label="Coincidencias del PDF" hidden></select></div>
     </section></div><div class="pdf-paper" tabindex="0" aria-label="Página del documento. Toca para mostrar los controles"><p>Cargando PDF…</p></div>
+    <aside class="pdf-outline" aria-label="Índice del PDF" hidden><header><strong>Índice</strong><button type="button" data-outline-close>Cerrar</button></header><nav></nav></aside>
     <div class="pdf-rail" role="scrollbar" aria-orientation="vertical" aria-label="Posición en el documento" tabindex="0" hidden>
       <span class="pdf-rail-thumb"></span><output class="pdf-rail-label" aria-hidden="true"></output></div>
     <aside class="pdf-exams" aria-label="Preguntas de examen de las últimas convocatorias" hidden></aside>`;
@@ -100,6 +107,28 @@ class StudyPdf extends HTMLElement {
     this.examButton = this.querySelector("[data-exams]");
     this.bindRail();
     this.examButton.onclick = () => this.toggleExams();
+    this.historyButton = this.querySelector("[data-history]");
+    this.historyButton.onclick = () => {
+      const destino = this.historyStack.pop();
+      if (!destino) return;
+      this.updateHistoryButton();
+      this.go(destino.page, destino.offset);
+    };
+    this.outlinePanel = this.querySelector(".pdf-outline");
+    this.outlineButton = this.querySelector("[data-outline-open]");
+    this.outlineButton.onclick = () => this.toggleOutline();
+    this.outlinePanel.querySelector("[data-outline-close]").onclick = () => this.toggleOutline(false);
+    const nightButton = this.querySelector("[data-night]");
+    let noche = false;
+    try { noche = localStorage.getItem("opofuente-pdf-noche-v1") === "1"; } catch { /* Solo esta sesión. */ }
+    const aplicarNoche = value => {
+      noche = value;
+      this.toggleAttribute("data-night", value);
+      nightButton.setAttribute("aria-pressed", String(value));
+      try { localStorage.setItem("opofuente-pdf-noche-v1", value ? "1" : "0"); } catch { /* Solo esta sesión. */ }
+    };
+    if (noche) aplicarNoche(true);
+    nightButton.onclick = () => { aplicarNoche(!noche); this.menu.open = false; };
     this.addEventListener("pdf-page", () => this.renderExams());
     this.input = this.querySelector("input");
     this.output = this.querySelector("output");
@@ -141,15 +170,23 @@ class StudyPdf extends HTMLElement {
       this.resizePages(alreadyFits ? 1 : full, anchor);
       this.menu.open = false;
     };
+    this.find.querySelector("[data-find-prev]").onclick = () => this.stepFind(-1);
+    this.find.querySelector("[data-find-next]").onclick = () => this.stepFind(1);
     this.find.querySelector("[data-close-find]").onclick = () => this.toggleSearch(false);
     this.find.querySelector("form").onsubmit = event => {
       event.preventDefault();
-      this.findPages(event.currentTarget.elements.term.value);
+      const term = event.currentTarget.elements.term.value;
+      if (term === this.findTerm && this.findMatches.length) this.stepFind(1);
+      else this.findPages(term);
     };
     this.find.querySelector("select").onchange = event => {
       if (!event.currentTarget.value) return;
       const [page, offset] = event.currentTarget.value.split(":").map(Number);
+      const idx = this.findMatches.findIndex(m => m.page === page && m.offset === offset);
+      if (idx >= 0) this.findIndex = idx;
+      this.pushHistory();
       this.go(page, offset);
+      this.updateFindNav();
     };
     this.onkeydown = event => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
@@ -160,6 +197,12 @@ class StudyPdf extends HTMLElement {
         event.preventDefault();
         event.stopPropagation();
         this.toggleSearch(false);
+      }
+      if (event.key === "Escape" && this.outlinePanel && !this.outlinePanel.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        this.toggleOutline(false);
+        this.outlineButton.focus();
       }
       if (event.key === "Escape" && this.menu.open) {
         event.stopPropagation();
@@ -410,10 +453,51 @@ class StudyPdf extends HTMLElement {
     } else if (this.document) this.renderText();
   }
 
+  pushHistory() {
+    (this.historyStack ??= []).push({ page: this.page, offset: this.offset });
+    if (this.historyStack.length > 20) this.historyStack.shift();
+    this.updateHistoryButton();
+  }
+
+  updateHistoryButton() {
+    if (!this.historyButton) return;
+    const destino = this.historyStack?.at(-1);
+    this.historyButton.hidden = !destino;
+    if (destino) this.historyButton.textContent = `‹ p. ${destino.page}`;
+  }
+
+  toggleOutline(open = this.outlinePanel.hidden) {
+    this.outlinePanel.hidden = !open;
+    this.outlineButton.setAttribute("aria-expanded", String(open));
+    if (open) this.outlinePanel.querySelector("[data-outline-close]")?.focus({ preventScroll: true });
+  }
+
+  updateFindNav() {
+    const prev = this.find.querySelector("[data-find-prev]");
+    const next = this.find.querySelector("[data-find-next]");
+    const count = this.find.querySelector("[data-find-count]");
+    const total = this.findMatches.length;
+    prev.disabled = next.disabled = !total;
+    count.textContent = total ? `${this.findIndex + 1} / ${total}` : "";
+  }
+
+  stepFind(direction) {
+    const matches = this.findMatches;
+    if (!matches.length) return;
+    this.findIndex = ((this.findIndex + direction) % matches.length + matches.length) % matches.length;
+    const match = matches[this.findIndex];
+    const select = this.find.querySelector("select");
+    select.value = `${match.page}:${match.offset}`;
+    this.pushHistory();
+    this.go(match.page, match.offset);
+    this.updateFindNav();
+  }
+
   async loadOutline() {
     const entries = await this.document.getOutline();
     if (!entries?.length || !this.isConnected) return;
     const destinations = [];
+    const panelEntries = [];
     const add = (items, depth) => {
       for (const item of items) {
         if (item.dest) {
@@ -421,12 +505,25 @@ class StudyPdf extends HTMLElement {
           option.value = destinations.push(item.dest) - 1;
           option.textContent = "— ".repeat(Math.min(depth, 2)) + item.title;
           this.outline.append(option);
+          panelEntries.push({ title: item.title, depth, dest: item.dest });
         }
         if (item.items?.length) add(item.items, depth + 1);
       }
     };
     add(entries, 0);
     this.outline.hidden = !destinations.length;
+    const nav = this.outlinePanel?.querySelector("nav");
+    if (nav) {
+      nav.replaceChildren(...panelEntries.map(entry => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = entry.title;
+        btn.style.paddingInlineStart = `${10 + Math.min(entry.depth, 3) * 14}px`;
+        btn.onclick = () => { this.toggleOutline(false); this.menu.open = false; this.goToDestination(entry.dest); };
+        return btn;
+      }));
+      if (this.outlineButton) this.outlineButton.hidden = !panelEntries.length;
+    }
     this.outline.onchange = async () => {
       if (this.outline.value === "") return;
       const selected = destinations[this.outline.value];
@@ -451,6 +548,7 @@ class StudyPdf extends HTMLElement {
       const y = name === "XYZ" ? top : name === "FitH" || name === "FitBH" ? leftOrTop : null;
       const offset = Number.isFinite(y)
         ? Math.max(0, Math.min(1, (page.view[3] - y) / (page.view[3] - page.view[1]))) : 0;
+      this.pushHistory();
       this.go(index + 1, offset);
       return true;
     } catch {
@@ -564,6 +662,10 @@ class StudyPdf extends HTMLElement {
     const results = this.find.querySelector("select");
     results.hidden = true;
     results.replaceChildren(new Option("Ir a una coincidencia", ""));
+    this.findTerm = value;
+    this.findMatches = [];
+    this.findIndex = -1;
+    this.updateFindNav();
     if (!this.document || query.length < 2) {
       output.textContent = this.document ? "Escribe dos caracteres como mínimo." : "El PDF todavía se está abriendo.";
       return;
@@ -582,11 +684,14 @@ class StudyPdf extends HTMLElement {
         const start = Math.max(0, searchKey(match.text).indexOf(query) - 24);
         const excerpt = (start ? "…" : "") + match.text.slice(start, start + 100);
         results.append(new Option(`p. ${number} · ${excerpt}`, `${number}:${match.offset}`));
+        this.findMatches.push({ page: number, offset: match.offset });
         results.hidden = false;
         found++;
       }
       output.textContent = found === 30 ? "Primeras 30 páginas con coincidencia." : found === 1
         ? "Una página con coincidencia." : found ? `${found} páginas con coincidencias.` : "Sin coincidencias en el texto del PDF.";
+      if (found) this.findIndex = 0;
+      this.updateFindNav();
     } catch {
       if (this.isConnected && revision === this.searchVersion) output.textContent = "No se pudo terminar la búsqueda.";
     }
@@ -605,6 +710,7 @@ class StudyPdf extends HTMLElement {
     this.next.disabled = !total || this.page >= total;
     this.less.disabled = !total || this.zoom <= (this.showText ? .8 : .3);
     this.more.disabled = !total || this.zoom >= 3;
+    this.updateHistoryButton();
     this.querySelector("[data-fit]").hidden = this.showText;
     this.querySelector("[data-text-mode]").textContent = this.showText ? "Ver página" : "Leer texto";
     if (total) {
