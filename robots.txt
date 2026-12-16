@@ -3,4 +3,4 @@ Allow: /
 Allow: /legal.html
 Disallow: /estudio-datos/
 
-Sitemap: https://erdeivih.github.io/opofuente-estudio/sitemap.xml
+Sitemap: https://davidperezvelasco.github.io/testario/sitemap.xml
