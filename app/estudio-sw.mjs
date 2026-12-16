@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v19";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v20";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const BASE = self.registration.scope;

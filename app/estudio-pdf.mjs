@@ -77,6 +77,7 @@ class StudyPdf extends HTMLElement {
         <button type="button" data-section hidden>Apartado</button>
         <button type="button" data-overview hidden>Repaso</button>
         <button type="button" data-text-mode>Leer texto</button>
+        <a class="pdf-download" data-download download aria-label="Descargar PDF" title="Descargar PDF">Descargar PDF</a>
         <button type="button" data-expand hidden>Ampliar visor</button>
       </div></details>
       <button type="button" data-close aria-label="Cerrar PDF" title="Cerrar PDF"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
@@ -110,6 +111,12 @@ class StudyPdf extends HTMLElement {
     this.find = this.querySelector(".pdf-find");
     this.menu = this.querySelector(".pdf-menu");
     this.toolbar = this.querySelector(".pdf-toolbar");
+    const download = this.querySelector("[data-download]");
+    if (download) {
+      const source = new URL(this.dataset.pdf, this.ownerDocument.baseURI);
+      source.hash = "";
+      download.href = source.href;
+    }
     this.dismissMenu = event => {
       if (!this.menu.open || event.composedPath().includes(this.menu)) return;
       this.menu.open = false;

@@ -657,3 +657,18 @@ El push grande se hizo en lotes de ~15 MB por cortes intermitentes de red/DNS.
   candidato nuevo adoptable. Informe `informes/publicacion/rag-opofuente-2.md`.
 - **Republicación:** privada y pública regeneradas; `verificar_web` 0/0;
   pytest 472+1 skipped, node 80/0, `probar_publicacion` 14/0.
+
+## 16-12-2026 (tarde, 3): descarga de PDF y caché de ediciones
+
+- **Descargar PDF:** el menú de opciones del visor incorpora el enlace
+  **Descargar PDF** (`download`, sin `#page`) apuntando al PDF servido en la
+  web; estilo en `estudio-extras.css`. Cada tema tiene además «Descargar tema»
+  en Temario → Más (empaqueta preguntas, teoría y PDFs para sin conexión) y
+  «Biblioteca sin conexión» en Más.
+- **Caché y temas:** `SHELL_CACHE` a `opofuente-estudio-shell-v20` (purga las
+  cachés v18/v19 y renueva el índice) y `loadLazy` reintenta una vez
+  refrescando `indice.json` sin caché si el índice cacheado apunta a un
+  fichero perezoso retirado en una edición posterior.
+- **Verificación:** `verificar_web` 0/0; en navegador local el enlace de
+  descarga aparece dentro del visor con la URL del PDF sin hash; tests node
+  55/55 en shell+tema.

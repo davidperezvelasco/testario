@@ -125,10 +125,23 @@ function loadLazy(field, fileField) {
   if (!file) { directory[field] = []; return Promise.resolve(directory[field]); }
   let pending = lazyPromises.get(field);
   if (!pending) {
-    pending = json(file).then(data => {
+    const cargar = nombre => json(nombre).then(data => {
       directory[field] = Array.isArray(data) ? data : [];
       if (field === "glossary") definitions = glossaryLookup(directory.glossary);
       return directory[field];
+    });
+    pending = cargar(file).catch(async error => {
+      // Un indice cacheado de una edicion anterior puede apuntar a un
+      // fichero perezoso ya retirado: se refresca el indice y se reintenta
+      // una vez con el nombre nuevo.
+      if (!studyOnline()) throw error;
+      const fresh = await json("indice.json", false);
+      if (fresh && typeof fresh === "object") {
+        Object.assign(directory, fresh);
+        const next = fresh[fileField];
+        if (next && next !== file) return cargar(next);
+      }
+      throw error;
     }).finally(() => lazyPromises.delete(field));
     lazyPromises.set(field, pending);
   }
