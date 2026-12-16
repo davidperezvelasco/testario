@@ -582,8 +582,14 @@ body[data-sesion="examen"] .option.selected::after,
   min-height: 44px; border: 1px solid var(--of-edge); border-radius: 10px;
   background: var(--of-sheet); color: var(--of-ink); font: 650 .95rem var(--of-ui);
 }
+.of study-pdf .pdf-controls a.pdf-download {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px;
+  border: 1px solid var(--of-edge); border-radius: 10px; background: var(--of-sheet);
+  color: var(--of-ink); font: 650 .95rem var(--of-ui); text-decoration: none; white-space: nowrap;
+}
 .of study-pdf .pdf-controls button { min-width: 44px; padding-inline: 10px; }
-.of study-pdf .pdf-controls button:hover:not(:disabled) { background: var(--of-soft); }
+.of study-pdf .pdf-controls button:hover:not(:disabled),
+.of study-pdf .pdf-controls a.pdf-download:hover { background: var(--of-soft); }
 .of study-pdf .pdf-controls button:disabled { opacity: .45; }
 .of study-pdf .pdf-controls output { color: var(--of-sub); font-variant-numeric: tabular-nums; }
 .of study-pdf .pdf-menu > summary {
