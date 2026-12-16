@@ -1,0 +1,20 @@
+{
+  "name": "Testario · Estudio y práctica de oposiciones",
+  "short_name": "Testario",
+  "description": "Estudio de oposiciones con temario, tests corregidos, simulacros, supuestos prácticos y repaso espaciado.",
+  "lang": "es",
+  "dir": "ltr",
+  "start_url": "./estudio.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#103f36",
+  "background_color": "#f5f6f1",
+  "categories": ["education"],
+  "icons": [
+    { "src": "estudio-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "estudio-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "estudio-icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "estudio-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

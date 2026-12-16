@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#103f36">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101c19">
+  <meta name="description" content="Testario: estudio de oposiciones con temario, tests corregidos, simulacros, supuestos prácticos y repaso espaciado. Funciona sin conexión en tu dispositivo.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Testario">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:title" content="Testario · Estudio">
+  <meta property="og:description" content="Temario, tests corregidos, simulacros y supuestos prácticos para preparar oposiciones. Tu progreso se guarda solo en tu dispositivo.">
+  <meta property="og:image" content="https://erdeivih.github.io/opofuente-estudio/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="canonical" href="https://erdeivih.github.io/opofuente-estudio/estudio.html">
+  <title>Testario · Estudio de oposiciones</title>
+  <link rel="icon" href="./estudio-icon-192.png">
+  <link rel="apple-touch-icon" href="./estudio-icon-192.png">
+  <link rel="manifest" href="./estudio.webmanifest">
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "name": "Testario",
+      "applicationCategory": "EducationalApplication",
+      "operatingSystem": "Web, Android",
+      "inLanguage": "es",
+      "description": "Estudio de oposiciones con temario, tests corregidos, simulacros, supuestos prácticos y repaso espaciado. Funciona sin conexión en tu dispositivo.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" }
+    }
+  </script>
+  <script>
+     
+    try {
+      var tema = localStorage.getItem("opofuente-tema-v1");
+      document.documentElement.dataset.theme = (tema === "dark" || tema === "auto") ? (tema === "dark" ? "dark" : "") : "light";
+      if (!document.documentElement.dataset.theme) document.documentElement.removeAttribute("data-theme");
+    } catch (e) { /* Sin almacenamiento: manda prefers-color-scheme. */ }
+  </script>
+  <link rel="stylesheet" href="./estudio.css">
+  <link rel="stylesheet" href="./estudio-tokens.css">
+  <link rel="stylesheet" href="./estudio-shell.css">
+  <link rel="stylesheet" href="./estudio-practica.css">
+  <link rel="stylesheet" href="./estudio-extras.css">
+  <script type="module" src="./estudio.mjs"></script>
+</head>
+<body class="of">
+  <a href="#principal" class="skip">Ir al contenido</a>
+  <header class="bar shell-bar">
+    <div class="frame split">
+      <a class="logo brand" href="./estudio.html" aria-label="Testario, inicio">
+        <svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#125346"/><path d="M10 20l3 9m4-15 5 15" stroke="white" fill="none" stroke-width="4.3" stroke-linecap="round"/><path d="m25 10 6 19" stroke="#d8f39c" stroke-width="4.3" stroke-linecap="round"/></svg>
+        <span>Testario</span>
+      </a>
+    </div>
+  </header>
+  <main id="principal" tabindex="-1">
+    <p role="status">Cargando el banco de estudio…</p>
+  </main>
+  <nav class="dock" id="primary-nav" aria-label="Navegación principal" inert>
+    <div class="frame">
+      <a class="nav-brand brand" href="./estudio.html" aria-label="Testario, inicio">
+        <svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#125346"/><path d="M10 20l3 9m4-15 5 15" stroke="white" fill="none" stroke-width="4.3" stroke-linecap="round"/><path d="m25 10 6 19" stroke="#d8f39c" stroke-width="4.3" stroke-linecap="round"/></svg>
+        <span>Testario</span>
+      </a>
+      <button type="button" class="navitem" data-view="home" aria-current="page">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10 12 3l9 7v11h-7v-7h-4v7H3z"/></svg>Inicio
+      </button>
+      <button type="button" class="navitem" data-view="guided">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q8 3 2 5v15q5-2 10 1 5-3 10-1V5q-6-2-10 1v15"/></svg>Temas
+      </button>
+      <button type="button" class="navitem" data-view="study">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5H5v16h14V5h-4M9 3h6v4H9zM8 14l3 3 5-6"/></svg>Tests
+      </button>
+      <button type="button" class="navitem" data-view="review">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2"/></svg>Repaso
+      </button>
+      <button type="button" class="navitem" id="mas-toggle" aria-haspopup="dialog" aria-expanded="false" aria-controls="mas-sheet">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11h.1v1H5zM12 11h.1v1H12zM19 11h.1v1H19z"/></svg>Más
+      </button>
+    </div>
+  </nav>
+  <div id="mas-sheet" class="mas-sheet" hidden>
+    <button type="button" class="mas-backdrop" data-mas-close tabindex="-1" aria-label="Cerrar el menú Más"></button>
+    <section class="mas-panel panel" role="dialog" aria-modal="true" aria-labelledby="mas-title">
+      <div class="mas-head">
+        <h2 id="mas-title">Más</h2>
+        <button type="button" class="symbol mas-x" id="mas-close" data-mas-close aria-label="Cerrar">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+      <nav aria-label="Secciones secundarias">
+        <div class="mas-group">
+          <h3 class="mas-group-title">Práctica</h3>
+          <button type="button" class="tile" data-view="cases">
+            <span class="symbol amber"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h14v12H7zM3 16V4h14"/></svg></span>
+            <span class="grow"><strong>Supuestos</strong><small>Desarrollo, Sistemas y Soporte CyL</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+          <button type="button" class="tile" data-view="exam">
+            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h14v12H7zM3 16V4h14M11 12h6m-6 4h3"/></svg></span>
+            <span class="grow"><strong>Simulacros</strong><small>Exámenes oficiales completos</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+        <div class="mas-group">
+          <h3 class="mas-group-title">Consulta</h3>
+          <button type="button" class="tile" data-view="library">
+            <span class="symbol blue"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6Q8 3 2 5v15q5-2 10 1 5-3 10-1V5q-6-2-10 1v15"/></svg></span>
+            <span class="grow"><strong>Temario en PDF</strong><small>PDF completos de cada tema</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+          <button type="button" class="tile" data-view="agenda">
+            <span class="symbol blue"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v16H4zM4 10h16M8 3v4m8-4v4"/></svg></span>
+            <span class="grow"><strong>Convocatorias</strong><small>Fechas y plazas</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+          <button type="button" class="tile" data-view="priorities">
+            <span class="symbol purple"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/></svg></span>
+            <span class="grow"><strong>Qué estudiar</strong><small>Prioridades según tu progreso</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+        <div class="mas-group">
+          <h3 class="mas-group-title">Mi estudio</h3>
+          <button type="button" class="tile" data-view="progress">
+            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20v-6m7 6V9m7 11V4"/></svg></span>
+            <span class="grow"><strong>Mi progreso</strong><small>Aciertos, fallos y tarjetas</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+          <button type="button" class="tile" data-view="downloads">
+            <span class="symbol amber"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M4 21h16"/></svg></span>
+            <span class="grow"><strong>Biblioteca sin conexión</strong><small>Material guardado para estudiar sin red</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+        <div class="mas-group">
+          <h3 class="mas-group-title">Información</h3>
+          <a class="tile" href="./legal.html#aviso-legal">
+            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18H6zM9 8h6m-6 4h6m-6 4h4"/></svg></span>
+            <span class="grow"><strong>Aviso legal</strong><small>Proyecto independiente y alcance del material</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </a>
+          <a class="tile" href="./legal.html#privacidad">
+            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/><path d="M9 12l2 2 4-4"/></svg></span>
+            <span class="grow"><strong>Privacidad</strong><small>Tus datos se quedan en tu dispositivo</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </a>
+          <a class="tile" href="./legal.html#creditos">
+            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v10m0 0 4-4m-4 4-4-4M5 20h14"/></svg></span>
+            <span class="grow"><strong>Créditos y licencias</strong><small>Fuentes, autoría y componentes</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </a>
+          <a class="tile" href="./legal.html#contacto">
+            <span class="symbol"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16v12H4zM4 7l8 6 8-6"/></svg></span>
+            <span class="grow"><strong>Contacto</strong><small>Canales de comunicación y avisos</small></span>
+            <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </a>
+        </div>
+      </nav>
+      <div class="mas-theme">
+        <p class="eyebrow">Ajustes</p>
+        <h3 class="tight">Tema</h3>
+        <div class="mas-theme-options" role="radiogroup" aria-label="Tema de la aplicación">
+          <label><input type="radio" name="of-theme" value="auto"> Automático</label>
+          <label><input type="radio" name="of-theme" value="light"> Claro</label>
+          <label><input type="radio" name="of-theme" value="dark"> Oscuro</label>
+        </div>
+        <p class="sub tight">Automático sigue el modo claro u oscuro del sistema.</p>
+      </div>
+    </section>
+  </div>
+  <footer class="legal-foot">
+    <nav aria-label="Información legal">
+      <a href="./legal.html#aviso-legal">Aviso legal</a>
+      <a href="./legal.html#privacidad">Privacidad</a>
+      <a href="./legal.html#creditos">Créditos y licencias</a>
+      <a href="./legal.html#contacto">Contacto</a>
+    </nav>
+  </footer>
+  <div id="notification" role="status" aria-live="polite"></div>
+  <noscript>
+    <section class="panel pad"><h1>Testario necesita JavaScript</h1>
+      <p>Esta aplicación de estudio carga el temario, los tests y tu progreso en el propio navegador. Activa JavaScript para usarla.</p>
+    </section>
+  </noscript>
+  <script>
+    if (location.protocol === "file:") {
+      const main = document.getElementById("principal");
+      main.innerHTML = '<section class="panel pad"><h1>Testario</h1><p>Abre Testario desde su dirección web para cargar el temario y guardar tu progreso.</p></section>';
+    }
+  </script>
+</body>
+</html>

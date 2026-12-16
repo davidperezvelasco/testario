@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Allow: /legal.html
+Disallow: /estudio-datos/
+
+Sitemap: https://erdeivih.github.io/opofuente-estudio/sitemap.xml
