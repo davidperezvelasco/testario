@@ -145,63 +145,63 @@
 }
 .of #clock.elapsed.urgent { background: var(--of-pink); color: var(--of-red); border-color: var(--of-red); }
 body[data-sesion="examen"] .session-actions,
-.of .question-workspace:has(#clock) .session-actions {
+body[data-sesion="examen"] .session-actions {
   background: var(--of-sheet); border-top-color: var(--of-edge); z-index: 3;
 }
 body[data-sesion="examen"] .session-actions .button,
-.of .question-workspace:has(#clock) .session-actions .button {
+body[data-sesion="examen"] .session-actions .button {
   min-height: 48px; padding: 10px 18px; border: 1px solid transparent; border-radius: var(--of-r);
   background: var(--of-soft); color: var(--of-brand); font: 650 1rem/1.3 var(--of-ui);
 }
 body[data-sesion="examen"] .session-actions .button.primary,
-.of .question-workspace:has(#clock) .session-actions .button.primary {
+body[data-sesion="examen"] .session-actions .button.primary {
   background: var(--of-brand); color: var(--of-onbrand);
 }
 body[data-sesion="examen"] .session-actions .button.quiet,
 body[data-sesion="examen"] .session-actions .quiet,
-.of .question-workspace:has(#clock) .session-actions .button.quiet,
-.of .question-workspace:has(#clock) .session-actions .quiet { background: transparent; }
+body[data-sesion="examen"] .session-actions .button.quiet,
+body[data-sesion="examen"] .session-actions .quiet { background: transparent; }
 body[data-sesion="examen"] .session-hints,
-.of .question-workspace:has(#clock) .session-hints { color: var(--of-sub); }
+body[data-sesion="examen"] .session-hints { color: var(--of-sub); }
 
 body[data-sesion="examen"] .session-hints kbd,
-.of .question-workspace:has(#clock) .session-hints kbd {
+body[data-sesion="examen"] .session-hints kbd {
   background: var(--of-bg); border: 1px solid var(--of-edge); border-radius: 6px; padding: 1px 6px;
   font: 650 .8rem var(--of-ui); color: var(--of-ink);
 }
 
 @media (hover: none) {
   body[data-sesion="examen"] .session-hints,
-  .of .question-workspace:has(#clock) .session-hints { display: none; }
+  body[data-sesion="examen"] .session-hints { display: none; }
 }
 /* Pregunta del examen: fondo neutro con tokens; la elegida se reconoce
    sin depender del color (anillo doble, letra llena y marca ✓). */
 body[data-sesion="examen"] .question-panel,
 body[data-sesion="examen"] .insight,
-.of .question-workspace:has(#clock) .question-panel,
-.of .question-workspace:has(#clock) .insight {
+body[data-sesion="examen"] .question-panel,
+body[data-sesion="examen"] .insight {
   background: var(--of-sheet); color: var(--of-ink); border-color: var(--of-edge);
 }
 body[data-sesion="examen"] .option,
-.of .question-workspace:has(#clock) .option {
+body[data-sesion="examen"] .option {
   position: relative; display: flex; align-items: flex-start; gap: 12px; width: 100%; text-align: left;
   background: var(--of-sheet); color: var(--of-ink); border-color: var(--of-edge);
 }
 body[data-sesion="examen"] .option .letter,
-.of .question-workspace:has(#clock) .option .letter {
+body[data-sesion="examen"] .option .letter {
   display: grid; place-items: center; flex: none; width: 36px; height: 36px;
   
   margin-top: calc((1.45 * 1.1rem - 36px) / 2);
   border-radius: 50%; background: var(--of-bg); color: var(--of-sub);
 }
 body[data-sesion="examen"] .option.selected,
-.of .question-workspace:has(#clock) .option.selected {
+body[data-sesion="examen"] .option.selected {
   border-color: var(--of-brand); box-shadow: inset 0 0 0 2px var(--of-brand); font-weight: 650;
 }
 body[data-sesion="examen"] .option.selected .letter,
-.of .question-workspace:has(#clock) .option.selected .letter { background: var(--of-brand); color: var(--of-onbrand); }
+body[data-sesion="examen"] .option.selected .letter { background: var(--of-brand); color: var(--of-onbrand); }
 body[data-sesion="examen"] .option.selected::after,
-.of .question-workspace:has(#clock) .option.selected::after {
+body[data-sesion="examen"] .option.selected::after {
   content: ""; position: absolute; inset-inline-end: 12px; top: 50%; translate: 0 -50%;
   width: 18px; height: 18px; background: var(--of-brand);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 4 4L19 6'/%3E%3C/svg%3E") center / contain no-repeat;
@@ -209,7 +209,7 @@ body[data-sesion="examen"] .option.selected::after,
 }
 /* La hoja queda en flujo y con scroll propio: ningún número tapa el
    reloj ni la barra de entrega (fija, por encima con z-index 3). */
-.of .question-workspace:has(#clock) .insight { position: relative; z-index: 1; }
+body[data-sesion="examen"] .insight { position: relative; z-index: 1; }
 .of .number-grid {
   display: flex; flex-wrap: wrap; gap: 8px; margin-top: var(--of-s3);
   
@@ -283,9 +283,9 @@ body[data-sesion="examen"] .option.selected::after,
 
 @media (max-width: 899px) {
   body[data-sesion="examen"] .session-grid,
-  .of .question-workspace:has(#clock) .session-grid { grid-template-columns: minmax(0, 1fr); }
+  body[data-sesion="examen"] .session-grid { grid-template-columns: minmax(0, 1fr); }
   body[data-sesion="examen"] .session-grid > aside.insight,
-  .of .question-workspace:has(#clock) .session-grid > aside.insight {
+  body[data-sesion="examen"] .session-grid > aside.insight {
     order: -1; padding-block: var(--of-s2);
   }
 }

@@ -869,17 +869,28 @@ function studySetup() {
     const seenBlocks = data.get("queue") === "new"
       ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
         .filter(block => directory.blocks.some(entry => entry.id === block)))].sort() : [];
-    return `${(wanted ?? directory.blocks.map(block => block.id)).slice().sort().join(",")}|${seenBlocks.join(",")}`;
+    return `${(wanted ?? directory.blocks.map(block => block.id)).slice().sort().join(",")}|${seenBlocks.join(",")}|${data.get("topic") ?? ""}`;
   };
   const topicPackRows = async data => {
     const topicId = data.get("topic");
-    if (!topicId || data.get("block") || data.get("tag")) return null;
+    if (!topicId) return null;
+    try { await ensureLazy(["downloads"]); } catch { /* Sin red: vale la copia guardada. */ }
     const pdf = pdfTopicFor(topicId);
     const pack = pdf && (savedDownloads.get(`tema-${pdf.id}`) ??
       directory.downloads?.find(item => item.id === `tema-${pdf.id}`));
     if (!pack) return null;
     return packRows(await json(pack.file));
   };
+  const eligeBloquePreset = count => {
+    const opciones = [...block.options].map(opt => opt.value).filter(Boolean);
+    if (!opciones.length) return "";
+    const porBloque = new Map();
+    for (const [b, , , , , n] of directory.studyIndex ?? []) porBloque.set(b, (porBloque.get(b) ?? 0) + (n ?? 0));
+    const validos = opciones.filter(id => (porBloque.get(id) ?? 0) >= count);
+    const lista = validos.length ? validos : opciones;
+    return lista[Math.floor(Math.random() * lista.length)];
+  };
+
   const cargarBanco = () => {
     const data = new FormData(form);
     const key = wantedKeyFor(data);
@@ -911,14 +922,26 @@ function studySetup() {
       if (preset === "due" && ![...cards.values()].some(card => progress.isDue(card))) {
         return notify("No tienes repaso pendiente. Cuando falles o marques una duda, aparecerá aquí.");
       }
+      const resumen = btn.querySelector("small");
+      const textoOriginal = resumen?.textContent;
+      if (resumen) resumen.textContent = "Cargando preguntas…";
+      btn.setAttribute("aria-busy", "true");
+      btn.disabled = true;
+      setTimeout(() => { if (btn.isConnected) { btn.disabled = false; btn.removeAttribute("aria-busy"); if (resumen && textoOriginal) resumen.textContent = textoOriginal; } }, 2500);
       if (preset === "quick") { queue.value = "new"; size.value = "15"; order.value = "recent"; presentation.value = "test"; }
       if (preset === "official") { queue.value = "all"; size.value = "30"; order.value = "official"; presentation.value = "test"; }
       if (preset === "due") { queue.value = "due"; size.value = "continua"; presentation.value = "test"; }
       updateFilters();
+      // Si no hay tema ni bloque elegidos, carga un solo bloque (en vez de b1-b4).
+      if (!topic.value && !block.value) {
+        const elegido = eligeBloquePreset(preset === "official" ? 30 : 15);
+        if (elegido) block.value = elegido;
+      }
       studyFilters = new FormData(form);
       form.requestSubmit();
     };
   });
+  ensureLazy(["downloads"]).then(() => { if (form.isConnected) updateFilters(); }).catch(() => {});
   if (get("study-printable")) get("study-printable").onclick = async () => {
     const data = new FormData(form);
     try {
@@ -1318,11 +1341,17 @@ const caseContextAction = (state, q) => state.context || q.context
 async function prepareCase(id, pack = undefined) {
   try { await loadGlossary(); } catch { /* Sin glosario: la guía no muestra términos. */ }
   pack ??= savedDownloads.get(`caso-${id}`);
+  let catalogoPack = null;
+  if (!pack) {
+    try { await ensureLazy(["downloads"]); } catch { /* Offline: queda la copia guardada. */ }
+    catalogoPack = directory.downloads?.find(item => item.id === `caso-${id}`) ?? null;
+  }
+  const fuentePack = pack ?? catalogoPack;
   const version = ++launchVersion;
   try {
-    const [data, draft] = await Promise.all([pack ? json(pack.file) : json(directory.caseFile), progress.caseDraft(id)]);
+    const [data, draft] = await Promise.all([fuentePack ? json(fuentePack.file) : json(directory.caseFile), progress.caseDraft(id)]);
     if (version !== launchVersion || activeView !== "cases") return;
-    const found = pack ? data.case : data.find(c => c.id === id);
+    const found = fuentePack ? data.case : data.find(c => c.id === id);
     if (!found) throw Error("El caso no está disponible en esta edición.");
     const guide = found.guide;
     const caseReturn = pack ? "downloads" : "cases";
@@ -1415,12 +1444,18 @@ async function prepareCase(id, pack = undefined) {
 async function openPractice(id, pack = undefined) {
   try { await loadGlossary(); } catch { /* Sin glosario: no se muestran términos. */ }
   pack ??= savedDownloads.get(`escrito-${id}`);
+  let catalogoPack = null;
+  if (!pack) {
+    try { await ensureLazy(["downloads"]); } catch { /* Offline: queda la copia guardada. */ }
+    catalogoPack = directory.downloads?.find(item => item.id === `escrito-${id}`) ?? null;
+  }
+  const fuentePack = pack ?? catalogoPack;
   const version = ++launchVersion;
   let found;
   try {
-    const data = await json(pack?.file || directory.openFile);
+    const data = await json(fuentePack?.file || directory.openFile);
     if (version !== launchVersion || activeView !== "cases") return;
-    found = pack ? data.written : data.find(item => item.id === id);
+    found = fuentePack ? data.written : data.find(item => item.id === id);
     if (!found) throw Error("El supuesto escrito no está disponible en esta edición.");
   } catch (error) {
     if (version === launchVersion && activeView === "cases") notify(error.message);
@@ -1485,13 +1520,24 @@ async function openPractice(id, pack = undefined) {
   if (get("answer-pdf")) bindQuestionPdf({ t: topic.id, e: "" });
   const rubricProgress = get("rubric-progress");
   if (rubricProgress) {
+    const casillas = [...main.querySelectorAll("[data-rubric-points]")];
+    const claveRubrica = `opofuente-rubrica-${id}`;
+    try {
+      const guardadas = JSON.parse(localStorage.getItem(claveRubrica) || "[]");
+      if (Array.isArray(guardadas)) guardadas.forEach(i => { if (casillas[i]) casillas[i].checked = true; });
+    } catch { /* Sin almacenamiento: solo esta sesión. */ }
     const actualizaRubrica = () => {
-      const casillas = [...main.querySelectorAll("[data-rubric-points]")];
       const marcadas = casillas.filter(c => c.checked);
       const puntos = marcadas.reduce((sum, c) => sum + (Number(c.dataset.rubricPoints) || 0), 0);
       rubricProgress.textContent = `${marcadas.length} de ${casillas.length} criterios autoevaluados · Estimación: ${puntos} ptos`;
     };
-    main.querySelectorAll("[data-rubric-points]").forEach(c => c.onchange = actualizaRubrica);
+    actualizaRubrica();
+    casillas.forEach(c => {
+      c.onchange = () => {
+        try { localStorage.setItem(claveRubrica, JSON.stringify(casillas.flatMap((casilla, i) => casilla.checked ? [i] : []))); } catch { /* Sin almacenamiento. */ }
+        actualizaRubrica();
+      };
+    });
   }
   const blockPicker = get("practice-block");
   if (blockPicker) blockPicker.onchange = () => {
@@ -2857,7 +2903,7 @@ function renderSession(focus = true, afterAnswer = false) {
   const salirEstudio = s.mode === "cases" ? button("Salir del supuesto", "exit-case", "quiet")
     : `<button type="button" class="session-exit" id="exit-session">Salir</button>`;
   const correctionMore = !exam && reveal ? `<details class="session-more correction-more" id="correction-more">
-      <summary aria-label="Más acciones de la corrección"><span aria-hidden="true">?</span><span class="sr-only">Más acciones de la corrección</span></summary>
+      <summary aria-label="Más acciones de la corrección"><span aria-hidden="true">⋯</span><span class="sr-only">Más acciones de la corrección</span></summary>
       <div class="session-more-list">
         ${s.index ? salirEstudio : ""}
         ${s.continuous ? button("Cerrar práctica", "end-practice", "quiet") : ""}
@@ -3347,38 +3393,50 @@ function resultQuestion(index) {
       <aside class="insight" aria-label="Explicación">${answerBody(q, choice, false, result.context)}</aside>
     </div>
     <div class="session-actions session-actions-compact">
-      ${button("Resultado", "summary-result")}${index ? button("‹ Anterior", "previous-result") : ""}${caseContextAction(result, q)}${questionPdfAction(q)}
-      <details class="session-more" id="result-more"><summary aria-label="Más acciones"><span aria-hidden="true">?</span><span class="sr-only">Más acciones</span></summary>
-      <div class="session-more-list">${button("Copiar incidencia", "copy-incident", "quiet")}</div></details>
-      ${index + 1 < result.questions.length ? button("Siguiente", "next-result", "primary") : ""}
+      ${index ? button("‹ Anterior", "previous-result") : ""}
+      <details class="session-more" id="result-more"><summary aria-label="Más acciones"><span aria-hidden="true">⋯</span><span class="sr-only">Más acciones</span></summary>
+      <div class="session-more-list">
+        <button type="button" class="button quiet" data-result-summary>Resultado</button>
+        ${caseContextAction(result, q)}
+        ${button("Copiar incidencia", "copy-incident", "quiet")}
+      </div></details>
+      ${questionPdfAction(q)}
+      ${index + 1 < result.questions.length ? button("Siguiente", "next-result", "primary") : button("Resultado", "summary-result", "primary")}
     </div>`);
   attachTheory(q);
   bindMarkers(q);
   bindCaseContext(result, q);
   bindQuestionPdf(q);
   revealCorrectionDetails();
-  get("summary-result").onclick = showResult;
+  main.querySelectorAll("[data-result-summary]").forEach(btn => btn.onclick = showResult);
+  if (get("summary-result")) get("summary-result").onclick = showResult;
   get("copy-incident").onclick = () => incidentDialog(q);
   if (get("previous-result")) get("previous-result").onclick = () => resultQuestion(index - 1);
   if (get("next-result")) get("next-result").onclick = () => resultQuestion(index + 1);
 }
 
 function printableView(rows, title, onBack) {
-  const usable = (rows ?? []).filter(q => Array.isArray(q.o) && q.o.length);
-  if (!usable.length) {
+  const todos = (rows ?? []).filter(q => Array.isArray(q.o) && q.o.length);
+  if (!todos.length) {
     notify("No hay preguntas para imprimir en esta selección.");
     return;
   }
+  const MAX_PRINT = 100;
+  const usable = todos.slice(0, MAX_PRINT);
+  const recortado = todos.length > MAX_PRINT;
   setSesion(null);
   const questions = usable.map((q, i) => `<li>
+    ${q.context ? `<div class="print-context reading">${readingText(q.context)}</div>` : ""}
     <p class="print-question">${esc(q.e)}</p>
+    ${q.code ? `<pre class="reading-code" tabindex="0"><code>${esc(q.code)}</code></pre>` : ""}
     <ol class="print-options" type="A">${q.o.map(opt => `<li>${esc(opt)}</li>`).join("")}</ol>
   </li>`).join("");
   const sheet = usable.map((_, i) => `<tr><th>${i + 1}</th>${["A", "B", "C", "D"].map(letter => `<td>[ ] ${letter}</td>`).join("")}</tr>`).join("");
   const keys = usable.map((q, i) => `<span>${i + 1}. ${Number.isInteger(q.c) ? "ABCD"[q.c] : "—"}</span>`).join(" ");
-  setMain("printable", heading(title, "Vista imprimible: preguntas, hoja de respuestas y claves en páginas separadas.") + `<div class="of-extras"><div class="printable">
+  setMain("printable", heading(title, `Vista imprimible: ${usable.length} preguntas${recortado ? ` (de ${todos.length}; límite ${MAX_PRINT} por hoja)` : ""}, hoja de respuestas y claves en páginas separadas.`) + `<div class="of-extras"><div class="printable">
     <div class="actions print-actions"><button type="button" class="button primary" id="print-now">Imprimir</button>
       <button type="button" class="button quiet" id="print-back">Volver</button></div>
+    ${recortado ? `<p class="muted">La selección tiene ${todos.length} preguntas; se imprimen las primeras ${MAX_PRINT}. Acota el tema o el bloque para una hoja más corta.</p>` : ""}
     <ol class="print-questions">${questions}</ol>
     <section class="print-sheet"><h2>Hoja de respuestas</h2>
       <table><thead><tr><th>N.º</th><th>A</th><th>B</th><th>C</th><th>D</th></tr></thead><tbody>${sheet}</tbody></table>
@@ -3635,8 +3693,17 @@ function downloadsView() {
     showCatalog.setAttribute("aria-pressed", String(!saved));
     showSaved.setAttribute("aria-pressed", String(saved));
     const total = [...downloadAssets([...savedDownloads.values()]).values()].reduce((sum, size) => sum + size, 0);
-    storage.hidden = !total;
-    storage.textContent = total ? `${megabytes(total)} guardados` : "";
+    const guardado = total ? `${megabytes(total)} guardados` : "";
+    storage.hidden = !guardado;
+    storage.textContent = guardado;
+    if (navigator.storage?.estimate) {
+      navigator.storage.estimate().then(({ usage = 0, quota = 0 } = {}) => {
+        if (!storage.isConnected || !quota) return;
+        const libre = Math.max(0, quota - usage);
+        storage.textContent = [guardado, `${megabytes(libre)} libres en este dispositivo`].filter(Boolean).join(" · ");
+        storage.hidden = false;
+      }).catch(() => {});
+    }
     get("download-tabs").querySelectorAll("[data-download-tab]").forEach(button => {
       button.setAttribute("aria-pressed", String(button.dataset.downloadTab === tab));
     });
