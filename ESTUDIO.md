@@ -361,7 +361,7 @@ abrir la app, solo con Wi-Fi sin coste y como máximo una vez cada cinco minutos
 el manifiesto JSON de esa URL con la verificación TLS normal del sistema (sin verificadores
 propios ni redirecciones). El manifiesto es
 `{"version": "...", "zipUrl": "https://…", "sha256": "<64 hex>", "size": 123}`. Límites:
-manifiesto de 64 KiB, biblioteca de 320 MB máximo, descarga por bloques con huella SHA-256
+manifiesto de 64 KiB, biblioteca de 640 MB máximo, descarga por bloques con huella SHA-256
 y tamaño comprobados, ZIP válido con `estudio-datos/indice.json`, guardado atómico tras
 comprobarlo y hasta tres intentos con espera de 1 y 2 segundos. La edición empotrada sigue
 sirviendo hasta que la nueva está verificada. Sin URL no hay red. Pendiente de decidir:

@@ -749,3 +749,34 @@ terminó y verificó: `informes/publicacion/ember-neon-implementacion-2026-12-16
   hoja de Tests con filtros y acierto/fallo, Resultados con desglose y hoja,
   imprimible, práctica de 10 desde Temas, supuesto con cronómetro (39:59) y
   salto manual 1/20, sin errores de consola ni respuestas 404.
+
+## 17-12-2026: segunda revisión de Neon y mitigación de riesgos
+
+Neon releyó el código tras la ronda anterior (`informes/publicacion/neon-revision-2-2026-12-16.md`)
+y el coordinador aplicó todo lo que señaló:
+
+- **Pack del tema en Tests:** `topicPackRows()` carga `downloadsFile` perezoso con
+  `ensureLazy(["downloads"])` (y `#study-pack` aparece al cargar); ya no descarga
+  el bloque entero al elegir tema. Los presets sin filtro eligen un solo bloque
+  (no b1-b4 ~30 MB) y muestran «Cargando preguntas…».
+- **Cronómetro en Supuestos:** las reglas CSS de examen dejan de depender de
+  `.question-workspace:has(#clock)` y se acotan a `body[data-sesion="examen"]`;
+  en móvil la explicación ya no sube por encima de la pregunta.
+- **Acciones de corrección/resultados:** menús con `⋯`; la barra de Resultados
+  queda en 4 controles (Anterior, menú con Resultado/Enunciado/Copiar, PDF,
+  Siguiente/Resultado).
+- **Repaso activo:** la cabecera `th.decision` sigue visible y la celda oculta
+  muestra un velo/borrón con «Tocar para ver» que se aclara al revelar.
+- **Vista imprimible:** incluye contexto/figuras (Markdown) y `code`; tope de
+  100 preguntas con aviso.
+- **Rúbrica escrita:** los checkboxes se guardan en `localStorage`
+  (`opofuente-rubrica-<id>`) y se restauran al volver.
+- **PWA/Descargas/OTA:** SW v24 mapea `/` → `estudio.html` y `/legal` →
+  `legal.html`; Descargas muestra espacio libre con `navigator.storage.estimate()`;
+  `MAX_LIBRARY` de la APK pública sube de 320 a 640 MiB.
+- **Tráfico/memoria:** abrir un supuesto test o escrito usa su pack pequeño
+  (`descarga-caso-*`/`descarga-escrito-*`, ~25-45 KB) en vez de `casos-*.json`
+  (4,3 MB) o `practica-abierta-*.json`; verificado en navegador.
+- **Verificación:** `verificar_web` 864/319,5 MB 0/0; pytest 472 + 1 skipped;
+  node 80/0; navegador local sin errores (pack de tema, presets, caso/escrito
+  por pack, cronómetro móvil con `order` 0).

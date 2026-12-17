@@ -281,8 +281,16 @@
 .gt .gt-repaso-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--of-s3); margin-top: var(--of-s4) }
 .gt .gt-repaso-controls label { display: inline-flex; align-items: center; gap: 8px; min-height: 48px; font-weight: 650; cursor: pointer }
 .gt .gt-repaso-controls input[type="checkbox"] { width: 20px; height: 20px; min-width: 20px; min-height: 20px; accent-color: var(--of-brand) }
-.gt table.gt-repaso-activo td.decision, .gt table.gt-repaso-activo th.decision { visibility: hidden }
-.gt table.gt-repaso-activo tr.revealed td.decision { visibility: visible }
+.gt table.gt-repaso-activo th.decision { visibility: visible }
+.gt table.gt-repaso-activo tr:not(.revealed) td.decision {
+  position: relative; cursor: pointer; color: transparent; text-shadow: 0 0 7px var(--of-sub);
+  background: var(--of-soft);
+}
+.gt table.gt-repaso-activo tr:not(.revealed) td.decision::after {
+  content: "Tocar para ver"; position: absolute; inset: 0; display: grid; place-items: center;
+  color: var(--of-sub); text-shadow: none; font: 700 .78rem/1.2 var(--of-ui); letter-spacing: .02em;
+}
+.gt table.gt-repaso-activo tr.revealed td.decision { color: inherit; text-shadow: none; background: inherit; }
 .gt table.gt-repaso-activo tbody tr { cursor: pointer }
 .gt .gt-repaso-meta { margin-top: var(--of-s2); color: var(--of-sub); font-weight: 650 }
 .gt .gt-preguntas-pills { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: var(--of-s2); margin-top: var(--of-s3) }

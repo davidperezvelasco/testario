@@ -46,7 +46,7 @@ test("extras U4 E: simulacro en curso con tokens, hoja y selección sin solo col
   // P0: la sesión de examen se acota por la señal del contrato y por el reloj;
   // «Siguiente» deja de caer al CSS antiguo (1,71:1) y usa el par de tokens.
   assert.match(css, /body\[data-sesion="examen"\] \.session-actions/);
-  assert.match(css, /\.question-workspace:has\(#clock\) \.session-actions \.button\.primary/);
+  assert.match(css, /body\[data-sesion="examen"\] \.session-actions \.button\.primary/);
   assert.match(css, /\.button\.primary \{[^}]*background: var\(--of-brand\); color: var\(--of-onbrand\)/);
   assert.match(css, /#clock\.elapsed\.urgent/);
   // La elegida se reconoce sin color: anillo doble, letra llena y marca.
@@ -164,7 +164,7 @@ test("U9 archivo de Simulacros: buscador visible al entrar y tarjeta oculta sin 
   assert.match(css, /\.exam-archive > summary::after \{[^}]*content: "›"/);
   assert.match(css, /\.exam-archive\[open\] > summary::after \{ transform: rotate\(90deg\) \}/);
   // Letra del examen alineada con la primera línea de la opción (36 px).
-  assert.match(css, /\.question-workspace:has\(#clock\) \.option \.letter \{[^}]*margin-top: calc\(\(1\.45 \* 1\.1rem - 36px\) \/ 2\);/);
+  assert.match(css, /body\[data-sesion="examen"\] \.option \.letter \{[^}]*margin-top: calc\(\(1\.45 \* 1\.1rem - 36px\) \/ 2\);/);
 });
 
 test("extras U4 E: supuestos a una columna en tablet y secundarias P2", async () => {

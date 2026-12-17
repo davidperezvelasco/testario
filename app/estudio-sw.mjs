@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v23";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v24";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const BASE = self.registration.scope;
@@ -74,7 +74,11 @@ self.addEventListener("fetch", event => {
   const { request } = event;
   const target = new URL(request.url);
   if (request.method !== "GET" || target.origin !== self.location.origin) return;
-  const relative = request.url.startsWith(BASE) ? target.pathname.slice(new URL(BASE).pathname.length) : "";
+  let relative = request.url.startsWith(BASE) ? target.pathname.slice(new URL(BASE).pathname.length) : "";
+  // En Cloudflare Pages/otros hosting la raíz y /legal sirven las páginas
+  // sin extensión: se mapean a sus ficheros reales del armazón.
+  if (relative === "") relative = "estudio.html";
+  else if (relative === "legal") relative = "legal.html";
   if (relative === MANIFEST) {
     event.respondWith(fresh(request, event));
     return;

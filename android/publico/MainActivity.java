@@ -56,7 +56,7 @@ public final class MainActivity extends Activity {
     private static final String INDEX = "estudio-datos/indice.json";
     private static final String STATUS = "conexion-tablet.json";
     private static final long MAX_MANIFEST = 65536L;
-    private static final long MAX_LIBRARY = 320L << 20;
+    private static final long MAX_LIBRARY = 640L << 20;
     private static final Map<String, String> NO_CACHE = Collections.singletonMap("Cache-Control", "no-store");
     private static final AtomicBoolean UPDATING = new AtomicBoolean();
     private WebView web;
