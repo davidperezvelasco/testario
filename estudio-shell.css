@@ -7,7 +7,7 @@
    izquierdo de un <main> de 1320 px. */
 .of main > .heading,
 .of .pr-setup, .of .pr-review, .of .pr-result,
-.of .result-panel { width: min(100%, var(--of-width)); margin-inline: auto; }
+.of .result-panel { width: min(100%, var(--of-stage)); margin-inline: auto; }
 
 /* Cabecera (prototipos: .bar con logo y «Mi progreso») */
 .of .shell-bar .brand { color: var(--of-ink); }
@@ -108,7 +108,7 @@ body.of[data-sesion] .page { padding-bottom: calc(24px + env(safe-area-inset-bot
 @media (min-width: 1060px) {
   .of .mas-panel { left: 50%; right: auto; bottom: 24px; width: min(560px, 92vw); transform: translateX(-50%); border-radius: var(--of-card); }
 }
-.of .legal-foot { width: min(100%, var(--of-width)); margin: var(--of-s8) auto 0; padding: var(--of-s4) var(--of-gutter) calc(var(--of-s8) + var(--of-nav)); }
+.of .legal-foot { width: min(100%, var(--of-stage)); margin: var(--of-s8) auto 0; padding: var(--of-s4) var(--of-gutter) calc(var(--of-s8) + var(--of-nav)); }
 .of .legal-foot nav { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--of-s2) var(--of-s4); padding-top: var(--of-s4); border-top: 1px solid var(--of-edge); }
 .of .legal-foot a { color: var(--of-sub); font: 600 .84rem/1.4 var(--of-ui); }
 .of .legal-foot a:hover { color: var(--of-brand); text-decoration: underline; }
@@ -122,7 +122,15 @@ body.of[data-sesion] .legal-foot { display: none; }
 }
 
 /* Inicio: tiles como <button> y contenedor de 800 px (como .page) */
-.of .of-home { width: min(100%, var(--of-width)); margin-inline: auto; }
+.of .of-home { width: min(100%, var(--of-stage)); margin-inline: auto; }
+@media (min-width: 1060px) {
+  .of .of-home { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .of .of-home > .split { grid-column: 1 / -1; }
+  .of .of-home > .feature { grid-column: 1; grid-row: 2 / span 2; align-self: stretch; }
+  .of .of-home > .home-start { grid-column: 2; grid-row: 2; }
+  .of .of-home > .panel.tight:not(.home-start) { grid-column: 2; grid-row: 3; }
+  .of .of-home > .home-trust { grid-column: 1 / -1; }
+}
 .of .of-home button.tile { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
 .of .of-home button.label { border: 0; min-height: 44px; cursor: pointer; }
 /* Selector de oposición en Inicio: pastilla con el chevron nativo del
@@ -138,7 +146,7 @@ body.of[data-sesion] .legal-foot { display: none; }
 .of .of-home .feature .action { border: 0; }
 
 
-.of .guided { max-width: var(--of-width); margin-inline: auto; }
+.of .guided { max-width: var(--of-stage); margin-inline: auto; }
 .of .guided .guided-catalog-head h1 { margin-bottom: var(--of-s2); }
 .of .guided .guided-catalog-head p { color: var(--of-sub); }
 .of .guided .guided-catalog-head .button {

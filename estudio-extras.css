@@ -1,6 +1,6 @@
 
 
-.of .of-extras { width: min(100%, var(--of-width)); margin-inline: auto; display: grid; gap: var(--of-s4); align-content: start; }
+.of .of-extras { width: min(100%, var(--of-stage)); margin-inline: auto; display: grid; gap: var(--of-s4); align-content: start; }
 .of .of-extras > * { min-width: 0; }
 .of .of-extras .heading { margin-bottom: var(--of-s2); }
 .of .of-extras .heading p { color: var(--of-sub); font-size: 1.02rem; }
@@ -757,3 +757,18 @@ body[data-sesion="examen"] .insight { position: relative; z-index: 1; }
 
 
 
+
+/* Ronda 18-12: visor PDF de escritorio con barra fija, zoom visible e índice acoplado */
+.of study-pdf .pdf-zoom-main { display: none; align-items: center; gap: 4px; }
+.of study-pdf .pdf-zoom-main button { min-width: 40px; }
+.of study-pdf .pdf-zoom-main output { min-width: 46px; text-align: center; font: 650 .86rem var(--of-ui); color: var(--of-sub); font-variant-numeric: tabular-nums; }
+@media (min-width: 1060px) {
+  .of study-pdf .pdf-zoom-main { display: inline-flex; }
+  .of study-pdf .pdf-toolbar { position: relative; z-index: 5; }
+  .of study-pdf .pdf-outline {
+    position: absolute; left: 0; top: 56px; bottom: 0; right: auto; width: 260px; max-height: none;
+    border-radius: 0; border-left: 0; border-top: 0; border-bottom: 0; box-shadow: none; overflow-y: auto;
+  }
+  .of study-pdf:has(.pdf-outline:not([hidden])) .pdf-paper { margin-left: 260px; }
+  .of study-pdf:has(.pdf-outline:not([hidden])) .pdf-rail { margin-left: 0; }
+}

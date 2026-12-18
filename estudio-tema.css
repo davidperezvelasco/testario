@@ -407,3 +407,34 @@
 }
 
 
+
+/* Ronda 18-12: rejilla de catálogo, lector con índice lateral y cierre compacto */
+.gt .gt-block { margin-top: var(--of-s5) }
+.gt .gt-block-title { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px; font: 700 1.08rem/1.35 var(--of-ui); color: var(--of-brand) }
+.gt .gt-block-title span { color: var(--of-sub); font: 600 .86rem/1.3 var(--of-ui) }
+.gt .guided-topic-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; padding: 12px; max-width: none }
+.gt .route.panel { max-width: none }
+.gt .guided-topic-list .gt-tile { border: 1px solid var(--of-edge); border-radius: var(--of-card); background: var(--of-sheet); }
+.gt .guided-topic-list .gt-tile + .gt-tile { border-top: 1px solid var(--of-edge) }
+.gt .guided-topic-list .gt-tile:first-child, .gt .guided-topic-list .gt-tile:last-child { border-radius: var(--of-card) }
+.gt .gt-toc { display: none }
+.gt .guided-checkpoint.compact-checkpoint { background: var(--of-sheet); border: 1px solid var(--of-edge); border-radius: var(--of-card); padding: 16px 20px; margin-top: 1.2rem }
+.gt .compact-checkpoint .eyebrow { margin-bottom: 4px }
+.gt .compact-checkpoint .actions { justify-content: flex-end }
+@media (min-width: 1060px) {
+  .gt .page { width: min(100%, var(--of-stage)); }
+  .gt.reader .gt-toc {
+    display: block; position: fixed; left: 0; top: 72px; bottom: 0; width: 250px; overflow-y: auto;
+    padding: 18px 14px 48px; background: var(--of-sheet); border-right: 1px solid var(--of-edge); z-index: 3;
+  }
+  .gt .gt-toc .eyebrow { margin: 0 8px 8px }
+  .gt .gt-toc-item {
+    display: flex; gap: 10px; width: 100%; text-align: left; padding: 9px 10px; border: 0; border-radius: 10px;
+    background: transparent; color: var(--of-ink); font: 600 .92rem/1.35 var(--of-ui); cursor: pointer;
+  }
+  .gt .gt-toc-item span { color: var(--of-sub); font-variant-numeric: tabular-nums; flex: none; }
+  .gt .gt-toc-item:hover { background: var(--of-bg); }
+  .gt .gt-toc-item.current { background: var(--of-soft); color: var(--of-brand); font-weight: 750; }
+  .gt.reader .page { width: min(100%, 1120px); padding-left: 290px; }
+  .gt.reader .guided-reading { width: min(100%, 820px); margin-inline: auto; }
+}

@@ -692,8 +692,8 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         const visible = topics.filter(t => t.program === program && searchKey(t.label + " " + t.title).includes(query));
         const grouped = Map.groupBy ? Map.groupBy(visible, t => t.block) :
           visible.reduce((map, item) => map.set(item.block, [...(map.get(item.block) ?? []), item]), new Map());
-        list.innerHTML = [...grouped].map(([block, entries], bloqueIdx) => `<details class="gt-block" ${query || bloqueIdx === 0 ? "open" : ""}>
-          <summary>${esc(block)} · ${entries.length} ${entries.length === 1 ? "tema" : "temas"}</summary>
+        list.innerHTML = [...grouped].map(([block, entries]) => `<section class="gt-block">
+          <h2 class="gt-block-title">${esc(block)} <span>${entries.length} ${entries.length === 1 ? "tema" : "temas"}</span></h2>
           <div class="panel guided-topic-list">
           ${entries.map(t => {
             const row = states.get(t.id);
@@ -702,7 +702,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
             const passed = new Set(row?.history.filter(x => x.kind === "checkpoint").map(x => x.section)).size;
             const enCurso = Object.keys(row?.active ?? {}).length > 0;
             const estado = enCurso ? "En curso" : read ? `${read} de ${t.guided.sections} leídos` +
-              (passed ? ` · ${passed} controles` : "") : last ? `Último test · ${notes(last)} / 10` :
+              (passed ? ` · ${passed} controles` : "") : last ? `último test · ${notes(last)} / 10` :
               [t.guided?.sections ? `${t.guided.sections} apartados` : "", t.guided?.questions ? `${t.guided.questions} preguntas` : ""]
                 .filter(Boolean).join(" · ");
             const cuerpo = `<span class="grow"><small class="gt-row-label">${esc(t.label)}</small>
@@ -711,7 +711,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
             return packAvailable(t)
               ? tileButton(`${cuerpo}${chev}`, "open", t.id, recent?.id === t.id ? "current" : "")
               : `<div class="gt-tile gt-topic-row gt-row-off">${cuerpo}<small class="gt-row-state">Sin descargar</small></div>`;
-          }).join("")}</div></details>`).join("") || '<p class="muted">No hay temas con esa búsqueda.</p>';
+          }).join("")}</div></section>`).join("") || '<p class="muted">No hay temas con esa búsqueda.</p>';
       }
       host.querySelector("#guided-program").onchange = e => { program = e.target.value; setProgram?.(program); updateList(); };
       search.oninput = updateList;
@@ -853,18 +853,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           }).join("");
           })()}</div>
           ${accesoFinal}
-          <div class="stack gap">
-          ${essentials(route.essential)}
-          ${route.examples?.some(item => bank.has(item.id)) ? `<details class="gt-fold"><summary>«Cómo preguntan» · ejemplos de examen</summary>
-            <div class="gt-fold-body">${examples(route.examples, bank, route, 0)}</div></details>` : ""}
-          ${cards.length ? `<details class="gt-fold"><summary>Ficha de repaso</summary>
-            <div class="gt-fold-body guided-examples stack">${cardMarkup(cards[0])}
-            ${cards.length > 1 ? actions(button("Ver todas en Repaso rápido", "cards")) : ""}</div></details>` : ""}
-          ${finals.length ? `<details class="gt-fold"><summary>Historial del test final (${finals.length})</summary>
-            <div class="gt-fold-body guided-section-index stack">
-            ${finals.map(run => `<div class="row panel" style="padding:6px 12px">${button(`${date.format(run.date)} · ${notes(run)} / 10`, "result", run.id, false, "link grow")}
-              <small>${run.correct}/${run.total} aciertos</small></div>`).join("")}</div></details>` : ""}
-          </div></div>`, dispatch);
+          </div>`, dispatch);
       }
 
       function finalButtonLabel() {
@@ -916,16 +905,17 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         // va directo en el pie. Cuando hay tarjeta, el pie no repite el
         // avance: conserva solo «‹ Apartado anterior» como enlace
         // discreto (y nada si es el primer apartado).
-        const tarjetaControl = hayControl ? `<section id="guided-checkpoint" class="feature guided-checkpoint" tabindex="-1">
-              <p class="eyebrow">Control del apartado · ${totalControl} preguntas</p>
-              <h2 class="tight">Comprueba lo aprendido</h2>
-            <p class="sub tight">${done ? `Último resultado · ${done.correct}/${done.total} aciertos.` :
-              attempted ? `Control a medias · ${attempted.answers.length} de ${attempted.items.length} respondidas.` :
-              `Verás la explicación después de cada respuesta.`}</p>
-            <div class="row gap wrap">${done
-              ? `${button(`${nextLabel} ›`, "next", sid, false, "lime gt-avance")}${button("Repetir control", "start", sid, false, "soft")}`
-              : attempted ? `${button(`Retomar control (${attempted.answers.length}/${attempted.items.length}) ›`, "start", sid, false, "lime gt-avance")}${button("Aplazar control y seguir", "next", sid, false, "link")}`
-              : `${button(`Empezar control (${totalControl}) ›`, "start", sid, false, "lime gt-avance")}${button("Aplazar control y seguir", "next", sid, false, "link")}`}</div>
+        const tarjetaControl = hayControl ? `<section id="guided-checkpoint" class="guided-checkpoint compact-checkpoint" tabindex="-1">
+            <div class="split wrap">
+              <div><p class="eyebrow">Control del apartado � ${totalControl} preguntas</p>
+              <p class="sub tight">${done ? `�ltimo resultado � ${done.correct}/${done.total} aciertos.` :
+                attempted ? `Control a medias � ${attempted.answers.length} de ${attempted.items.length} respondidas.` :
+                `Responde y consulta la explicaci�n.`}</p></div>
+              <div class="actions">${done
+                ? `${button(`${nextLabel} >`, "next", sid, false, "primary gt-avance")}${button("Repetir control", "start", sid, false, "soft")}`
+                : attempted ? `${button(`Retomar control (${attempted.answers.length}/${attempted.items.length}) >`, "start", sid, false, "primary gt-avance")}${button("Aplazar control y seguir", "next", sid, false, "link")}`
+                : `${button(`Empezar control (${totalControl}) ›`, "start", sid, false, "primary gt-avance")}${button("Aplazar control y seguir", "next", sid, false, "link")}`}</div>
+            </div>
             ${done ? `<div class="tight">${button("Ver resultado", "result", done.id, false, "link")}</div>` : ""}
             </section>` : "";
         const pieLectura = hayControl && !index ? "" :
@@ -948,21 +938,24 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
             <progress data-gt-readbar value="0" max="100" aria-label="Posición en el apartado"></progress>
           </header>
           <div class="gt-buscar" hidden>
-            <input type="search" id="gt-buscar-texto" aria-label="Buscar en el tema" placeholder="Buscar en el tema…" autocomplete="off">
+            <input type="search" id="gt-buscar-texto" aria-label="Buscar en el tema" placeholder="Buscar en el tema." autocomplete="off">
             <output id="gt-buscar-cuenta" aria-live="polite"></output>
-            <button type="button" data-hallar="-1" aria-label="Anterior coincidencia">‹</button>
-            <button type="button" data-hallar="1" aria-label="Siguiente coincidencia">›</button>
-            <button type="button" data-cerrar-buscar aria-label="Cerrar búsqueda">${icoCross}</button>
+            <button type="button" data-hallar="-1" aria-label="Anterior coincidencia"><</button>
+            <button type="button" data-hallar="1" aria-label="Siguiente coincidencia">></button>
+            <button type="button" data-cerrar-buscar aria-label="Cerrar b�squeda">${icoCross}</button>
           </div>
+          <nav class="gt-toc" aria-label="Apartados del tema">
+            <p class="eyebrow">Apartados</p>
+            ${route.sections.map((s, i) => `<button type="button" class="gt-toc-item${s.id === sid ? " current" : ""}" data-guided="read" data-value="${esc(s.id)}">
+              <span>${String(i + 1).padStart(2, "0")}</span>${esc(s.title)}</button>`).join("")}
+          </nav>
           <div class="page focuspage">
           <article class="guided-reading gt-prose prose" tabindex="-1">
             <header><p class="eyebrow">${String(index + 1).padStart(2, "0")} &nbsp; / &nbsp; ${esc(topic.title)}</p>
             <h1 class="tight">${esc(section.title)}</h1></header>
             <div class="guided-copy">${bodyHtml}</div>
-            ${hasClaveBox ? "" : essentials(section.essential)}
             ${hasExamenBox ? "" : examples(section.examples, bank, route, 1)}
             ${tarjetaControl}${pieLectura}
-            ${bank.size ? `<div class="actions gap">${button("Practicar 10 preguntas de este tema", "practice10", "", true)}</div>` : ""}
           </article></div>
           <div class="gt-margin gt-margin-l" aria-hidden="true"></div><div class="gt-margin gt-margin-r" aria-hidden="true"></div><div class="gt-margin-b" aria-hidden="true"></div>
           <div class="gt-enfoque-bar" role="group" aria-label="Enfoque">
