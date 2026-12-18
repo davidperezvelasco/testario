@@ -143,6 +143,10 @@
 .of .pr-session .insight section + section { border-top-color: var(--of-edge); }
 
 /* Cabecera de sesión y progreso */
+/* En preguntas cortas el pie de sesión queda pegado abajo, no a media pantalla. */
+.of .question-workspace:has(.pr-session):not(:has(.question-pdf:not([hidden]))) { min-height: calc(100dvh - 24px); display: flex; flex-direction: column; }
+.of .question-workspace:has(.pr-session):not(:has(.question-pdf:not([hidden]))) > .question-flow { flex: 1; display: flex; flex-direction: column; width: 100%; }
+.of .question-workspace:has(.pr-session):not(:has(.question-pdf:not([hidden]))) .session-actions { margin-top: auto; }
 .of .question-workspace:has(.pr-session) .session-head { padding-block: var(--of-s2); color: var(--of-ink); }
 .of .question-workspace:has(.pr-session) .session-head strong { font-size: 1rem; }
 .of .question-workspace:has(.pr-session) .session-position { color: var(--of-sub); }
@@ -332,9 +336,14 @@
   .of .pr-session .option { display: grid; grid-template-columns: 36px minmax(0, 1fr); align-items: start; gap: 8px; padding: 12px 14px; font-size: 1.04rem; }
   .of .question-workspace:has(.pr-session) .session-actions .session-hints { display: none; }
   .of .question-workspace:has(.pr-session) .session-actions .button { flex: 1 1 auto; }
-  .of .question-workspace:has(.pr-session) .session-actions-compact { flex-wrap: nowrap; }
-  .of .question-workspace:has(.pr-session) .session-actions-compact .button { flex: 0 1 auto; padding-inline: 10px; }
+  .of .question-workspace:has(.pr-session) .session-actions-compact { flex-wrap: nowrap; gap: 6px; padding-inline: 10px; }
+  .of .question-workspace:has(.pr-session) .session-actions-compact .button { flex: 0 1 auto; padding-inline: 8px; font-size: .92rem; white-space: nowrap; }
   .of .question-workspace:has(.pr-session) .session-actions-compact .button.primary { flex: 1 1 auto; }
+  .of .question-workspace:has(.pr-session) .session-actions-compact .session-more > summary { white-space: nowrap; }
+  .of .study-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: var(--of-s3); }
+  .of .study-presets .study-preset { min-height: 52px; padding: 8px 8px; text-align: center; justify-items: center; border-radius: 14px; }
+  .of .study-presets .study-preset strong { font-size: .82rem; line-height: 1.15; }
+  .of .study-presets .study-preset small { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .of .pr-setup *, .of .pr-review *, .of .pr-result *, .of .pr-session * { transition: none !important; animation: none !important; }

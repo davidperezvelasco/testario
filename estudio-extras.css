@@ -405,6 +405,7 @@ body[data-sesion="examen"] .insight { position: relative; z-index: 1; }
   margin: var(--of-s5) 0 var(--of-s3);
   font: 700 .82rem/1.5 var(--of-ui); text-transform: uppercase; letter-spacing: .09em; color: var(--of-sub);
 }
+.of .of-extras section.panel > .field + h2 { margin-top: var(--of-s5); }
 .of .of-extras .case-progress-pill {
   display: inline-flex; margin-inline-start: 8px; padding: 2px 10px; border-radius: 999px;
   background: var(--of-sand); color: var(--of-amber); font: 700 .8rem/1.5 var(--of-ui);

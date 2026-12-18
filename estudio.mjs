@@ -1198,10 +1198,17 @@ function caseSetup() {
   status.value = lastCaseStatus;
   const caseProgramOf = item => item.program || item.tipo || item.category || item.track || "";
   const caseYearOf = item => String(item.year ?? (/((?:19|20)\d{2})/.exec(`${item.title ?? ""} ${item.id}`)?.[1] ?? ""));
+  const grupoLegible = raw => ({
+    "II + III": "Desarrollo (II + III)", "II + IV": "Sistemas (II + IV)",
+    III: "Bloque III · Desarrollo", IV: "Bloque IV · Sistemas",
+    desarrollo: "Desarrollo (GSI)", sistemas: "Sistemas (GSI)",
+    "cyl-soporte-2026": "Soporte CyL", "gsi-2026": "GSI 2026", "tai-2026": "TAI 2026",
+    "Soporte CyL": "Soporte CyL", Otros: "Otros supuestos",
+  })[raw] ?? raw;
   const buildCaseFilters = () => {
     const items = written ? directory.openCases : directory.cases;
     const programs = [...new Set(items.map(caseProgramOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
-    programSel.innerHTML = option("", "Todos") + programs.map(p => option(p, p)).join("");
+    programSel.innerHTML = option("", "Todos") + programs.map(p => option(p, grupoLegible(p))).join("");
     if (programs.includes(lastCaseProgram)) programSel.value = lastCaseProgram;
     const years = [...new Set(items.map(caseYearOf).filter(Boolean))].sort().reverse();
     yearSel.innerHTML = option("", "Todos") + years.map(y => option(y, y)).join("");
@@ -1233,9 +1240,9 @@ function caseSetup() {
     if (!written && selected.length === 2) {
       rows.sort((a, b) => Number(b.track === selected[1]) - Number(a.track === selected[1]));
     }
-    const groupOf = item => written
-      ? (item.tipo === "desarrollo" ? "Desarrollo · GSI" : caseProgramOf(item) || "Soporte CyL")
-      : (item.track || (item.category === "Soporte CyL" ? "Soporte CyL" : "Otros"));
+    const groupOf = item => grupoLegible(written
+      ? (item.tipo === "desarrollo" ? "Desarrollo (GSI)" : caseProgramOf(item) || "Soporte CyL")
+      : (item.track || (item.category === "Soporte CyL" ? "Soporte CyL" : "Otros")));
     const groups = new Map();
     for (const item of rows) {
       if (!groups.has(groupOf(item))) groups.set(groupOf(item), []);
@@ -2696,7 +2703,7 @@ function questionPdfAction(q, beforeAnswer = false) {
     return pack?.pdfs?.length ? `<button type="button" class="button quiet" data-pack-go="${esc(pack.id)}">PDF sin descargar</button>` : "";
   }
   const section = sectionForQuestion(q, topic);
-  const label = beforeAnswer ? "Consultar apuntes" : "Temario del test";
+  const label = beforeAnswer ? "Consultar apuntes" : "PDF";
   const page = section ? `p. ${section.page}` : "";
   return `<button type="button" class="button quiet answer-pdf" id="answer-pdf" aria-controls="question-pdf"
     aria-keyshortcuts="P" title="${esc(beforeAnswer ? topic.title : section?.label || section?.heading || topic.title)}">${page ? `${label} · ${page}` : label}</button>`;
@@ -2863,6 +2870,7 @@ function renderSession(focus = true, afterAnswer = false) {
   const answeredCount = Object.keys(s.answers).length;
   const hideChoices = s.recall && !s.recallShown && !answered;
   const inlineFigure = !s.context && figureOnly(q.context);
+  const abrirContexto = !reveal && !inlineFigure && matchMedia("(min-width: 760px)").matches;
   const caseText = !exam && s.mode === "cases" && [s.context, q.context === s.context ? "" : q.context].filter(Boolean).join("\n\n");
   const aidQuestion = reveal ? q : { ...q, o: undefined, c: undefined };
   const aidTopic = exam ? undefined : questionPdfTopic(q);
@@ -2919,7 +2927,7 @@ function renderSession(focus = true, afterAnswer = false) {
     ${!exam && s.questions.length > 1 ? studyNavigation(s, answeredCount) : ""}
     ${caseText ? `<details class="context study-aid" id="case-inline" ${s.caseExpanded ? "open" : ""}><summary>Enunciado del supuesto</summary>
       <div class="reading">${readingText(caseText)}</div></details>` : ""}
-    ${!caseText && !s.context && q.context && !(inlineFigure && reveal) ? `<details class="panel context question-context${inlineFigure ? " question-figure" : ""}" ${reveal ? "" : "open"}>
+    ${!caseText && !s.context && q.context && !(inlineFigure && reveal) ? `<details class="panel context question-context${inlineFigure ? " question-figure" : ""}" ${abrirContexto ? "open" : ""}>
       <summary>${inlineFigure ? "Figura del enunciado" : "Contexto"}</summary><div class="reading">${readingText(q.context)}</div></details>` : ""}
     <div class="session-grid ${s.compact ? "compact-session" : ""} ${!exam ? "pr-session" : ""}">
       <article class="question-panel">

@@ -75,6 +75,8 @@ body.of[data-sesion] .page { padding-bottom: calc(24px + env(safe-area-inset-bot
   .of .nav-desktop { display: flex; }
   .of .mas-group-practice, .of .mas-dup-progress { display: none; }
   .of .legal-foot { padding-bottom: var(--of-s6); }
+  /* La barra lateral ya lleva la marca: sobra la cabecera superior duplicada. */
+  .of .shell-bar { display: none; }
 }
 
 /* Barra inferior: el «Más» es un <button>, Inicio/Temas/Tests/Repaso botones
@@ -90,7 +92,8 @@ body.of[data-sesion] .page { padding-bottom: calc(24px + env(safe-area-inset-bot
 .of .mas-panel { position: absolute; left: 0; right: 0; bottom: 0; max-height: 88vh; overflow: auto; border-radius: 24px 24px 0 0; padding-bottom: env(safe-area-inset-bottom); }
 .of .mas-head { display: flex; align-items: center; justify-content: space-between; padding: var(--of-s6) var(--of-s6) var(--of-s2); }
 .of .mas-x { border: 0; font-size: 1.3rem; line-height: 1; }
-.of .mas-panel nav .tile { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
+.of .mas-panel nav .tile { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; padding-block: 10px; min-height: 58px; }
+.of .mas-panel .mas-group-title { padding-top: var(--of-s3); padding-bottom: 4px; }
 .of .mas-group-title {
   padding: var(--of-s4) var(--of-s6) var(--of-s2);
   font: 700 .78rem/1.5 var(--of-ui); text-transform: uppercase; letter-spacing: .11em; color: var(--of-brand);
