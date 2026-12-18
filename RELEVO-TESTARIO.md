@@ -780,3 +780,22 @@ y el coordinador aplicó todo lo que señaló:
 - **Verificación:** `verificar_web` 864/319,5 MB 0/0; pytest 472 + 1 skipped;
   node 80/0; navegador local sin errores (pack de tema, presets, caso/escrito
   por pack, cronómetro móvil con `order` 0).
+
+## 18-12-2026: ronda visual propia (capturas escritorio/móvil)
+
+- **Cabecera duplicada en escritorio**: se oculta `.shell-bar` con `≥1060px`; la
+  barra lateral ya lleva la marca. Tests, Supuestos, Simulacros, Repaso,
+  Progreso, Temario, Descargas y Convocatorias quedan sin la barra superior
+  repetida.
+- **Tests móvil**: presets en 3 columnas compactas sin descripción; el
+  formulario queda visible antes del primer scroll. En preguntas con contexto,
+  el bloque «Contexto» nace plegado en móvil y abierto en escritorio; la
+  pregunta y las opciones quedan a la vista. La barra de corrección compacta
+  cabe en una fila (PDF corto: «PDF · p. 9», sin saltos de palabra) y en
+  preguntas cortas el pie de sesión se ancla al fondo.
+- **Supuestos**: etiquetas de grupo legibles («Sistemas (II + IV)»,
+  «Desarrollo (II + III)», «Soporte CyL», «GSI 2026») en vez de códigos
+  crudos; filtros de programa con etiqueta legible; separación del título de
+  programa en Mi progreso; hoja «Más» más compacta.
+- **Verificación**: `verificar_web` 864/319,5 MB 0/0; Node 80/0; capturas
+  revisadas en Edge 1440×900 y 390×844.
