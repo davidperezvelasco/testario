@@ -218,7 +218,7 @@ def read_sections(biblioteca, topic, reading_pages):
         for section in sections:
             if not section["text"]:
                 continue
-            if plain(section["title"]).startswith("mapas mentales") and len(" ".join(section["text"])) < 120:
+            if plain(section["title"]).startswith("mapas mentales"):
                 if kept and section.get("lastPage") is not None and kept[-1].get("lastPage") is not None:
                     kept[-1]["lastPage"] = max(kept[-1]["lastPage"], section["lastPage"])
                 continue

@@ -52,17 +52,17 @@ def suggest_pages(root, catalog, rows, normalize):
         topic = next((by_id[key] for key in (q.get("pdfTopic"), q.get("t"), q.get("theory")) if key in by_id), None)
         if topic:
             by_topic[topic["id"]].append(q)
-    count = 0
-    for topic in catalog:
-        candidates = by_topic[topic["id"]]
+    def por_tema(topic):
+        candidates = by_topic.get(topic["id"])
         if not candidates or topic.get("directed"):
-            continue
+            return 0
         pages = list(theory_pages(root / "biblioteca" / topic["pdf"], normalize))
         if len(pages) < 4:
-            continue
+            return 0
         vectorizer = TfidfVectorizer(stop_words=STOP, ngram_range=(1, 2), max_df=.85, sublinear_tf=True)
         matrix = vectorizer.fit_transform([content for _, content in pages])
         terms = vectorizer.get_feature_names_out()
+        found = 0
         for start in range(0, len(candidates), 96):
             batch = candidates[start:start + 96]
             queries = vectorizer.transform([normalize(q["e"]) for q in batch])
@@ -80,5 +80,11 @@ def suggest_pages(root, catalog, rows, normalize):
                 if not any(" " in terms[i] for i in shared):
                     continue
                 q["pdfHint"] = {"topic": topic["id"], "page": page}
-                count += 1
-    return count
+                found += 1
+        return found
+
+    from concurrent.futures import ThreadPoolExecutor
+    import os
+    temas = [topic for topic in catalog if by_topic.get(topic["id"]) and not topic.get("directed")]
+    with ThreadPoolExecutor(max_workers=min(6, os.cpu_count() or 4)) as pool:
+        return sum(pool.map(por_tema, temas))

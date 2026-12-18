@@ -366,7 +366,7 @@ test("U6-G2: el pie de la última sección aplica la misma regla que resolverPas
 test("U7-i1: cierre con control de un solo camino y sin tarjeta vacía sin control", async () => {
   const [css, vista] = await Promise.all([readApp("estudio-tema.css"), readApp("estudio-tema-vista.mjs")]);
   // Con control pendiente: botón principal «Empezar control (n)».
-  assert.match(vista, /button\(`Empezar control \(\$\{totalControl\}\) ›`, "start", sid, false, "lime gt-avance"\)/);
+  assert.match(vista, /button\(`Empezar control \(\$\{totalControl\}\) ›`, "start", sid, false, "primary gt-avance"\)/);
   // Único secundario para aplazar, tanto pendiente como a medias: enlace
   // «Aplazar control y seguir» con la misma acción "next" que seguir.
   assert.equal([...vista.matchAll(/"Aplazar control y seguir"/g)].length, 2);

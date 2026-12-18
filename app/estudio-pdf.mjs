@@ -73,6 +73,11 @@ class StudyPdf extends HTMLElement {
       <output aria-live="polite">Cargando…</output>
       <button type="button" data-exams class="pdf-exams-toggle" aria-pressed="false" title="Preguntas de examen de este apartado" hidden>Examen<span data-exam-count></span></button>
       <button type="button" data-outline-open class="pdf-outline-open" aria-expanded="false">Índice</button>
+      <span class="pdf-zoom-main" role="group" aria-label="Zoom">
+        <button type="button" data-less-main aria-label="Reducir tamaño">−</button>
+        <output data-zoom-label>100%</output>
+        <button type="button" data-more-main aria-label="Ampliar tamaño">+</button>
+      </span>
       <button type="button" data-search aria-label="Buscar en el PDF" title="Buscar en el PDF">⌕</button>
       <details class="pdf-menu"><summary aria-label="Opciones del PDF" title="Opciones del PDF">⋯</summary><div>
         <select data-outline aria-label="Índice del PDF" hidden><option value="">Índice</option></select>
@@ -136,6 +141,11 @@ class StudyPdf extends HTMLElement {
     this.next = this.querySelector("[data-next]");
     this.less = this.querySelector("[data-less]");
     this.more = this.querySelector("[data-more]");
+    this.lessMain = this.querySelector("[data-less-main]");
+    this.moreMain = this.querySelector("[data-more-main]");
+    this.zoomLabel = this.querySelector("[data-zoom-label]");
+    this.lessMain.onclick = () => this.changeZoom(-0.25);
+    this.moreMain.onclick = () => this.changeZoom(0.25);
     this.outline = this.querySelector("[data-outline]");
     this.find = this.querySelector(".pdf-find");
     this.menu = this.querySelector(".pdf-menu");
@@ -235,7 +245,14 @@ class StudyPdf extends HTMLElement {
       if (event.touches.length === 1) this.manualScroll = performance.now() + 1500;
       this.pinch(event);
     }, { passive: false });
-    this.paper.addEventListener("wheel", () => { this.manualScroll = performance.now() + 500; }, { passive: true });
+    this.paper.addEventListener("wheel", event => {
+      if (event.ctrlKey) {
+        event.preventDefault();
+        this.changeZoom(event.deltaY < 0 ? 0.1 : -0.1);
+        return;
+      }
+      this.manualScroll = performance.now() + 500;
+    }, { passive: false });
     this.paper.addEventListener("click", event => {
       if (event === this.menuDismissal || event.target.closest("a,button") || getSelection()?.toString()) return;
       this.showControls(this.hasAttribute("data-controls-hidden"));
@@ -267,6 +284,7 @@ class StudyPdf extends HTMLElement {
 
   showControls(visible) {
     if (!visible && (!this.find.hidden || this.menu.open)) return;
+    if (!visible && matchMedia("(min-width: 1060px)").matches) return;
     this.toggleAttribute("data-controls-hidden", !visible);
     this.toolbar.inert = !visible;
   }
@@ -708,8 +726,12 @@ class StudyPdf extends HTMLElement {
     const total = this.document?.numPages;
     this.back.disabled = !total || this.page <= 1;
     this.next.disabled = !total || this.page >= total;
-    this.less.disabled = !total || this.zoom <= (this.showText ? .8 : .3);
+    const minZoom = this.showText ? .8 : .3;
+    this.less.disabled = !total || this.zoom <= minZoom;
     this.more.disabled = !total || this.zoom >= 3;
+    this.lessMain.disabled = this.less.disabled;
+    this.moreMain.disabled = this.more.disabled;
+    if (this.zoomLabel) this.zoomLabel.textContent = `${Math.round(this.zoom * 100)}%`;
     this.updateHistoryButton();
     this.querySelector("[data-fit]").hidden = this.showText;
     this.querySelector("[data-text-mode]").textContent = this.showText ? "Ver página" : "Leer texto";

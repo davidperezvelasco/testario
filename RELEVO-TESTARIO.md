@@ -799,3 +799,35 @@ y el coordinador aplicó todo lo que señaló:
   programa en Mi progreso; hoja «Más» más compacta.
 - **Verificación**: `verificar_web` 864/319,5 MB 0/0; Node 80/0; capturas
   revisadas en Edge 1440×900 y 390×844.
+
+## 18-12-2026: tercera pasada Neon + PDFs legibles + escritorio y lectura
+
+- **Neon 3** (`informes/publicacion/neon-revision-3-2026-12-18.md`): diagnóstico
+  «app móvil estirada en monitor»; P0 mapas mentales ilegibles, todo en 800 px,
+  lectura con demasiados desplegables; P1 catálogo en acordeones, corrección a
+  una columna, visor PDF hostil en escritorio.
+- **PDFs / mapas mentales**: 49 mapas de 33 temas TAI (33 TAI + 3 Cyl
+  recompilados) pasan de JPG oscuro diminuto a 3 láminas por mapa, fondo claro
+  (inversión de luminancia) y página apaisada con `pdflscape`; `esquema` y
+  cabecera siguen en la primera lámina. Se quitan cierres conversacionales
+  («¿Deseas que profundicemos…?») de `b1-t01`, `b3-t07`, `cyl-c01`, `cyl-e17`.
+  Total público: 322,5 MB (+3,0 MB). Script reproducible:
+  `biblioteca/herramientas/mapas_legibles.py --todo --limpiar`.
+- **Más espacio en PC**: `--of-stage: min(100%, 1180px)` para Inicio, Tests,
+  Supuestos, Simulacros, Repaso, Progreso, catálogo de Temas, Descargas y
+  legales; Inicio en rejilla 2 columnas (tarjeta principal + accesos);
+  corrección de Tests a 2 columnas (pregunta + explicación) cuando no hay PDF;
+  catálogo de Temas con todos los bloques abiertos en rejilla de 3 columnas.
+- **Lectura más limpia**: índice lateral fijo de apartados en escritorio
+  (`>=1060px`), tarjeta de control compacta, sin «Con qué me quedo» duplicado
+  al pie ni «Practicar 10» repetido en cada apartado; el índice del tema ya no
+  apila «Con qué me quedo», ejemplos, ficha e historial; se omite la sección
+  «Mapas mentales» del lector web (los mapas se leen en PDF).
+- **Visor PDF en escritorio**: barra fija (no se oculta con la rueda), zoom
+  `− / % / +` visible, `Ctrl+rueda`, e índice acoplado a la izquierda en vez de
+  flotar sobre la página; en móvil sigue auto-ocultándose.
+- **Búsqueda de páginas**: `sugerir_paginas.py` paraleliza por tema (la
+  publicación privada/pública pasa de >15 min a ~3,5 min).
+- **Verificación**: `verificar_web` 864/322,5 MB 0/0; Node 80/0; pytest 472 + 1
+  skipped; capturas 1440×900 y 390×844 revisadas (Inicio, catálogo, índice del
+  tema, Repaso con TOC, PDF con índice acoplado, corrección de Tests).

@@ -11,7 +11,7 @@
   --of-book: Georgia, "Noto Serif", serif;
   --of-s1: 4px; --of-s2: 8px; --of-s3: 12px; --of-s4: 16px; --of-s5: 20px; --of-s6: 24px; --of-s8: 32px;
   --of-r: 12px; --of-card: 20px; --of-gutter: clamp(16px, 4vw, 32px);
-  --of-head: 64px; --of-nav: 76px; --of-width: 800px;
+  --of-head: 64px; --of-nav: 76px; --of-width: 800px; --of-stage: min(100%, 1180px); --of-prose: 70ch;
   --of-forest: #103f36; --of-lime: #d8f39c; --of-onlime: #16362a;
   --of-bg: #f5f6f1; --of-sheet: #fff; --of-ink: #182f2a; --of-sub: #546760; --of-edge: #dbe4dc;
   --of-brand: #12624e; --of-onbrand: #fff; --of-soft: #e3f2e9; --of-track: #dfe7df;
