@@ -3,7 +3,8 @@
 Los originales de biblioteca/ no se tocan. El resultado se guarda en una caché
 por hash del original y se aplica a publicacion/web: copia el PDF optimizado,
 actualiza su versión en pdfTopics/pdfTopicsFile, genera los índices de texto y
-actualiza el catálogo de descargas.
+actualiza el catálogo de descargas. Los JSON que cambian se renombran por el
+hash de su contenido final, porque el service worker los trata como inmutables.
 
 Para linealizar en un equipo nuevo:
     cargo install flpdf-cli --version 0.10.0 --root herramientas_rust
@@ -29,51 +30,130 @@ DPI = 200
 QUALITY = 85
 LINEAR_MIN = 2 * 1024 * 1024
 PDF_DIRS = ("tai-2026", "cyl-soporte-2026", "gsi-2026", "lecturas", "resumenes")
+# Subir al cambiar normalizar(): forma parte del nombre de los índices de texto.
+VERSION_TEXTO = 2
+CONJUNCIONES = {"y", "o", "e", "u", "ni"}
+CORTE = re.compile(r"([^\W\d_]+)([-\u2010\u00ad])[^\S\n]*\n\s*(?=([^\W\d_]+))")
+COMPUESTO = re.compile(r"[^\W\d_]+(?:[-\u2010][^\W\d_]+)+")
 
 
 def compacto(data):
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
-def normalizar(texto):
+def plegar(texto):
     plano = "".join(c for c in unicodedata.normalize("NFD", texto) if not unicodedata.combining(c))
-    plano = plano.lower()
+    return plano.lower().replace("\u2010", "-")
+
+
+def unir_cortes(texto, compuestos=frozenset()):
+    """Une las palabras cortadas a final de línea sin romper guiones legítimos.
+
+    Conserva el guion en las enumeraciones («pre- y post-»), ante mayúscula o
+    número y en los compuestos que el documento escribe con guion dentro de una
+    línea."""
+    def unir(corte):
+        antes, guion, despues = corte.groups()
+        if guion == "\u00ad":
+            return antes
+        if despues.lower() in CONJUNCIONES:
+            return antes + "- "
+        partida = despues[0].islower() or (antes.isupper() and despues.isupper())
+        if not partida or plegar(f"{antes}-{despues}") in compuestos:
+            return antes + "-"
+        return antes
+    return CORTE.sub(unir, texto).replace("\u00ad", "")
+
+
+def normalizar(texto, compuestos=frozenset()):
+    plano = plegar(unir_cortes(unicodedata.normalize("NFC", texto), compuestos))
+    # La misma sustitución del alias que publicar_estudio aplica a los datos.
+    plano = re.sub(r"\(\s*@perdido\s*\)", " ", plano).replace("@perdido", "ismail haddouche rhali")
     # No conservar rutas internas del material fuente en el índice público.
     plano = re.sub(r"\bentrada/(?!salida\b|internos\b)[\w./-]+", " ", plano)
     return re.sub(r"\s+", " ", plano).strip()
 
 
-def indices_texto(datos, temas, web, versiones):
-    """Genera un JSON de texto normalizado por página para PDFs de 60+ páginas."""
+def escribir_por_contenido(datos, prefijo, data):
+    """Guarda un JSON con el hash de sus bytes en el nombre y devuelve el nombre."""
+    contenido = (compacto(data) + "\n").encode("utf-8")
+    nombre = f"{prefijo}-{sha(contenido)[:16]}.json"
+    if not (datos / nombre).is_file():
+        (datos / nombre).write_bytes(contenido)
+    return nombre
+
+
+def indices_texto(datos, temas, web):
+    """Genera un JSON de texto normalizado por página: los PDF de cada tema y las
+    lecturas y resúmenes de 60+ páginas. Retira los índices sin referencia."""
     import pymupdf
-    trabajos = []
+    destinos, principales = {}, set()
     for tema in temas:
         for principal, sub in ((True, tema), (False, tema.get("reading") or {}),
                                (False, tema.get("summary") or {})):
+            sub.pop("textFile", None)
             rel = sub.get("pdf")
             if not rel or not (web / rel).is_file():
                 continue
-            if not principal and (sub.get("pages") or 0) < 60:
+            if principal:
+                principales.add(rel)
+            elif (sub.get("pages") or 0) < 60:
                 continue
-            version = versiones.get(rel) or sub.get("version") or ""
-            nombre = "pdf-texto-" + hashlib.sha1(f"{rel}|{version}".encode()).hexdigest()[:16] + ".json"
-            destino = datos / nombre
-            if destino.is_file():
-                sub["textFile"] = nombre
-            else:
-                trabajos.append((web / rel, destino, sub, nombre, principal))
-    def hacer(item):
-        origen, destino, sub, nombre, principal = item
-        with pymupdf.open(origen) as doc:
-            if not principal and doc.page_count < 60:
-                return None
-            pages = [normalizar(p.get_text()) for p in doc]
-        destino.write_text(compacto({"pages": pages}) + "\n", encoding="utf-8")
-        sub["textFile"] = nombre
-        return None
-    if trabajos:
+            destinos.setdefault(rel, []).append(sub)
+
+    def hacer(rel):
+        with pymupdf.open(web / rel) as doc:
+            if rel not in principales and doc.page_count < 60:
+                return
+            paginas = [unicodedata.normalize("NFC", p.get_text()) for p in doc]
+        compuestos = {plegar(c) for pagina in paginas for c in COMPUESTO.findall(pagina)}
+        nombre = escribir_por_contenido(datos, f"pdf-texto-v{VERSION_TEXTO}",
+                                        {"pages": [normalizar(t, compuestos) for t in paginas]})
+        for sub in destinos[rel]:
+            sub["textFile"] = nombre
+    if destinos:
         with ThreadPoolExecutor(max_workers=4) as pool:
-            list(pool.map(hacer, trabajos))
+            list(pool.map(hacer, destinos))
+    usados = {sub.get("textFile") for subs in destinos.values() for sub in subs}
+    for antiguo in datos.glob("pdf-texto-*.json"):
+        if antiguo.name not in usados:
+            antiguo.unlink()
+
+
+def actualizar_catalogos(web, indice, temas, versiones, tamanos):
+    """Lleva las versiones de los PDF al índice y sus ficheros perezosos."""
+    datos = web / "estudio-datos"
+    for tema in temas:
+        rel = tema.get("pdf")
+        if rel in versiones:
+            tema["version"] = versiones[rel]
+        for campo in ("reading", "summary"):
+            sub = tema.get(campo)
+            if isinstance(sub, dict) and sub.get("pdf") in versiones:
+                sub["version"] = versiones[sub["pdf"]]
+    indices_texto(datos, temas, web)
+    retirados = []
+    if indice.get("pdfTopics") is None:
+        retirados.append(indice["pdfTopicsFile"])
+        indice["pdfTopicsFile"] = escribir_por_contenido(datos, "pdf-catalogo", temas)
+    else:
+        indice["pdfTopics"] = temas
+    descargas = indice.get("downloadsFile")
+    if descargas and (datos / descargas).is_file():
+        packs = json.loads((datos / descargas).read_text(encoding="utf-8"))
+        for pack in packs:
+            for pdf in pack.get("pdfs") or []:
+                rel = pdf.get("path")
+                if rel in versiones:
+                    pdf["version"] = versiones[rel]
+                    pdf["bytes"] = tamanos[rel]
+        retirados.append(descargas)
+        indice["downloadsFile"] = escribir_por_contenido(datos, "descargas", packs)
+    (datos / "indice.json").write_text(compacto(indice) + "\n", encoding="utf-8")
+    # Los nombres antiguos se borran cuando el índice ya apunta a los nuevos.
+    for nombre in retirados:
+        if nombre not in (indice.get("pdfTopicsFile"), indice.get("downloadsFile")):
+            (datos / nombre).unlink(missing_ok=True)
 
 
 def sha(data):
@@ -131,14 +211,10 @@ def linealizar(flpdf, src, dst):
 def optimizar_publico(web_dir=WEB, verbose=True):
     web = Path(web_dir).resolve()
     datos = web / "estudio-datos"
-    indice_path = datos / "indice.json"
-    indice = json.loads(indice_path.read_text(encoding="utf-8"))
-    if "pdfTopics" in indice and indice["pdfTopics"] is not None:
-        temas = indice["pdfTopics"]
-        topics_path = None
-    else:
-        topics_path = datos / indice["pdfTopicsFile"]
-        temas = json.loads(topics_path.read_text(encoding="utf-8"))
+    indice = json.loads((datos / "indice.json").read_text(encoding="utf-8"))
+    temas = indice.get("pdfTopics")
+    if temas is None:
+        temas = json.loads((datos / indice["pdfTopicsFile"]).read_text(encoding="utf-8"))
     refs = []
     for tema in temas:
         for rel in (tema.get("pdf"), (tema.get("reading") or {}).get("pdf"),
@@ -242,33 +318,7 @@ def optimizar_publico(web_dir=WEB, verbose=True):
             destino.write_bytes(original)
         despues += len(original)
 
-    def actualizar_temas(lista):
-        for tema in lista:
-            rel = tema.get("pdf")
-            if rel in versiones:
-                tema["version"] = versiones[rel]
-            for campo in ("reading", "summary"):
-                sub = tema.get(campo)
-                if isinstance(sub, dict) and sub.get("pdf") in versiones:
-                    sub["version"] = versiones[sub["pdf"]]
-
-    actualizar_temas(temas)
-    indices_texto(datos, temas, web, versiones)
-    if topics_path:
-        topics_path.write_text(compacto(temas) + "\n", encoding="utf-8")
-    else:
-        indice["pdfTopics"] = temas
-    descargas_path = datos / indice["downloadsFile"]
-    if descargas_path.is_file():
-        packs = json.loads(descargas_path.read_text(encoding="utf-8"))
-        for pack in packs:
-            for pdf in pack.get("pdfs") or []:
-                rel = pdf.get("path")
-                if rel in versiones:
-                    pdf["version"] = versiones[rel]
-                    pdf["bytes"] = tamanos[rel]
-        descargas_path.write_text(compacto(packs) + "\n", encoding="utf-8")
-    indice_path.write_text(compacto(indice) + "\n", encoding="utf-8")
+    actualizar_catalogos(web, indice, temas, versiones, tamanos)
     stats = {"pdfs": len(refs), "optimizados": optimizados, "linealizados": linealizados,
              "mb_antes": round(antes / 1048576, 2), "mb_despues": round(despues / 1048576, 2),
              "ahorro_pct": round((despues - antes) / antes * 100, 1) if antes else 0,

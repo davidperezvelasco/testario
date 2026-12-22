@@ -383,6 +383,7 @@ study-pdf[data-controls-hidden] .pdf-toolbar { visibility: hidden; overflow: hid
 .pdf-stack { width: var(--pdf-page-width); margin-inline: auto; padding-block: 12px; display: grid; gap: 12px; }
 .pdf-stack figure { display: grid; place-items: start center; width: var(--pdf-page-width); height: var(--pdf-page-height);
   margin: 0; background: var(--paper); box-shadow: 0 1px 5px #1d224320; }
+.pdf-stack figure:has(> [data-retry]) { align-content: start; justify-items: center; }
 .pdf-stack canvas { width: 100%; height: auto; max-height: 100%; object-fit: contain; box-shadow: none; }
 .pdf-rail { grid-row: 2; grid-column: 2; position: relative; min-height: 0; touch-action: none; cursor: grab; user-select: none;
   background: color-mix(in srgb, var(--ink) 6%, var(--ground)); border-left: 1px solid var(--line); }

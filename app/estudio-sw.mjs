@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v30";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v31";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -10,6 +10,9 @@ const SHELL = [
   "estudio-datos/creditos.json",
 ];
 const MANIFEST = "estudio-datos/indice.json";
+// El lector de PDF no entra en la instalación: se guarda al usarlo o al
+// descargar material con PDF.
+const PDF_LIBRARY = ["vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs"];
 const CHUNK = /^estudio-datos\/(?:descarga|haddouche)-[a-z0-9-]+-[a-f0-9]{16}\.json$/;
 const FIGURE = /^estudio-datos\/figuras\/[\w.-]+\.(?:png|jpe?g|webp|gif|svg)$/;
 const PDF = /^pdf\/(?:tai-2026|cyl-soporte-2026|gsi-2026|lecturas|resumenes)\/[a-z0-9-]+\.pdf$/;
@@ -36,6 +39,10 @@ self.addEventListener("install", event => {
         await Promise.all(perezosos.map(nombre =>
           cacheRuntime.add(new URL("estudio-datos/" + nombre, BASE)).catch(() => {})));
       } catch { /* Sin catálogo perezoso: se pedirá al abrir Temas. */ }
+      // Descargas con PDF hechas con una versión anterior: completar el lector.
+      try {
+        if ((await records()).some(pack => pack.withPdfs)) await savePdfLibrary();
+      } catch { /* Se guardará al abrir un PDF o al volver a descargar. */ }
     })
     .then(() => self.skipWaiting()));
 });
@@ -192,6 +199,17 @@ function packAssets(pack, manifest, withPdfs) {
   return assets;
 }
 
+async function savePdfLibrary() {
+  const cache = await caches.open(RUNTIME_CACHE);
+  await Promise.all(PDF_LIBRARY.map(async path => {
+    const url = new URL(path, BASE).href;
+    if (await cache.match(url)) return;
+    const response = await fetch(url);
+    if (!response.ok) throw Error("No se pudo guardar el lector de PDF. Vuelve a intentarlo con conexión.");
+    await cache.put(url, response);
+  }));
+}
+
 async function save(id, withPdfs, reply) {
   const manifestUrl = new URL(MANIFEST, BASE);
   const manifest = await (await core(new Request(manifestUrl))).json();
@@ -241,6 +259,9 @@ async function save(id, withPdfs, reply) {
   try {
     await Promise.all([worker(), worker(), worker()]);
     if (firstError) throw firstError;
+    // Antes de cerrar el registro: sin el lector, «Listo sin conexión» no
+    // permitiría abrir los PDF guardados.
+    if (baseRecord.withPdfs) await savePdfLibrary();
     await index.put(RECORD(id), new Response(JSON.stringify({ ...baseRecord,
       withPdfs: Boolean(withPdfs && manifest.pdfBase && pack.pdfs.length),
       partial: false, savedAt: Date.now() }), { headers: { "Content-Type": "application/json" } }));

@@ -30,6 +30,8 @@ RASTROS_PROHIBIDOS = ("@PERDIDO", "datos/fondo", "informes/",
                       "AcidClawX", "drive-preparatai")
 # entrada/salida es terminologia legitima; una ruta interna es entrada/<otra cosa>.
 RUTA_ENTRADA = re.compile(r"\bentrada/(?!salida\b|internos\b)[\w./-]+")
+# En el texto de los temarios «informes/…» puede ser prosa: solo delatan sus carpetas.
+RUTA_INFORMES = re.compile(r"\binformes/(?:publicacion|seguimiento)")
 
 
 def base_web(valor):
@@ -334,11 +336,18 @@ def verificar_sin_rastros(datos):
     """Falla si algun JSON publico conserva un rastro interno conocido."""
     fallos = []
     for path in sorted(datos.rglob("*.json")):
-        if path.name.startswith("pdf-texto-"):
-            continue
         texto = path.read_text(encoding="utf-8")
+        # Los índices de texto de PDF van en minúsculas: se comparan así.
+        indice_pdf = path.name.startswith("pdf-texto-")
+        if indice_pdf:
+            texto = texto.lower()
         for rastro in RASTROS_PROHIBIDOS:
-            if rastro in texto:
+            aguja = rastro.lower() if indice_pdf else rastro
+            if indice_pdf and aguja == "informes/":
+                hallado = RUTA_INFORMES.search(texto)
+            else:
+                hallado = aguja in texto
+            if hallado:
                 fallos.append(f"{path.relative_to(datos).as_posix()}: {rastro}")
         if RUTA_ENTRADA.search(texto):
             fallos.append(f"{path.relative_to(datos).as_posix()}: entrada/<ruta>")

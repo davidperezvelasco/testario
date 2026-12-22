@@ -148,7 +148,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v30/);
+  assert.match(sw, /opofuente-estudio-shell-v31/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];
@@ -162,7 +162,7 @@ test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async ()
   };
   globalThis.caches = {
     keys: async () => ["opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9",
-      "opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v21", "opofuente-estudio-shell-v22", "opofuente-estudio-shell-v23", "opofuente-estudio-shell-v24", "opofuente-estudio-shell-v25", "opofuente-estudio-shell-v26", "opofuente-estudio-shell-v27", "opofuente-estudio-shell-v28", "opofuente-estudio-shell-v29", "opofuente-estudio-shell-v30", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
+      "opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v21", "opofuente-estudio-shell-v22", "opofuente-estudio-shell-v23", "opofuente-estudio-shell-v24", "opofuente-estudio-shell-v25", "opofuente-estudio-shell-v26", "opofuente-estudio-shell-v27", "opofuente-estudio-shell-v28", "opofuente-estudio-shell-v29", "opofuente-estudio-shell-v30", "opofuente-estudio-shell-v31", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
     delete: async name => { deleted.push(name); },
     open: async () => { throw Error("no usado en activate"); },
     match: async () => undefined,
@@ -173,7 +173,7 @@ test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async ()
   handlers.activate({ waitUntil: promise => { waited = promise; } });
   await waited;
   assert.equal(claimed, true);
-  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v2", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v21", "opofuente-estudio-shell-v22", "opofuente-estudio-shell-v23", "opofuente-estudio-shell-v24", "opofuente-estudio-shell-v25", "opofuente-estudio-shell-v26", "opofuente-estudio-shell-v27", "opofuente-estudio-shell-v28", "opofuente-estudio-shell-v29", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9", "opofuente-estudio-v1"]);
+  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v2", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v21", "opofuente-estudio-shell-v22", "opofuente-estudio-shell-v23", "opofuente-estudio-shell-v24", "opofuente-estudio-shell-v25", "opofuente-estudio-shell-v26", "opofuente-estudio-shell-v27", "opofuente-estudio-shell-v28", "opofuente-estudio-shell-v29", "opofuente-estudio-shell-v30", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9", "opofuente-estudio-v1"]);
 });
 
 test("U8 SW v12: indice.json sirve la copia y revalida en segundo plano", async () => {
@@ -583,4 +583,77 @@ test("Ronda 2: incidencia copiable sin red y error amable al importar", async ()
   assert.match(css, /\.incident-preview \{/);
   // Importar: JSON roto avisa en claro y no toca nada (resetea el input).
   assert.ok(mjs.includes("El archivo está dañado o incompleto; no se ha cambiado nada."));
+});
+
+// save() con PDF y caché simulada: `lector` decide si PDF.js responde.
+const descargaConPdf = async (marca, lector) => {
+  const handlers = {};
+  const tiendas = new Map();
+  const claveDe = peticion => typeof peticion === "string" ? peticion : peticion.url ?? peticion.href;
+  const tienda = nombre => {
+    if (!tiendas.has(nombre)) {
+      const datos = new Map();
+      tiendas.set(nombre, { datos,
+        match: async peticion => datos.get(claveDe(peticion))?.clone(),
+        put: async (peticion, respuesta) => { datos.set(claveDe(peticion), respuesta); },
+        keys: async () => [...datos.keys()].map(url => ({ url })),
+        delete: async peticion => datos.delete(claveDe(peticion)),
+      });
+    }
+    return tiendas.get(nombre);
+  };
+  globalThis.self = {
+    registration: { scope: "https://example.test/app/" },
+    location: { origin: "https://example.test" },
+    addEventListener: (type, fn) => { handlers[type] = fn; },
+    skipWaiting: async () => {},
+    clients: { claim: async () => {} },
+  };
+  globalThis.caches = { open: async nombre => tienda(nombre), keys: async () => [...tiendas.keys()] };
+  const catalogo = [{ id: "tema-x", file: "estudio-datos/descarga-x-0123456789abcdef.json",
+    title: "Tema X", kind: "tema", count: 1, group: "", block: "b1",
+    files: { "estudio-datos/descarga-x-0123456789abcdef.json": 3 },
+    pdfs: [{ path: "pdf/lecturas/x.pdf", version: "abc123", bytes: 3 }] }];
+  const json = data => new Response(JSON.stringify(data), { headers: { "Content-Type": "application/json" } });
+  globalThis.fetch = async peticion => {
+    const url = claveDe(peticion);
+    if (url.includes("estudio-datos/indice.json")) return json({ downloads: catalogo, blocks: [], pdfBase: "./" });
+    if (url.includes("/vendor/pdfjs/")) return lector(url);
+    return new Response("abc");
+  };
+  await import(`../app/estudio-sw.mjs?${marca}`);
+  const mensajes = [];
+  let esperada;
+  handlers.message({
+    data: { type: "packs-save", id: "tema-x", withPdfs: true },
+    ports: [{ postMessage: mensaje => mensajes.push(mensaje) }],
+    waitUntil: promesa => { esperada = promesa; },
+  });
+  await esperada;
+  const registro = await tienda("opofuente-descargas-indice-v1")
+    .match("https://example.test/app/estudio-datos/.descarga-tema-x");
+  return { final: mensajes.at(-1), registro: await registro.json(),
+    runtime: [...tienda("opofuente-estudio-runtime-v1").datos.keys()].sort() };
+};
+
+test("SW save(): con PDF guarda el lector antes de dar la descarga por completa", async () => {
+  const { final, registro, runtime } = await descargaConPdf("lector-ok", () => new Response("js"));
+  assert.equal(final.ok, true, JSON.stringify(final));
+  assert.equal(registro.partial, false);
+  assert.deepEqual(runtime, ["https://example.test/app/vendor/pdfjs/pdf.min.mjs",
+    "https://example.test/app/vendor/pdfjs/pdf.worker.min.mjs"]);
+});
+
+test("SW save(): si el lector falla, la descarga queda parcial", async () => {
+  const { final, registro } = await descargaConPdf("lector-ko", url =>
+    url.endsWith("worker.min.mjs") ? new Response("", { status: 503 }) : new Response("js"));
+  assert.equal(final.ok, false);
+  assert.match(final.error, /lector de PDF/);
+  assert.equal(registro.partial, true);
+});
+
+test("práctica sin red: no se borra la tanda con el banco incompleto y Continúa usa guidedSummary", async () => {
+  const mjs = await read("estudio.mjs");
+  assert.match(mjs, /if \(!complete\) return notify\([^\n]+\);\s*clearSavedPractice\(saved\);/);
+  assert.match(mjs, /const programaIds = new Set\(\(directory\.pdfTopics \?\? directory\.guidedSummary \?\? \[\]\)/);
 });

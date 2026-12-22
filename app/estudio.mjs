@@ -200,10 +200,14 @@ function blocksForTopics(topicIds) {
   return wanted.size ? [...wanted] : undefined;
 }
 
+// Con conexión, con la biblioteca completa o sin descargas, questions() lee el
+// banco entero; si no, solo lo que cubren las descargas.
+const fullBank = () => Boolean(studyOnline() || nativeLibrary.complete || !savedDownloads.size);
+
 async function questions(blocks = undefined, topicIds = undefined) {
   const wanted = blocks ?? (topicIds?.length ? blocksForTopics(new Set(topicIds)) : undefined) ??
     directory.blocks.map(b => b.id);
-  if (studyOnline() || nativeLibrary.complete || !savedDownloads.size) {
+  if (fullBank()) {
     return (await Promise.all(directory.blocks.filter(b => wanted.includes(b.id)).map(b => json(b.file)))).flat();
   }
   const packs = await Promise.all([...savedDownloads.values()]
@@ -423,7 +427,7 @@ async function home() {
     paso = siguientePaso(libraryChoice.program, estudios, directory?.pdfTopics ?? directory?.guidedSummary ?? []);
   } catch { /* Sin progreso guiado legible: Inicio usa la práctica guardada o el estado vacío. */ }
   const pasoTema = paso.temaId ? (directory.pdfTopics ?? directory.guidedSummary ?? []).find(t => t.id === paso.temaId) ?? null : null;
-  const programaIds = new Set((directory.pdfTopics ?? []).filter(t => t.program === libraryChoice.program).map(t => t.id));
+  const programaIds = new Set((directory.pdfTopics ?? directory.guidedSummary ?? []).filter(t => t.program === libraryChoice.program).map(t => t.id));
   const guidedTs = estudios.filter(row => programaIds.has(row?.id) && row.updated)
     .reduce((max, row) => Math.max(max, row.updated), 0);
   const guidedPrimary = Boolean(paso.temaId) && (!saved || (saved.savedAt ?? 0) <= guidedTs);
@@ -525,10 +529,17 @@ async function home() {
     if (saved.packId) return startDownloadTest(savedDownloads.get(saved.packId), saved.packShort, saved);
     const stamp = ++launchVersion;
     try {
-      const byId = saved.questionIds && new Map((await questions(saved.blocks?.length ? saved.blocks : undefined)).map(q => [q.id, q]));
+      let complete = fullBank();
+      const load = async blocks => new Map((await questions(blocks)).map(q => [q.id, q]));
+      let byId = saved.questionIds && await load(saved.blocks?.length ? saved.blocks : undefined);
+      // Una pregunta que ya no está en sus bloques guardados puede haberse
+      // movido: antes de darla por retirada se mira en todo el banco.
+      if (byId && complete && saved.questionIds.some(id => !byId.has(id))) byId = await load();
+      complete &&= fullBank();
       if (stamp !== launchVersion) return;
       const rows = byId ? saved.questionIds.map(id => byId.get(id)) : saved.questions;
       if (rows.some(q => !q)) {
+        if (!complete) return notify("Sin conexión faltan preguntas de esta tanda. Queda guardada: continúa cuando vuelvas a tener red.");
         clearSavedPractice(saved);
         home();
         return notify("El banco se ha actualizado. Empieza otra tanda para continuar desde tu progreso.");
@@ -1800,9 +1811,28 @@ function hydrateTopicSheet(entry, materials, table, info, id) {
   }
 }
 
+function savedPdfAsset(topic) {
+  if (!topic?.pdf) return null;
+  const target = new URL(topic.pdf, new URL(directory.pdfBase, import.meta.url)).pathname;
+  for (const pack of savedDownloads.values()) {
+    for (const asset of pack.assets ?? []) {
+      try {
+        const url = new URL(asset.url);
+        if (url.pathname === target) return url;
+      } catch { /* URL guardada inválida: se ignora. */ }
+    }
+  }
+  return null;
+}
+
 function pdfUrl(topic, page = 1) {
-  const file = new URL(topic.pdf, new URL(directory.pdfBase, import.meta.url));
-  file.searchParams.set("v", topic.version);
+  const base = new URL(topic.pdf, new URL(directory.pdfBase, import.meta.url));
+  // Sin red se usa la copia guardada aunque su ?v sea de una edición
+  // anterior: el PDF sigue siendo válido y no desaparece tras actualizar.
+  const offline = !studyOnline() && !nativeLibrary.complete;
+  const saved = offline ? savedPdfAsset(topic) : null;
+  const file = saved ?? base;
+  if (!saved) file.searchParams.set("v", topic.version);
   file.hash = `page=${page}`;
   return file.href;
 }
@@ -1868,9 +1898,7 @@ function summaryOf(topic) {
 function pdfAvailable(topic) {
   if (!directory.pdfBase || !topic) return false;
   if (studyOnline() || nativeLibrary.complete) return true;
-  const file = new URL(pdfUrl(topic));
-  file.hash = "";
-  return [...savedDownloads.values()].some(pack => pack.assets.some(asset => asset.url === file.href));
+  return Boolean(savedPdfAsset(topic));
 }
 
 const questionPdfTopic = q => {
@@ -1932,6 +1960,12 @@ function bindQuestionPdf(q, auto = false, trigger = get("answer-pdf")) {
   let closedPosition;
   trigger.setAttribute("aria-expanded", String(!reader.hidden && reader.dataset.target === target));
   const show = focus => {
+    // El lector se carga bajo demanda: sin él, <study-pdf> aún no tiene métodos.
+    if (!customElements.get("study-pdf")) {
+      loadPdfViewer().then(() => { if (trigger.isConnected) show(focus); },
+        () => notify("No se pudo cargar el lector de PDF."));
+      return;
+    }
     if (reader.hidden || reader.dataset.target !== target) {
       const text = closedPosition?.text ?? false;
       const zoom = readingState?.pdfZoom ?? 1;
@@ -3548,6 +3582,24 @@ function updateDownloads(data) {
   loadedPacks = true;
 }
 
+function packNeedsUpdate(savedPack, catalogPack) {
+  if (!catalogPack) return false;
+  if (savedPack.file !== catalogPack.file) return true;
+  const oldPdfs = new Map((savedPack.assets ?? []).map(asset => {
+    const url = new URL(asset.url);
+    return [url.pathname, url];
+  }));
+  return (catalogPack.pdfs ?? []).some(pdf => {
+    const target = new URL(pdf.path, new URL(directory.pdfBase, import.meta.url)).pathname;
+    const old = oldPdfs.get(target);
+    return !old || old.searchParams.get("v") !== pdf.version || (pdf.bytes && Number(assetBytes(savedPack, old.href)) !== pdf.bytes);
+  });
+}
+
+function assetBytes(pack, url) {
+  return (pack.assets ?? []).find(asset => asset.url === url)?.bytes ?? 0;
+}
+
 function packRow(pack, saved = false, hasMisses = false) {
   const full = saved ? savedDownloads.get(pack.id) : pack;
   const state = full && packPractice(full);
@@ -3560,7 +3612,7 @@ function packRow(pack, saved = false, hasMisses = false) {
   const shortFirst = test && pack.count > 15 && !state;
   const label = test ? (state ? `Continuar · ${state.index + 1}` : "Test completo") : "Abrir supuesto";
   const management = `${pack.kind !== "escrito" && hasMisses ? print(["missed", "Repasar falladas"]) : ""}
-    ${pending && pending.file !== pack.file && studyOnline() ? print(["download", "Actualizar"]) : ""}
+    ${pending && packNeedsUpdate(pack, pending) && studyOnline() ? print(["download", "Actualizar"]) : ""}
     ${print(["delete", "Borrar descarga"])}`;
   return `<article class="download-row${saved ? " is-saved" : ""}" data-pack-card="${esc(pack.id)}">
     <div><h3>${esc(pack.title)}</h3><p class="muted">${pack.count} ${pack.kind === "escrito" ? "ejercicios" : "preguntas"}

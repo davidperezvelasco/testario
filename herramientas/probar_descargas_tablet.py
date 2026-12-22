@@ -24,6 +24,13 @@ class TestServer(PublishedFiles):
         super().do_GET()
 
 
+def download_catalog(context, url, manifest):
+    """El índice partido nombra el catálogo en downloadsFile; el antiguo lo trae dentro."""
+    if "downloads" in manifest:
+        return manifest["downloads"]
+    return context.request.get(urljoin(url, "estudio-datos/" + manifest["downloadsFile"])).json()
+
+
 def wait_ready(page):
     expect(page.locator("main h1").first).to_be_visible(timeout=20000)
     page.wait_for_function("() => document.querySelector('#primary-nav') && !document.querySelector('#primary-nav').hasAttribute('inert')")
@@ -44,11 +51,13 @@ def leave_session(page):
 def open_view(page, view):
     leave_session(page)
     wait_ready(page)
-    if view in ("home", "guided", "study", "review"):
-        page.locator(f'#primary-nav [data-view="{view}"]').click()
+    # En escritorio la barra lateral también tiene accesos directos.
+    direct = page.locator(f'#primary-nav [data-view="{view}"]')
+    if view in ("home", "guided", "study", "review") or direct.is_visible():
+        direct.click()
         return
     page.locator("#mas-toggle").click()
-    tile = page.locator(f'[data-view="{view}"]')
+    tile = page.locator(f'#mas-sheet [data-view="{view}"]')
     expect(tile).to_be_visible()
     tile.evaluate("el => el.click()")
 
@@ -125,7 +134,7 @@ def run(browser, url, output):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     manifest = context.request.get(urljoin(url, "estudio-datos/indice.json")).json()
-    theme_pack = next(pack for pack in manifest["downloads"] if pack["id"] == "tema-b1-t01")
+    theme_pack = next(pack for pack in download_catalog(context, url, manifest) if pack["id"] == "tema-b1-t01")
     theme_count = theme_pack["count"]
     rows = context.request.get(urljoin(url, f'estudio-datos/{theme_pack["file"]}')).json()["rows"]
     question = rows[0]
@@ -209,6 +218,7 @@ def run(browser, url, output):
     expect(page.locator("#question-flow")).to_contain_text("Cómo plantear el supuesto")
     page.locator('[data-choice="0"]').click()
     page.locator("#next").click()
+    expect(page.locator(".session-position")).to_have_text("2 / 36")
     page.locator("#exit-case").click()
     expect(page.get_by_role("heading", name="Descargas", exact=True)).to_be_visible()
     page.locator('[data-pack-card="caso-sup4-supuesto-06"] [data-pack-action="open"]').click()
@@ -249,10 +259,48 @@ def interrupted(browser, url):
         pack.locator('[data-pack-action="download"]').click()
         expect(pack.locator(".pack-feedback")).to_contain_text("No se pudo guardar todo el material")
         expect(page.locator("#download-saved .download-row")).to_have_count(0)
-        assert page.evaluate('''async () => (await (await caches.open("opofuente-descargas-v1")).keys()).length''') == 0
+        # Descarga reanudable: lo bajado se conserva bajo un registro parcial.
+        state = page.evaluate('''async () => {
+            const urls = async name => (await (await caches.open(name)).keys()).map(key => key.url);
+            const index = await caches.open("opofuente-descargas-indice-v1");
+            const records = await Promise.all((await index.keys()).map(async key => (await index.match(key)).json()));
+            return { records, urls: await urls("opofuente-descargas-v1") };
+        }''')
+        assert [record["partial"] for record in state["records"]] == [True]
+        assert set(state["urls"]) <= {asset["url"] for asset in state["records"][0]["assets"]}
+        assert not any("/pdf/lecturas/b1-t01.pdf" in saved for saved in state["urls"])
     finally:
         TestServer.unavailable.clear()
     save(page, "tema-b1-t01", "tema", "constitución")
+    context.close()
+
+
+def offline_practice(browser, url):
+    """Sin red y con otra descarga, reanudar no borra la tanda que no puede cubrir."""
+    context = browser.new_context(viewport={"width": 1100, "height": 680})
+    page = context.new_page()
+    page.goto(url)
+    open_view(page, "library")
+    page.locator('[data-pdf-block="2"]').click()
+    page.locator('.pdf-topic:has([data-practice="b3-t03"]) details.topic-more summary').click()
+    page.locator('[data-practice="b3-t03"]').click()
+    page.get_by_role("button", name="15 nuevas", exact=True).click()
+    page.locator('[data-choice="0"]').click()
+    page.locator("#next").click()
+    expect(page.locator(".session-position")).to_have_text("2 / 15")
+    open_downloads(page)
+    save(page, "tema-b1-t01", "tema", "constitución")
+    saved = page.evaluate('() => localStorage.getItem("opofuente-practica-v1")')
+    context.set_offline(True)
+    page.reload()
+    wait_ready(page)
+    page.locator("#resume-practice").click()
+    expect(page.locator("#notification")).to_contain_text("Queda guardada")
+    assert page.evaluate('() => localStorage.getItem("opofuente-practica-v1")') == saved
+    context.set_offline(False)
+    page.reload()
+    page.locator("#resume-practice").click()
+    expect(page.locator(".session-position")).to_have_text("2 / 15")
     context.close()
 
 
@@ -357,7 +405,7 @@ def guided_study(browser, url, output):
     open_view(page, "study")
     page.locator("details.study-more summary").click()
     page.locator("#study-form").evaluate("form => form.dispatchEvent(new Event('change', {bubbles: true}))")
-    expect(page.locator("#bank-coverage")).to_contain_text("con apartado enlazado", timeout=15000)
+    expect(page.locator("#bank-coverage")).to_contain_text("con apartado concreto", timeout=15000)
     open_view(page, "priorities")
     page.locator("#priority-sort").select_option("changes")
     expect(page.locator(".program-change")).to_have_count(6)
@@ -383,16 +431,18 @@ def guided_topic(browser, url, output):
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
         index = context.request.get(urljoin(url, "estudio-datos/indice.json")).json()
-        pack = next(item for item in index["downloads"] if item["id"] == "tema-b3-t07")
-        route = context.request.get(urljoin(url, "estudio-datos/" + pack["file"])).json()["guided"]
+        pack = next(item for item in download_catalog(context, url, index) if item["id"] == "tema-b3-t07")
+        payload = context.request.get(urljoin(url, "estudio-datos/" + pack["file"])).json()
+        route = payload["guided"]
         chapter = next(s for s in route["sections"] if s["title"] == "HTML para reconocer la intención")
+        # La primera pregunta del control puede variar: se busca por su enunciado.
+        preguntas_control = [q for q in payload["rows"] if q["id"] in set(chapter["questionIds"])]
         page.goto(url)
         open_downloads(page)
         save(page, pack["id"], "tema", "aplicaciones web")
         context.set_offline(True)
         page.reload()
         page.locator('main [data-go="guided"]').tap()
-        page.locator('details.gt-block:has([data-guided="open"][data-value="b3-t07"]) > summary').tap()
         page.locator('[data-guided="open"][data-value="b3-t07"]').tap()
         page.locator(f'.route [data-guided="read"][data-value="{chapter["id"]}"]').tap()
         checkpoint = page.locator("#guided-checkpoint")
@@ -401,7 +451,12 @@ def guided_topic(browser, url, output):
             checkpoint.scroll_into_view_if_needed()
             page.screenshot(path=str(output / "lectura-movil-sin-red.png"))
         checkpoint.locator('[data-guided="start"]').tap()
-        page.locator(".guided-question [data-choice]").first.tap()
+        enunciado = " ".join(page.locator(".guided-question h1.prompt").inner_text().split())
+        actual = next((q for q in preguntas_control if " ".join(q["e"].split()) == enunciado), None)
+        if actual is None:
+            actual = next(q for q in preguntas_control if " ".join(q["e"].split()).startswith(enunciado[:60]))
+        opcion_erronea = (actual["c"] + 1) % len(actual["o"])
+        page.locator(f'.guided-question [data-choice="{opcion_erronea}"]').tap()
         expect(page.locator(".guided-correction")).to_be_visible()
         expect(page.get_by_role("heading", name="Tu respuesta: por qué no")).to_be_visible()
         page.locator("details.guided-distractors summary").tap()
@@ -435,6 +490,7 @@ def main():
         try:
             run(browser, args.url or local, args.capturas)
             interrupted(browser, local)
+            offline_practice(browser, local)
             leave_exam(browser, local)
             repository_case(browser, local)
             guided_study(browser, local, args.capturas)

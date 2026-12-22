@@ -900,3 +900,27 @@ y el coordinador aplicó todo lo que señaló:
   200 MB de Play; para Play harían falta asset packs; el APK directo funciona).
 - **Build público final**: 990 ficheros, 319,5 MB; `verificar_web` 0/0; Node
   80/0; pytest 472 + 1 skip; SW v30.
+
+## 22-12-2026 (noche): auditoría Opus 5.6 + actuación Sonnet
+
+- Informe auditor: `informes/publicacion/opus-auditoria-2026-12-22-noche.md`;
+  actuación: `informes/publicacion/sonnet-actuacion-2026-12-22-noche.md`.
+- **Offline real**: `save()` guarda PDF.js en `RUNTIME_CACHE` antes de marcar
+  una descarga con PDF como completa; instalaciones antiguas lo completan al
+  activar. `probar_descargas_tablet.py` pasa completo (incluye descarga
+  reanudable, práctica sin red y recorrido móvil sin conexión).
+- **Práctica sin red**: no se borra la tanda si el pack no cubre todas las
+  preguntas; se conserva y avisa. `home()` usa `guidedSummary` para «Continúa».
+- **Búsqueda PDF unificada**: un solo `goToMatch()` para desplegable, `< >` y
+  Enter; primer salto a la coincidencia 1, reelección estable, control de
+  `searchVersion` tras cada `await`, offset exacto + `.pdf-hit`.
+- **Índices**: unión de palabras cortadas a final de línea (`admi- nistracion`
+  → `administracion`), versión del normalizador en el nombre, ficheros
+  perezosos renombrados por hash del contenido final (sin huérfanos), rastros
+  comprobados también en `pdf-texto-*`.
+- **Teclado/recuperación**: Enter/Espacio solo sobre el papel; páginas fallidas
+  con botón Reintentar; `pagehide` respeta bfcache; PDF guardado de edición
+  anterior sigue abriendo sin red y avisa «Actualizar».
+- **Verificación**: SW v31; Node 83/0; pytest 483 + 1 skip; `probar_descargas_tablet.py`
+  OK; `verificar_web` 990 ficheros / 319,4 MB, 0/0. ZIP/APK privada y
+  APK/AAB públicos 1.0.1 (22) regenerados.
