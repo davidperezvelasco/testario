@@ -384,8 +384,7 @@ function savePractice(state) {
       localStorage.setItem(casePracticeKey(state.caseId), JSON.stringify({ ...saved, caseId: state.caseId, questionIds: questions.map(q => q.id) }));
       return;
     }
-    if (newOnly || rememberIds) saved.questionIds = questions.map(q => q.id);
-    else saved.questions = questions;
+    saved.questionIds = questions.map(q => q.id);
     localStorage.setItem(practiceKey, JSON.stringify({ state: saved }));
   } catch { /* El progreso de respuestas se guarda por separado. */ }
 }
@@ -1570,7 +1569,7 @@ async function openPractice(id, pack = undefined) {
 function figureMarkup(figure, base = url) {
   if (!figure) return "";
   const source = /^(?:https?:|\/|\.\/)/.test(figure.src) ? figure.src : new URL(figure.src, base);
-  const image = `<img src="${esc(source)}" alt="${esc(figure.alt || "")}" loading="lazy">`;
+  const image = `<img src="${esc(source)}" alt="${esc(figure.alt || "")}" loading="lazy" decoding="async">`;
   const canOpen = /^figuras\/[a-z0-9.-]+\.(?:png|jpe?g|webp)$/i.test(figure.src);
   return `<figure class="text-figure">${canOpen ? `<a href="${esc(source)}" target="_blank" rel="noopener" aria-label="Abrir figura a tamaño completo">${image}</a>` : image}`
     + `<figcaption>${esc(figure.alt || "")}</figcaption></figure>`;
@@ -1581,7 +1580,7 @@ function figureGrid(figures) {
     `<figure class="text-figure"><figcaption>${esc(figure.pie || "Figura de texto")}</figcaption>`
     + `<div class="reading">${readingText(figure.text)}</div></figure>` :
     `<figure><img src="${esc(new URL(figure.src, url))}"`
-    + ` alt="${esc(figure.alt || figure.pie || "")}" loading="lazy"><figcaption>${esc(figure.pie || figure.alt || "")}`
+    + ` alt="${esc(figure.alt || figure.pie || "")}" loading="lazy" decoding="async"><figcaption>${esc(figure.pie || figure.alt || "")}`
     + `${figure.page ? ` <span class="muted">· ${esc(figure.page)}</span>` : ""}</figcaption></figure>`).join("")}</div>`;
 }
 

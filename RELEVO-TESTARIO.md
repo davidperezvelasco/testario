@@ -878,3 +878,25 @@ y el coordinador aplicó todo lo que señaló:
 - **Build final**: 916 ficheros, 316,5 MB; Inicio 3G 3,89 s (antes 7,20 s),
   canvas PDF 0,87 s (antes 1,39 s); offline Inicio+Temas comprobado. Node 80/0,
   pytest 472 + 1 skip, `verificar_web` 0/0.
+
+## 22-12-2026 (cierre de pendientes)
+
+- **Búsqueda PDF completa**: índice de texto para los 124 temas principales
+  (125 ficheros, 22,8 MB; los resúmenes/lecturas cortos siguen con respaldo
+  paralelo). Al elegir un resultado se calcula el offset del párrafo con
+  `paragraphs()` y se muestra una marca visual `.pdf-hit`; probado «amparo» en
+  `b1-t01`: 0,12 s, offset 21,56 % en la página 2. Las rutas internas
+  `entrada/...` se eliminan del texto indexado.
+- **Práctica normal por IDs** en `localStorage` (sin guardar las preguntas
+  completas; la reanudación las carga desde los bloques), y `decoding="async"`
+  en figuras.
+- **`flpdf` local**: copiado a `herramientas_rust/bin/flpdf.exe` (ignorado por
+  git) y documentado `cargo install flpdf-cli --version 0.10.0 --root
+  herramientas_rust`; `optimizar_pdfs.py` lo detecta sin variable de entorno.
+- **ZIP/APK regenerados**: `empaquetar_estudio.py --con-pdf` usa `ZIP_STORED`
+  para PDFs; `opofuente-estudio.zip` (258 MB), APK privada (host 192.168.1.133)
+  y APK/AAB públicos 1.0.1 (22) reconstruidos. Aviso: el APK/AAB público con
+  toda la biblioteca PDF+índices pesa 217/210 MB (supera el módulo base de
+  200 MB de Play; para Play harían falta asset packs; el APK directo funciona).
+- **Build público final**: 990 ficheros, 319,5 MB; `verificar_web` 0/0; Node
+  80/0; pytest 472 + 1 skip; SW v30.

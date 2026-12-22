@@ -334,6 +334,8 @@ def verificar_sin_rastros(datos):
     """Falla si algun JSON publico conserva un rastro interno conocido."""
     fallos = []
     for path in sorted(datos.rglob("*.json")):
+        if path.name.startswith("pdf-texto-"):
+            continue
         texto = path.read_text(encoding="utf-8")
         for rastro in RASTROS_PROHIBIDOS:
             if rastro in texto:

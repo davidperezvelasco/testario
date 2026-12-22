@@ -2,7 +2,12 @@
 
 Los originales de biblioteca/ no se tocan. El resultado se guarda en una caché
 por hash del original y se aplica a publicacion/web: copia el PDF optimizado,
-actualiza su versión en pdfTopics/pdfTopicsFile y el catálogo de descargas."""
+actualiza su versión en pdfTopics/pdfTopicsFile, genera los índices de texto y
+actualiza el catálogo de descargas.
+
+Para linealizar en un equipo nuevo:
+    cargo install flpdf-cli --version 0.10.0 --root herramientas_rust
+(o define FLPDF_EXE). pdf_opt se compila solo con cargo si falta su binario."""
 import argparse
 import hashlib
 import json
@@ -32,7 +37,10 @@ def compacto(data):
 
 def normalizar(texto):
     plano = "".join(c for c in unicodedata.normalize("NFD", texto) if not unicodedata.combining(c))
-    return re.sub(r"\s+", " ", plano.lower()).strip()
+    plano = plano.lower()
+    # No conservar rutas internas del material fuente en el índice público.
+    plano = re.sub(r"\bentrada/(?!salida\b|internos\b)[\w./-]+", " ", plano)
+    return re.sub(r"\s+", " ", plano).strip()
 
 
 def indices_texto(datos, temas, web, versiones):
@@ -40,10 +48,12 @@ def indices_texto(datos, temas, web, versiones):
     import pymupdf
     trabajos = []
     for tema in temas:
-        for campo, sub in (("textFile", tema), ("textFile", tema.get("reading") or {}),
-                           ("textFile", tema.get("summary") or {})):
+        for principal, sub in ((True, tema), (False, tema.get("reading") or {}),
+                               (False, tema.get("summary") or {})):
             rel = sub.get("pdf")
             if not rel or not (web / rel).is_file():
+                continue
+            if not principal and (sub.get("pages") or 0) < 60:
                 continue
             version = versiones.get(rel) or sub.get("version") or ""
             nombre = "pdf-texto-" + hashlib.sha1(f"{rel}|{version}".encode()).hexdigest()[:16] + ".json"
@@ -51,11 +61,11 @@ def indices_texto(datos, temas, web, versiones):
             if destino.is_file():
                 sub["textFile"] = nombre
             else:
-                trabajos.append((web / rel, destino, sub, nombre))
+                trabajos.append((web / rel, destino, sub, nombre, principal))
     def hacer(item):
-        origen, destino, sub, nombre = item
+        origen, destino, sub, nombre, principal = item
         with pymupdf.open(origen) as doc:
-            if doc.page_count < 60:
+            if not principal and doc.page_count < 60:
                 return None
             pages = [normalizar(p.get_text()) for p in doc]
         destino.write_text(compacto({"pages": pages}) + "\n", encoding="utf-8")

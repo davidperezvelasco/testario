@@ -804,3 +804,5 @@ body[data-sesion="examen"] .insight { position: relative; z-index: 1; }
   .of study-pdf:has(.pdf-outline:not([hidden])) .pdf-paper { margin-left: 260px; }
   .of study-pdf:has(.pdf-outline:not([hidden])) .pdf-rail { margin-left: 0; }
 }
+
+.of study-pdf .pdf-hit { position: absolute; left: 4%; right: 4%; height: 2.2em; background: rgba(255, 221, 0, .38); border-radius: 4px; pointer-events: none; z-index: 2; }

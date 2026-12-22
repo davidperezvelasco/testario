@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from programas import PATRON_PROGRAMAS_PDF
 from publicar_estudio import OUT, ROOT, load
@@ -114,6 +114,8 @@ def main():
         for path, name in files:
             if downloads_zip is not None and name == f"estudio-datos/{manifest.get('downloadsFile')}":
                 zip_file.writestr(name, downloads_zip)
+            elif path.suffix.lower() == ".pdf":
+                zip_file.writestr(name, path.read_bytes(), compress_type=ZIP_STORED)
             else:
                 zip_file.write(path, arcname=name)
     with ZipFile(temp) as zip_file:

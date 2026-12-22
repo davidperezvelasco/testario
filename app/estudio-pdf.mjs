@@ -244,7 +244,20 @@ class StudyPdf extends HTMLElement {
       const idx = this.findMatches.findIndex(m => m.page === page && m.offset === offset);
       if (idx >= 0) this.findIndex = idx;
       this.pushHistory();
-      this.go(page, offset);
+      const item = idx >= 0 ? this.findMatches[idx] : null;
+      if (item?.pending) {
+        this.setHit(null, null);
+        this.go(page, 0);
+        this.locateHit(item).then(local => {
+          if (!this.isConnected || this.findMatches[this.findIndex] !== item) return;
+          item.offset = local; item.pending = false;
+          this.setHit(page, local);
+          this.go(page, local);
+        });
+      } else {
+        this.setHit(page, offset);
+        this.go(page, offset);
+      }
       this.updateFindNav();
     };
     this.onkeydown = event => {
@@ -729,6 +742,37 @@ class StudyPdf extends HTMLElement {
     return this.paragraphCache.get(page.pageNumber);
   }
 
+  setHit(page, offset) {
+    this.hitPage = page;
+    this.hitOffset = offset;
+    this.stack?.querySelectorAll(".pdf-hit").forEach(el => el.remove());
+    if (!this.stack || !Number.isInteger(page) || typeof offset !== "number") return;
+    const holder = this.stack.children[page - 1];
+    if (holder?.querySelector("canvas")) this.addHitMark(holder, page);
+  }
+
+  addHitMark(holder, number) {
+    holder.querySelectorAll(".pdf-hit").forEach(el => el.remove());
+    if (this.hitPage !== number || typeof this.hitOffset !== "number") return;
+    const mark = document.createElement("div");
+    mark.className = "pdf-hit";
+    mark.setAttribute("aria-hidden", "true");
+    mark.style.top = `${Math.max(0, Math.min(96, this.hitOffset * 100))}%`;
+    holder.append(mark);
+  }
+
+  async locateHit(item) {
+    try {
+      const page = await this.document.getPage(item.page);
+      const paragraphs = await this.paragraphs(page);
+      const needle = searchKey(item.term || "");
+      const found = paragraphs.find(p => searchKey(p.text).includes(needle));
+      return found?.offset ?? 0;
+    } catch {
+      return 0;
+    }
+  }
+
   async findPages(value) {
     const query = searchKey(value);
     const revision = ++this.searchVersion;
@@ -736,6 +780,7 @@ class StudyPdf extends HTMLElement {
     const results = this.find.querySelector("select");
     results.hidden = true;
     results.replaceChildren(new Option("Ir a una coincidencia", ""));
+    this.setHit(null, null);
     this.findTerm = value;
     this.findMatches = [];
     this.findIndex = -1;
@@ -764,7 +809,7 @@ class StudyPdf extends HTMLElement {
                 const start = Math.max(0, hit.pos - 24);
                 const excerpt = (start ? "…" : "") + hit.texto.slice(start, start + 100);
                 results.append(new Option(`p. ${hit.page} · ${excerpt}`, `${hit.page}:0`));
-                this.findMatches.push({ page: hit.page, offset: 0 });
+                this.findMatches.push({ page: hit.page, offset: 0, pending: true, term: value });
                 results.hidden = false;
                 found++;
               }
@@ -957,6 +1002,7 @@ class StudyPdf extends HTMLElement {
       if (this.inFlight.get(number) === state) {
         holder.replaceChildren(canvas);
         this.addLinkLayer(page, view, holder, number);
+        this.addHitMark(holder, number);
         try { page.cleanup(); } catch { /* Recursos ya liberados. */ }
       }
     } catch (error) {
