@@ -831,3 +831,29 @@ y el coordinador aplicó todo lo que señaló:
 - **Verificación**: `verificar_web` 864/322,5 MB 0/0; Node 80/0; pytest 472 + 1
   skipped; capturas 1440×900 y 390×844 revisadas (Inicio, catálogo, índice del
   tema, Repaso con TOC, PDF con índice acoplado, corrección de Tests).
+
+## 22-12-2026: cuarta pasada (Neon 4 + Opus 5.6), arranque perezoso, visor y Rust
+
+- **Neon 4 y Opus 5.6**: informes en
+  `informes/publicacion/neon-revision-4-2026-12-22.md`,
+  `informes/publicacion/opus-5.6-estudio-rust-2026-12-22.md` y estudio conjunto
+  en `informes/publicacion/estudio-rendimiento-rust-2026-12-22.md`.
+- **SW v27**: fuera PDF.js/legal/iconos grandes de la instalación inicial;
+  `RUNTIME_CACHE` los guarda al primer uso; armazón versionado cache-first;
+  descargas reanudables (registro parcial), 3 descargadores en paralelo y sin
+  `no-store` en URLs con hash.
+- **Arranque**: `estudio-tema-vista.mjs` y `estudio-pdf.mjs` se cargan al abrir
+  su vista (PDF con precarga en pointerover/focusin); glosario fuera de
+  `init()`; Inicio ya no descarga un pack de tema para «Apartado X de Y».
+  Medido en local: Inicio 2,03→0,42 s, catálogo 2,05→0,14 s, tema 1,14→0,30 s,
+  lectura 0,70→0,13 s, primer canvas PDF 2,56→0,88 s; Inicio 3G 7,20→5,48 s.
+- **Visor PDF**: `disableAutoFetch` + `rangeChunkSize` 64 KB, render de la
+  página visible primero, liberación de canvas (`width=height=0`) y
+  `page.cleanup()`, debounce de zoom 120 ms y búsqueda en 4 workers.
+- **Rust**: prototipo `herramientas_rust/pdf_opt` (pdfdiet): 200 MB→174,2 MB
+  (-12,9 %) en 22,3 s sobre los 330 PDFs, 0 fallos, texto/TOC/páginas
+  idénticos. `flpdf` (Rust) linealiza de verdad (+0,4 % en un PDF de 8 MB);
+  `lopdf` 0.48 no escribe `/Linearized` pese a la opción. Veredicto: mantener
+  PDF.js en cliente y usar Rust en el build; no reescribir el visor a WASM.
+- **Verificación**: `verificar_web` 864/322,5 MB 0/0; Node 80/0; pytest 472 + 1
+  skipped; red de Inicio comprobada (16 peticiones, sin PDF.js ni pack de tema).

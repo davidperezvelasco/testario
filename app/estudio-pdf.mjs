@@ -409,6 +409,7 @@ class StudyPdf extends HTMLElement {
     this.searchVersion++;
     this.observer?.disconnect();
     this.cancelCanvas();
+    clearTimeout(this.zoomTimer);
     cancelAnimationFrame(this.pendingScroll);
     this.pendingScroll = 0;
     this.loading?.destroy().catch(() => {});
@@ -419,7 +420,7 @@ class StudyPdf extends HTMLElement {
     try {
       const pdf = await loadLibrary();
       if (!this.isConnected) return;
-      this.loading = pdf.getDocument({ url: this.dataset.pdf, isEvalSupported: false, useWasm: false });
+      this.loading = pdf.getDocument({ url: this.dataset.pdf, isEvalSupported: false, useWasm: false, disableAutoFetch: true, rangeChunkSize: 65536 });
       this.document = await this.loading.promise;
       if (!this.isConnected) return;
       this.input.disabled = this.querySelector("[data-pdf-go]").disabled = false;
@@ -643,8 +644,11 @@ class StudyPdf extends HTMLElement {
   changeZoom(delta) {
     if (!this.document) return;
     const zoom = Math.min(3, Math.max(.3, this.zoom + delta));
-    if (this.stack) this.resizePages(zoom, this.anchorAt(this.paper.clientWidth / 2, this.paper.clientHeight / 2));
-    else {
+    if (this.stack) {
+      this.resizePages(zoom, this.anchorAt(this.paper.clientWidth / 2, this.paper.clientHeight / 2), undefined, 0, false);
+      clearTimeout(this.zoomTimer);
+      this.zoomTimer = setTimeout(() => { if (this.stack && this.isConnected) this.visiblePages(true); }, 120);
+    } else {
       this.zoom = Math.max(.8, zoom);
       this.renderText();
     }
@@ -692,13 +696,22 @@ class StudyPdf extends HTMLElement {
     const pdf = this.document;
     let found = 0;
     try {
-      for (let number = 1; number <= pdf.numPages && found < 30; number++) {
-        if (!this.isConnected || revision !== this.searchVersion) return;
-        const page = await pdf.getPage(number);
-        const paragraphs = await this.paragraphs(page);
-        if (!this.isConnected || revision !== this.searchVersion) return;
-        const match = paragraphs.find(paragraph => searchKey(paragraph.text).includes(query));
-        if (!match) continue;
+      const hits = [];
+      let next = 1;
+      const worker = async () => {
+        while (next <= pdf.numPages && hits.length < 30) {
+          const number = next++;
+          if (!this.isConnected || revision !== this.searchVersion) return;
+          const page = await pdf.getPage(number);
+          const paragraphs = await this.paragraphs(page);
+          if (!this.isConnected || revision !== this.searchVersion) return;
+          const match = paragraphs.find(paragraph => searchKey(paragraph.text).includes(query));
+          if (match) hits.push({ page: number, match });
+        }
+      };
+      await Promise.all(Array.from({ length: 4 }, () => worker()));
+      hits.sort((a, b) => a.page - b.page);
+      for (const { page: number, match } of hits.slice(0, 30)) {
         const start = Math.max(0, searchKey(match.text).indexOf(query) - 24);
         const excerpt = (start ? "…" : "") + match.text.slice(start, start + 100);
         results.append(new Option(`p. ${number} · ${excerpt}`, `${number}:${match.offset}`));
@@ -714,7 +727,6 @@ class StudyPdf extends HTMLElement {
       if (this.isConnected && revision === this.searchVersion) output.textContent = "No se pudo terminar la búsqueda.";
     }
   }
-
   toggleText() {
     const position = this.readingPosition();
     this.showText = !this.showText;
@@ -822,13 +834,24 @@ class StudyPdf extends HTMLElement {
     if (changed) this.dispatchEvent(new Event("pdf-page"));
     const keep = new Set();
     for (let n = Math.max(1, first.page - 1); n <= Math.min(this.document.numPages, last.page + 1); n++) keep.add(n);
-    for (const n of this.rendered ?? []) if (!keep.has(n)) this.stack.children[n - 1].replaceChildren();
+    for (const n of this.rendered ?? []) if (!keep.has(n)) {
+      const holder = this.stack.children[n - 1];
+      if (!holder) continue;
+      for (const canvas of holder.querySelectorAll("canvas")) { canvas.width = 0; canvas.height = 0; }
+      holder.replaceChildren();
+    }
     for (const [n, state] of this.inFlight) if (!keep.has(n) || (sharp && state.zoom !== this.zoom)) {
       state.task?.cancel();
       this.inFlight.delete(n);
     }
     this.rendered = keep;
-    for (const n of keep) this.drawPage(n);
+    const visibles = [];
+    for (let n = Math.max(1, first.page); n <= Math.min(this.document.numPages, last.page); n++) {
+      if (keep.has(n) && n !== page) visibles.push(n);
+    }
+    const vecinas = [...keep].filter(n => n !== page && !visibles.includes(n))
+      .sort((a, b) => Math.abs(a - page) - Math.abs(b - page));
+    for (const n of [page, ...visibles, ...vecinas]) if (keep.has(n)) this.drawPage(n);
   }
 
   async drawPage(number) {
@@ -853,6 +876,7 @@ class StudyPdf extends HTMLElement {
       if (this.inFlight.get(number) === state) {
         holder.replaceChildren(canvas);
         this.addLinkLayer(page, view, holder, number);
+        try { page.cleanup(); } catch { /* Recursos ya liberados. */ }
       }
     } catch (error) {
       if (error.name !== "RenderingCancelledException" && this.inFlight.get(number) === state) {
