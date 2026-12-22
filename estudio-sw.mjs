@@ -1,11 +1,12 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v26";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v27";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
+const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
 const BASE = self.registration.scope;
 const SHELL = [
-  "estudio.html", "legal.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-pdf.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
-  "estudio-tema.mjs", "estudio-tema-vista.mjs", "estudio-descargas.mjs", "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-512.png", "estudio-icon-maskable-192.png", "estudio-icon-maskable-512.png",
-  "vendor/ts-fsrs.mjs", "vendor/ts-fsrs.LICENSE", "vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs",
+  "estudio.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
+  "estudio-tema.mjs", "estudio-descargas.mjs", "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-maskable-192.png",
+  "vendor/ts-fsrs.mjs", "vendor/ts-fsrs.LICENSE",
   "estudio-datos/creditos.json",
 ];
 const MANIFEST = "estudio-datos/indice.json";
@@ -26,7 +27,7 @@ self.addEventListener("install", event => {
     .then(() => self.skipWaiting()));
 });
 
-const CURRENT_CACHES = [SHELL_CACHE, CONTENT_CACHE, RECORD_CACHE];
+const CURRENT_CACHES = [SHELL_CACHE, RUNTIME_CACHE, CONTENT_CACHE, RECORD_CACHE];
 
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
@@ -50,6 +51,28 @@ async function core(request) {
     if (saved) return saved;
     throw error;
   }
+}
+
+// Armazón versionado: la caché de esta versión es inmutable; si falta un
+// recurso (p. ej. un módulo recién dividido) se pide y se guarda.
+async function shell(request) {
+  const cache = await caches.open(SHELL_CACHE);
+  const saved = await cache.match(request);
+  if (saved) return saved;
+  const response = await fetch(request);
+  if (response.ok) await cache.put(request, response.clone());
+  return response;
+}
+
+// Recursos pesados que no deben frenar la instalación (PDF.js, legal, iconos
+// grandes): se guardan la primera vez que se usan y luego salen de caché.
+async function runtime(request) {
+  const cache = await caches.open(RUNTIME_CACHE);
+  const saved = await cache.match(request);
+  if (saved) return saved;
+  const response = await fetch(request);
+  if (response.ok) await cache.put(request, response.clone());
+  return response;
 }
 
 
@@ -84,7 +107,11 @@ self.addEventListener("fetch", event => {
     return;
   }
   if (SHELL.includes(relative)) {
-    event.respondWith(fresh(request, event));
+    event.respondWith(shell(request));
+    return;
+  }
+  if (relative === "legal.html" || relative.startsWith("vendor/pdfjs/") || relative.startsWith("estudio-icon-")) {
+    event.respondWith(runtime(request));
     return;
   }
   if (!relative.startsWith("estudio-datos/") && !target.pathname.endsWith(".pdf")) return;
@@ -117,10 +144,14 @@ async function overview() {
   const index = await caches.open(RECORD_CACHE);
   const existing = [];
   for (const pack of await records()) {
-    if ((await Promise.all(pack.assets.map(({ url }) => content.match(url)))).every(Boolean)) existing.push(pack);
-    else await index.delete(RECORD(pack.id));
+    const complete = (await Promise.all(pack.assets.map(({ url }) => content.match(url)))).every(Boolean);
+    if (complete) { existing.push({ ...pack, partial: false }); continue; }
+    // Descarga interrumpida: se conserva hasta 24 h para reanudarla sin
+    // volver a bajar lo ya guardado; después se limpia.
+    if (pack.partial && Date.now() - (pack.updatedAt ?? pack.savedAt ?? 0) < 86400000) continue;
+    await index.delete(RECORD(pack.id));
   }
-  await prune(content, existing);
+  await prune(content, await records());
   return existing;
 }
 
@@ -150,10 +181,6 @@ function packAssets(pack, manifest, withPdfs) {
 async function save(id, withPdfs, reply) {
   const manifestUrl = new URL(MANIFEST, BASE);
   const manifest = await (await core(new Request(manifestUrl))).json();
-  // El catálogo puede venir perezoso (downloadsFile) en vez de inline. Su
-  // nombre es relativo a estudio-datos/ (donde vive el índice), no a BASE:
-  // se resuelve contra la URL del manifiesto y se exige respuesta válida
-  // antes de parsear (un 404 devuelve HTML y rompería el JSON).
   const catalog = manifest.downloads ?? [];
   if (!manifest.downloads && manifest.downloadsFile) {
     const respuesta = await fetch(new URL(manifest.downloadsFile, manifestUrl));
@@ -166,28 +193,47 @@ async function save(id, withPdfs, reply) {
   const content = await caches.open(CONTENT_CACHE);
   const index = await caches.open(RECORD_CACHE);
   const assets = packAssets(pack, manifest, withPdfs);
+  const total = assets.reduce((sum, item) => sum + item.bytes, 0);
+  const baseRecord = { id, file: pack.file, title: pack.title, kind: pack.kind,
+    count: pack.count, group: pack.group, block: pack.block, assets,
+    withPdfs: Boolean(withPdfs && manifest.pdfBase && pack.pdfs.length) };
+  const previous = await index.match(RECORD(id)).then(r => r ? r.json() : null).catch(() => null);
+  // Registro parcial: si se corta la red, prune() respeta lo ya bajado y la
+  // próxima pulsación de Descargar continúa desde ahí.
+  await index.put(RECORD(id), new Response(JSON.stringify({ ...baseRecord,
+    partial: true, savedAt: previous?.savedAt ?? Date.now(), updatedAt: Date.now() }),
+    { headers: { "Content-Type": "application/json" } }));
   let loaded = 0;
-  try {
-    for (const asset of assets) {
-      if (!await content.match(asset.url)) {
-        const response = await fetch(asset.url, { cache: "no-store" });
-        if (!response.ok) throw Error("No se pudo guardar todo el material. Vuelve a intentarlo con conexión.");
-        const blob = await response.blob();
-        if (blob.size !== asset.bytes) throw Error("El material cambió durante la descarga. Recarga e inténtalo de nuevo.");
-        await content.put(asset.url, new Response(blob, { headers: { "Content-Type": response.headers.get("Content-Type") || blob.type } }));
+  let firstError;
+  const pending = [...assets];
+  const worker = async () => {
+    while (pending.length && !firstError) {
+      const asset = pending.shift();
+      try {
+        if (!await content.match(asset.url)) {
+          const response = await fetch(asset.url);
+          if (!response.ok) throw Error("No se pudo guardar todo el material. Vuelve a intentarlo con conexión.");
+          const blob = await response.blob();
+          if (blob.size !== asset.bytes) throw Error("El material cambió durante la descarga. Recarga e inténtalo de nuevo.");
+          await content.put(asset.url, new Response(blob, { headers: { "Content-Type": response.headers?.get?.("Content-Type") || blob.type || "application/octet-stream" } }));
+        }
+        loaded += asset.bytes;
+        reply.postMessage({ progress: loaded, total });
+      } catch (error) {
+        if (!firstError) firstError = error;
       }
-      loaded += asset.bytes;
-      reply.postMessage({ progress: loaded, total: assets.reduce((sum, item) => sum + item.bytes, 0) });
     }
-    await index.put(RECORD(id), new Response(JSON.stringify({ id, file: pack.file, title: pack.title, kind: pack.kind,
-      count: pack.count, group: pack.group, block: pack.block, assets,
+  };
+  try {
+    await Promise.all([worker(), worker(), worker()]);
+    if (firstError) throw firstError;
+    await index.put(RECORD(id), new Response(JSON.stringify({ ...baseRecord,
       withPdfs: Boolean(withPdfs && manifest.pdfBase && pack.pdfs.length),
-      savedAt: Date.now() }), { headers: { "Content-Type": "application/json" } }));
+      partial: false, savedAt: Date.now() }), { headers: { "Content-Type": "application/json" } }));
   } finally {
-    await prune(content, await records());
+    if (!firstError) await prune(content, await records());
   }
 }
-
 let queue = Promise.resolve();
 self.addEventListener("message", event => {
   const { type, id, withPdfs } = event.data ?? {};

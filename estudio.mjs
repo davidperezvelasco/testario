@@ -2,9 +2,7 @@ import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
 import { enableDownloads, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
 import { pendingQuestions, questionCoverage, questionKey } from "./estudio-recorrido.mjs";
-import { createGuidedView } from "./estudio-tema-vista.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
-import "./estudio-pdf.mjs";
 import "./estudio-atras.mjs";
 
 const main = document.querySelector("main");
@@ -95,6 +93,9 @@ const button = (label, id, extra = "") => `<button type="button" class="button $
 const heading = (title, copy = "") =>
   `<div class="heading"><h1>${title}</h1>${copy ? `<p>${copy}</p>` : ""}</div>`;
 const get = id => document.getElementById(id);
+
+let pdfViewerPromise;
+const loadPdfViewer = () => (pdfViewerPromise ??= import("./estudio-pdf.mjs"));
 
 function notify(message) {
   clearTimeout(noticeTimeout);
@@ -234,7 +235,7 @@ function studySample(rows, count, prioritizeRecent = false) {
 
 const masViews = ["exam", "agenda", "cases", "open-practice", "library", "priorities", "progress", "downloads"];
 function setMain(view, html, focus = true) {
-  if (activeView === "guided" && view !== "guided") guided.leave();
+  if (activeView === "guided" && view !== "guided") guided?.leave();
   activeView = view;
   document.title = `${labels[view] ?? view} · Testario`;
   if (breadcrumb) breadcrumb.textContent = labels[view] ?? "";
@@ -406,17 +407,6 @@ async function home() {
     paso = siguientePaso(libraryChoice.program, estudios, directory?.pdfTopics ?? []);
   } catch { /* Sin progreso guiado legible: Inicio usa la práctica guardada o el estado vacío. */ }
   const pasoTema = paso.temaId ? directory.pdfTopics?.find(t => t.id === paso.temaId) ?? null : null;
-  let apartadoTexto = "";
-  if (paso.temaId && paso.apartadoId && pasoTema) {
-    try {
-      const pack = guidedPack(pasoTema);
-      if (pack) {
-        const sections = (await json(pack.file)).guided?.sections ?? [];
-        const idx = sections.findIndex(s => s.id === paso.apartadoId);
-        if (idx >= 0) apartadoTexto = `Apartado ${idx + 1} de ${sections.length} · ${sections[idx].title}`;
-      }
-    } catch { /* El detalle de B basta si el paquete no abre. */ }
-  }
   const programaIds = new Set((directory.pdfTopics ?? []).filter(t => t.program === libraryChoice.program).map(t => t.id));
   const guidedTs = estudios.filter(row => programaIds.has(row?.id) && row.updated)
     .reduce((max, row) => Math.max(max, row.updated), 0);
@@ -465,8 +455,7 @@ async function home() {
     <path d="M77 138h320v7H77zm9 10h300v9H86z" fill="#a8c6a9"/>
     <path d="M86 274h300v7H86zm-10 9h304v7H76zm-10 9h300v7H66zm-10 9h300v9H56z" fill="#a9c5a5"/>
     <path d="M0 310q44-55 94-17 42-5 63 17" fill="#3d7963"/></svg>`;
-  const detallePaso = [apartadoTexto, paso.detalle].filter(Boolean)
-    .filter((value, i, all) => all.indexOf(value) === i).join(" · ");
+  const detallePaso = paso.detalle || "";
   const btnExam = pausedExam
     ? `<button type="button" class="action soft" id="resume-exam">Continuar simulacro guardado ${icoArrow}</button>` : "";
   const btnIndex = pasoTema
@@ -514,8 +503,8 @@ async function home() {
     homeProgram.onchange = () => { setProgram(homeProgram.value); home(); };
   }
   if (pausedExam && get("resume-exam")) get("resume-exam").onclick = resumeExam;
-  if (guidedPrimary && pasoTema) get("resume-guided").onclick = () => guided.open(paso.temaId, true);
-  if (get("home-index")) get("home-index").onclick = () => guided.open(paso.temaId, false);
+  if (guidedPrimary && pasoTema) get("resume-guided").onclick = () => abrirGuiado(paso.temaId, true);
+  if (get("home-index")) get("home-index").onclick = () => abrirGuiado(paso.temaId, false);
   if (saved && get("resume-practice")) get("resume-practice").onclick = async () => {
     if (saved.packId) return startDownloadTest(savedDownloads.get(saved.packId), saved.packShort, saved);
     const stamp = ++launchVersion;
@@ -1817,8 +1806,9 @@ function collectionQuestionLinks(question) {
     ${collectionPdf(entry.kind, entry.key, `Solucionario · p. ${entry.key}`, question.e)}</div>${collectionCredit(collection)}`;
 }
 
-function openPdf(topic, page = 1, { position, onClose, offset = 0 } = {}) {
+async function openPdf(topic, page = 1, { position, onClose, offset = 0 } = {}) {
   if (!topic || !directory.pdfBase) return;
+  try { await loadPdfViewer(); } catch { notify("No se pudo cargar el lector de PDF."); return; }
   const file = pdfUrl(topic, page);
   const focused = document.activeElement;
   const dialog = document.createElement("dialog");
@@ -2278,7 +2268,7 @@ function bindPdfShelf() {
   shelf.onclick = event => {
     const btn = event.target.closest("[data-pdf], [data-practice], [data-guided-topic]");
     if (!btn) return;
-    if (btn.dataset.guidedTopic) return guided.open(btn.dataset.guidedTopic);
+    if (btn.dataset.guidedTopic) return abrirGuiado(btn.dataset.guidedTopic);
     const topic = pdfTopicFor(btn.dataset.pdf || btn.dataset.practice);
     if (!topic) return;
     if (btn.dataset.summary && topic.summary) openPdf({ ...topic, ...topic.summary, title: `${topic.title} · Resumen breve` });
@@ -2494,7 +2484,11 @@ async function refreshCards() {
 
 const guidedPack = topic => savedDownloads.get(`tema-${topic.id}`) ??
   directory.downloads?.find(item => item.id === `tema-${topic.id}`);
-const guided = createGuidedView({
+let guided = null, guidedPromise = null;
+function loadGuided() {
+  if (guided) return Promise.resolve(guided);
+  guidedPromise ??= import("./estudio-tema-vista.mjs").then(({ createGuidedView }) => {
+    guided = createGuidedView({
   main, directory: () => directory, render: html => setMain("guided", html),
   loadPack: async topic => {
     try { await ensureLazy(["downloads", "glossary", "exams"]); } catch { /* Sin conexión: manda la copia guardada. */ }
@@ -2518,8 +2512,13 @@ const guided = createGuidedView({
   questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf,
   getProgram, setProgram, practiceTopic: topic => startTopicPractice(topic, false, 10), goView: go,
 });
+    return guided;
+  }).finally(() => { guidedPromise = null; });
+  return guidedPromise;
+}
+const abrirGuiado = (...args) => loadGuided().then(g => g.open(...args)).catch(error => notify(error.message));
 
-const pages = { home, guided: guided.catalog, study: studySetup, exam: examSetup, agenda, review: reviewSetup,
+const pages = { home, guided: () => guided.catalog(), study: studySetup, exam: examSetup, agenda, review: reviewSetup,
   cases: caseSetup, library, priorities: priorityView, progress: progressView, downloads: downloadsView };
 
 async function go(view) {
@@ -2534,6 +2533,12 @@ async function go(view) {
       if (version === launchVersion) setMain(view, '<p role="status" class="of-home">Cargando…</p>');
     }, 150);
     try { await ensureLazy(needs); } catch { /* Sin el perezoso, la vista pinta lo que haya en el índice. */ }
+    finally { clearTimeout(aviso); }
+    if (version !== launchVersion) return;
+  }
+  if (view === "guided" && !guided) {
+    const aviso = setTimeout(() => { if (version === launchVersion) setMain("guided", '<p role="status" class="of-home">Cargando temas.</p>'); }, 150);
+    try { await loadGuided(); } catch { /* La vista mostrará el error de carga. */ }
     finally { clearTimeout(aviso); }
     if (version !== launchVersion) return;
   }
@@ -3852,10 +3857,14 @@ async function init() {
   definitions = glossaryLookup(directory.glossary ?? []);
   // El glosario perezoso se pide tras el primer pintado; las vistas que lo
   // necesitan lo esperan con ensureLazy (go/loadSession).
-  loadGlossary().catch(() => {});
   blockNames = Object.fromEntries(directory.blocks.map(b => [b.id, b.name.split(" · ")[0]]));
   await progress.migrateLegacy();
   await refreshCards();
+  const precalentarPdf = event => {
+    if (event.target.closest?.("[data-pdf],[data-case-pdf],[data-summary],[data-reading]")) loadPdfViewer().catch(() => {});
+  };
+  main.addEventListener("pointerover", precalentarPdf, { passive: true });
+  main.addEventListener("focusin", precalentarPdf);
   main.addEventListener("click", event => {
     const packButton = event.target.closest("[data-pack-go]");
     if (packButton?.dataset.packGo) {
