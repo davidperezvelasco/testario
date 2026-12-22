@@ -1,11 +1,11 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v27";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v29";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
 const BASE = self.registration.scope;
 const SHELL = [
   "estudio.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
-  "estudio-tema.mjs", "estudio-descargas.mjs", "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-maskable-192.png",
+  "estudio-tema.mjs", "estudio-tema-vista.mjs", "estudio-pdf.mjs", "estudio-descargas.mjs", "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-maskable-192.png",
   "vendor/ts-fsrs.mjs", "vendor/ts-fsrs.LICENSE",
   "estudio-datos/creditos.json",
 ];
@@ -23,6 +23,19 @@ self.addEventListener("install", event => {
       await cache.addAll([...SHELL.filter(path => path !== "estudio-datos/creditos.json"), MANIFEST]
         .map(path => new URL(path, BASE)));
       await cache.add(new URL("estudio-datos/creditos.json", BASE)).catch(() => {});
+      // El catálogo de temas es perezoso en la página, pero se guarda en la
+      // instalación para que Temas y los PDF funcionen sin conexión desde el inicio.
+      try {
+        const manifiesto = await (await cache.match(new URL(MANIFEST, BASE)))?.json();
+        const perezosos = ["pdfTopicsFile", "glossaryFile", "downloadsFile", "examsFile"]
+          .map(campo => manifiesto?.[campo]).filter(Boolean);
+        // Metadatos necesarios para que Temas, glosario y exámenes funcionen
+        // sin conexión desde la primera instalación (los packs y PDFs siguen
+        // siendo bajo demanda).
+        const cacheRuntime = await caches.open(RUNTIME_CACHE);
+        await Promise.all(perezosos.map(nombre =>
+          cacheRuntime.add(new URL("estudio-datos/" + nombre, BASE)).catch(() => {})));
+      } catch { /* Sin catálogo perezoso: se pedirá al abrir Temas. */ }
     })
     .then(() => self.skipWaiting()));
 });
@@ -110,7 +123,8 @@ self.addEventListener("fetch", event => {
     event.respondWith(shell(request));
     return;
   }
-  if (relative === "legal.html" || relative.startsWith("vendor/pdfjs/") || relative.startsWith("estudio-icon-")) {
+  if (relative === "legal.html" || relative.startsWith("vendor/pdfjs/") || relative.startsWith("estudio-icon/") || relative.startsWith("estudio-icon-")
+      || /^estudio-datos\/(?:pdf-catalogo|pdf-texto|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/.test(relative)) {
     event.respondWith(runtime(request));
     return;
   }

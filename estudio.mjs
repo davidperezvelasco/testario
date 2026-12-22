@@ -1,451 +1,26 @@
-import * as progress from "./estudio-progreso.mjs";
-import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
-import { enableDownloads, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
-import { pendingQuestions, questionCoverage, questionKey } from "./estudio-recorrido.mjs";
-import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
-import "./estudio-atras.mjs";
-
-const main = document.querySelector("main");
-const breadcrumb = document.querySelector("#breadcrumb");
-const notification = document.querySelector("#notification");
-const url = new URL("./estudio-datos/", import.meta.url);
-const labels = { home: "Inicio", guided: "Temas", study: "Tests", review: "Repaso", exam: "Simulacros", agenda: "Convocatorias",
-  cases: "Supuestos", "open-practice": "Práctica escrita", library: "Temario", priorities: "Qué estudiar", progress: "Mi progreso",
-  session: "Sesión", results: "Corrección", downloads: "Descargas" };
-const number = new Intl.NumberFormat("es-ES", { useGrouping: "always" });
-const score = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 2 });
-const cached = new Map();
-const practiceKey = "opofuente-practica-v1";
-const packPracticeKey = "opofuente-practicas-descargables-v1";
-const casePracticeKey = id => `opofuente-caso-${id}-v1`;
-let directory, definitions, blockNames, session, result, noticeTimeout, countdown, activeView;
-let cards = new Map();
-let studyFilters;
-let studyScopePreselect = "";
-let libraryChoice = { program: "tai-2026", blocks: {} };
-// Programas registrados (indice.json → programs; reserva si el índice es viejo).
-const fallbackPrograms = [
-  { id: "tai-2026", short: "TAI", name: "TAI 2026", scope: "tai", exam: { questions: 80, minutes: 120, denom: 3 } },
-  { id: "cyl-soporte-2026", short: "Soporte CyL", name: "Soporte informático · Castilla y León", scope: "cyl", exam: { questions: 80, minutes: 97, denom: 4 } },
-];
-const directoryPrograms = () => directory?.programs?.length ? directory.programs : fallbackPrograms;
-const programEntry = id => directoryPrograms().find(p => p.id === id);
-const programShort = id => programEntry(id)?.short ?? id;
-const programName = id => programEntry(id)?.name ?? id;
-const programScope = id => programEntry(id)?.scope ?? "";
-// Programa activo único (UX-10): memoria (libraryChoice) y localStorage en
-// sincronía. getProgram() adopta lo guardado si el índice ya lo registra;
-// setProgram es la única vía de cambio desde Inicio, Temas, el temario,
-// Qué estudiar, Simulacros (vía defecto) y Mi progreso.
-const programStorageKey = "opofuente-programa-v1";
-const getProgram = () => {
-  try {
-    const guardado = localStorage.getItem(programStorageKey);
-    if (guardado && programEntry(guardado)) libraryChoice.program = guardado;
-  } catch { /* Sin almacenamiento: manda la memoria de esta sesión. */ }
-  return libraryChoice.program;
-};
-const setProgram = id => {
-  if (!id || !programEntry(id)) return libraryChoice.program;
-  libraryChoice.program = id;
-  try { localStorage.setItem(programStorageKey, id); } catch { /* La memoria de la sesión sí queda. */ }
-  return id;
-};
-let launchVersion = 0;
-let busy = false;
-let savedDownloads = new Map(), packSelection = "", loadedPacks = false;
-const android = location.hostname === "appassets.androidplatform.net";
-let pcConnected = false;
-let nativeLibrary = {};
-const studyOnline = () => android ? pcConnected : navigator.onLine;
-let checkingPc = false;
-let pausedExam;
-
-async function checkStudyConnection() {
-  if (!android) { refreshDownloadConnection?.(); return; }
-  if (checkingPc) return;
-  checkingPc = true;
-  try {
-    const response = await fetch(new URL("./conexion-tablet.json", import.meta.url), { cache: "no-store" });
-    if (!response.ok) return;
-    const status = await response.json();
-    const changed = status.connected !== pcConnected || status.complete !== nativeLibrary.complete;
-    nativeLibrary = status;
-    pcConnected = status.connected === true;
-    if (status.updated && !session && ["home", "downloads"].includes(activeView) && !document.querySelector("dialog[open]")) {
-      const applied = await fetch(new URL("./usar-biblioteca.json", import.meta.url), { cache: "no-store" });
-      if (applied.ok && (await applied.json()).ready) { location.reload(); return; }
-    }
-    renderLibraryStatus();
-    if (changed) refreshDownloadConnection?.();
-  } catch { /* The downloaded library remains available. */ }
-  finally { checkingPc = false; }
-}
-
-const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-})[c]);
-const letter = i => "ABCD"[i] ?? "";
-const gradable = p => Number.isInteger(p.c);
-const usableForStudy = p => gradable(p) && p.keyState !== "sin_verificar";
-const inStudyBank = p => usableForStudy(p) && !p.outsideProgram;
-const button = (label, id, extra = "") => `<button type="button" class="button ${extra}" id="${id}">${label}</button>`;
-const heading = (title, copy = "") =>
-  `<div class="heading"><h1>${title}</h1>${copy ? `<p>${copy}</p>` : ""}</div>`;
-const get = id => document.getElementById(id);
-
-let pdfViewerPromise;
-const loadPdfViewer = () => (pdfViewerPromise ??= import("./estudio-pdf.mjs"));
-
-function notify(message) {
-  clearTimeout(noticeTimeout);
-  notification.textContent = message;
-  noticeTimeout = setTimeout(() => { notification.textContent = ""; }, 4800);
-}
-
-function json(file, cache = true) {
-  if (cache && cached.has(file)) return cached.get(file);
-  const promise = fetch(new URL(file, url), cache ? {} : { cache: "no-cache" }).then(response => {
-    if (!response.ok) throw Error("Este material necesita una conexión o una copia sin conexión.");
-    return response.json();
-  }).catch(error => {
-    cached.delete(file);
-    throw error;
-  });
-  if (cache) cached.set(file, promise);
-  return promise;
-}
-
-// Ficheros perezosos del índice (glossaryFile/downloadsFile/examsFile): el
-// índice ya no los trae inline y se piden bajo demanda, una sola vez. Los
-// índices antiguos con los campos inline siguen funcionando sin pedir nada.
-const lazyPromises = new Map();
-function loadLazy(field, fileField) {
-  if (Array.isArray(directory[field])) return Promise.resolve(directory[field]);
-  const file = directory[fileField];
-  if (!file) { directory[field] = []; return Promise.resolve(directory[field]); }
-  let pending = lazyPromises.get(field);
-  if (!pending) {
-    const cargar = nombre => json(nombre).then(data => {
-      directory[field] = Array.isArray(data) ? data : [];
-      if (field === "glossary") definitions = glossaryLookup(directory.glossary);
-      return directory[field];
-    });
-    pending = cargar(file).catch(async error => {
-      // Un indice cacheado de una edicion anterior puede apuntar a un
-      // fichero perezoso ya retirado: se refresca el indice y se reintenta
-      // una vez con el nombre nuevo.
-      if (!studyOnline()) throw error;
-      const fresh = await json("indice.json", false);
-      if (fresh && typeof fresh === "object") {
-        Object.assign(directory, fresh);
-        const next = fresh[fileField];
-        if (next && next !== file) return cargar(next);
-      }
-      throw error;
-    }).finally(() => lazyPromises.delete(field));
-    lazyPromises.set(field, pending);
-  }
-  return pending;
-}
-const loadGlossary = () => loadLazy("glossary", "glossaryFile");
-const loadExams = () => loadLazy("exams", "examsFile");
-const loadDownloads = () => loadLazy("downloads", "downloadsFile");
-const lazyLoaders = { glossary: loadGlossary, exams: loadExams, downloads: loadDownloads };
-async function ensureLazy(fields) {
-  await Promise.all(fields.map(field => lazyLoaders[field]?.() ?? Promise.resolve()));
-}
-// Vistas que necesitan un perezoso antes de pintar (go espera su carga).
-const lazyForView = { exam: ["exams"], agenda: ["exams"], study: ["downloads"],
-  library: ["downloads", "glossary"], guided: ["downloads", "glossary"], downloads: ["downloads"] };
-
-// Filas de un pack: los packs de tema traen {rows}, los de bloque apuntan al
-// fichero principal del bloque, que es una lista directa de preguntas.
-const packRows = data => Array.isArray(data) ? data : data?.rows ?? [];
-const packSourceRows = material => {
-  const rows = packRows(material);
-  return rows.length ? rows : material?.case?.questions ?? material?.written?.questions ?? [];
-};
-
-// Bloques que contienen las preguntas de unos temas, según el índice de
-// estudio (sin cargar el banco). Sin correspondencia: undefined (todos).
-function blocksForTopics(topicIds) {
-  const wanted = new Set();
-  for (const [block, topic] of directory.studyIndex ?? []) {
-    if (topicIds.has(topic)) wanted.add(block);
-  }
-  if (!wanted.size) {
-    for (const topic of topicIds) {
-      const prefix = String(topic).split("-")[0];
-      if (directory.blocks.some(block => block.id === prefix)) wanted.add(prefix);
-    }
-  }
-  return wanted.size ? [...wanted] : undefined;
-}
-
-async function questions(blocks = undefined, topicIds = undefined) {
-  const wanted = blocks ?? (topicIds?.length ? blocksForTopics(new Set(topicIds)) : undefined) ??
-    directory.blocks.map(b => b.id);
-  if (studyOnline() || nativeLibrary.complete || !savedDownloads.size) {
-    return (await Promise.all(directory.blocks.filter(b => wanted.includes(b.id)).map(b => json(b.file)))).flat();
-  }
-  const packs = await Promise.all([...savedDownloads.values()]
-    .filter(item => {
-      if (item.kind === "bloque") return wanted.includes(item.id.slice("bloque-".length));
-      if (item.kind !== "tema") return false;
-      if (!topicIds?.length) return true;
-      const pdfTopic = pdfTopicFor(item.id.slice("tema-".length));
-      return topicIds.includes(item.id.slice("tema-".length)) ||
-        topicIds.includes(pdfTopic?.id) || topicIds.includes(pdfTopic?.studyTopic);
-    })
-    .map(item => json(item.file)));
-  const rows = new Map(packs.flatMap(item => packRows(item).map(q => [q.id, q])));
-  return [...rows.values()].filter(q => wanted.includes(q.b));
-}
-
-function shuffle(items) {
-  const copy = [...items];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-function studySample(rows, count, prioritizeRecent = false) {
-  if (count < 1) return [];
-  const year = new Date().getFullYear();
-  const ordered = prioritizeRecent === "official" ? [...rows].sort((a, b) =>
-    Number(b.proof === "oficial") - Number(a.proof === "oficial") ||
-    (b.year || 0) - (a.year || 0) ||
-    Number(Boolean(b.x)) - Number(Boolean(a.x)) || a.id.localeCompare(b.id)) : prioritizeRecent ? rows.map(p => {
-    const age = Number.isInteger(p.year) ? Math.max(0, year - p.year) : null;
-    const recency = age === null ? 1 : 0.6 + 1.4 * Math.exp(-age / 4);
-    const weight = recency * (p.proof === "oficial" ? 1.25 : 1);
-    return { p, order: -Math.log(1 - Math.random()) / weight };
-  }).sort((a, b) => a.order - b.order).map(({ p }) => p) : shuffle(rows);
-  const seen = new Set();
-  return ordered.filter(p => {
-    const key = questionKey(p);
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  }).slice(0, count);
-}
-
-const masViews = ["exam", "agenda", "cases", "open-practice", "library", "priorities", "progress", "downloads"];
-function setMain(view, html, focus = true) {
-  if (activeView === "guided" && view !== "guided") guided?.leave();
-  activeView = view;
-  document.title = `${labels[view] ?? view} · Testario`;
-  if (breadcrumb) breadcrumb.textContent = labels[view] ?? "";
-  closeMasSheet();
-  document.querySelectorAll("#primary-nav [data-view]").forEach(btn => {
-    if (btn.dataset.view === view) btn.setAttribute("aria-current", "page");
-    else btn.removeAttribute("aria-current");
-  });
-  const masToggle = get("mas-toggle");
-  if (masToggle) {
-    const enNav = document.querySelector(`#primary-nav [data-view="${view}"]`);
-    if (masViews.includes(view) && !enNav) masToggle.setAttribute("aria-current", "page");
-    else masToggle.removeAttribute("aria-current");
-  }
-  main.innerHTML = html;
-  if (focus) main.focus();
-}
-
- 
-const themeKey = "opofuente-tema-v1";
-function savedTheme() {
-  try { return localStorage.getItem(themeKey) || "light"; } catch { return "light"; }
-}
-function applyTheme(value) {
-  try { localStorage.setItem(themeKey, value); } catch { /* Solo cambia esta sesión. */ }
-  if (value === "light" || value === "dark") document.documentElement.dataset.theme = value;
-  else document.documentElement.removeAttribute("data-theme");
-  document.querySelectorAll('input[name="of-theme"]').forEach(input => { input.checked = input.value === value; });
-}
-function openMasSheet() {
-  const sheet = get("mas-sheet"), toggle = get("mas-toggle");
-  if (!sheet || !sheet.hidden) return;
-  sheet.hidden = false;
-  toggle?.setAttribute("aria-expanded", "true");
-  document.querySelector(".shell-bar")?.toggleAttribute("inert", true);
-  main.toggleAttribute("inert", true);
-  document.querySelector(".legal-foot")?.toggleAttribute("inert", true);
-  get("primary-nav")?.toggleAttribute("inert", true);
-  get("mas-close")?.focus();
-}
-function closeMasSheet(restoreFocus = false) {
-  const sheet = get("mas-sheet"), toggle = get("mas-toggle");
-  if (!sheet || sheet.hidden) return;
-  sheet.hidden = true;
-  toggle?.setAttribute("aria-expanded", "false");
-  document.querySelector(".shell-bar")?.toggleAttribute("inert", false);
-  main.toggleAttribute("inert", false);
-  document.querySelector(".legal-foot")?.toggleAttribute("inert", false);
-  get("primary-nav")?.toggleAttribute("inert", false);
-  if (restoreFocus) toggle?.focus();
-}
-
- 
-function setSesion(valor) {
-  if (valor) document.body.dataset.sesion = valor;
-  else delete document.body.dataset.sesion;
-}
-
-function metrics(entries) {
-  return `<dl class="metrics">${entries.map(([label, value]) =>
-    `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
-}
-
- 
-function weekPanel(extraDays = []) {
-  const now = new Date();
-  const dayNames = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
-  const mondayOffset = (now.getDay() + 6) % 7;
-  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset);
-  const activeDays = new Set([...cards.values()].map(card => card.updated).concat(extraDays).filter(Boolean)
-    .map(ts => madridDay.format(new Date(ts))));
-  const week = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
-    return { label: dayNames[i], day: date.getDate(), done: activeDays.has(madridDay.format(date)), today: i === mondayOffset };
-  });
-  let streak = 0;
-  for (let i = mondayOffset; i >= 0 && week[i].done; i--) streak++;
-  if (!streak) for (let i = mondayOffset - 1; i >= 0 && week[i].done; i--) streak++;
-  const todayStr = madridDay.format(now);
-  const todayCount = [...cards.values()].filter(card => card.updated && madridDay.format(new Date(card.updated)) === todayStr).length;
-  const icoCheck = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>`;
-  return `<section class="panel pad gap" id="semana">
-      <div class="split wrap"><h2>Esta semana</h2><span class="label">${streak ? `${streak} ${streak === 1 ? "día seguido" : "días seguidos"}` : "Sin racha aún"}</span></div>
-      <div class="week gap">${week.map(day => `<div class="day">${day.label}<b class="${day.done ? "done " : ""}${day.today ? "today" : ""}"${day.done ? ' aria-label="Día de estudio"' : ""}>${day.done ? icoCheck : day.day}</b></div>`).join("")}</div>
-      <div class="split gap"><strong>Objetivo diario</strong><span class="sub">${todayCount} de 15 preguntas hoy</span></div>
-      <div class="tight"><progress aria-label="Objetivo diario" value="${Math.min(todayCount, 15)}" max="15"></progress></div>
-    </section>`;
-}
-
-function packPractices() {
-  try { return JSON.parse(localStorage.getItem(packPracticeKey)) || {}; }
-  catch { return {}; }
-}
-
-const packStateKey = (id, short) => short ? `${id}:15` : id;
-
-function packPractice(pack, short = false) {
-  const saved = packPractices()[packStateKey(pack.id, short)];
-  return saved?.questionIds?.[saved.index] ? saved : null;
-}
-
-function savedPractice() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(practiceKey));
-    if (saved?.state?.mode === "study" &&
-        Number.isInteger(saved.state.index) &&
-        (saved.state.questionIds?.[saved.state.index] || saved.state.questions?.[saved.state.index]?.id)) return saved.state;
-  } catch { /* La práctica también funciona con el almacenamiento bloqueado. */ }
-  return null;
-}
-
-function savePractice(state) {
-  if ((!state.packId && !state.caseId && state.mode !== "study") || state.correctionReplay || state.packRetry) return;
-  try {
-    const { id, mode, title, questions, index, answers, continuous, completed, compact, recall, recallShown, mix, denom, context, guide, packId, packFile,
-      newOnly, rememberIds, topicPractice, consulted, pdfZoom, pdfPinned, pdfClosed } = state;
-    const saved = { id, mode, title, index, answers, continuous, completed, compact, recall, recallShown,
-      mix, denom, context, guide, newOnly, rememberIds, topicPractice, consulted, pdfZoom, pdfPinned, pdfClosed,
-      timed: Boolean(state.timed), deadline: state.deadline,
-      blocks: [...new Set(questions.map(q => q.b).filter(Boolean))],
-      ratings: {}, savedAt: Date.now(), packShort: Boolean(state.packShort), caseReturn: state.caseReturn };
-    if (packId) {
-      const packStates = packPractices();
-      packStates[packStateKey(packId, state.packShort)] = { ...saved, packId, packFile, questionIds: questions.map(q => q.id) };
-      localStorage.setItem(packPracticeKey, JSON.stringify(packStates));
-      return;
-    }
-    if (state.caseId) {
-      localStorage.setItem(casePracticeKey(state.caseId), JSON.stringify({ ...saved, caseId: state.caseId, questionIds: questions.map(q => q.id) }));
-      return;
-    }
-    if (newOnly || rememberIds) saved.questionIds = questions.map(q => q.id);
-    else saved.questions = questions;
-    localStorage.setItem(practiceKey, JSON.stringify({ state: saved }));
-  } catch { /* El progreso de respuestas se guarda por separado. */ }
-}
-
-function clearSavedPractice(state) {
-  if (state.packId) {
-    const stored = packPractices();
-    const key = packStateKey(state.packId, state.packShort);
-    if (stored[key]?.id === state.id) {
-      delete stored[key];
-      try { localStorage.setItem(packPracticeKey, JSON.stringify(stored)); } catch { /* Almacenamiento bloqueado. */ }
-    }
-    return;
-  }
-  if (state.caseId) {
-    try { localStorage.removeItem(casePracticeKey(state.caseId)); } catch { /* Almacenamiento bloqueado. */ }
-    return;
-  }
-  if (state.mode !== "study" || savedPractice()?.id !== state.id) return;
-  try { localStorage.removeItem(practiceKey); } catch { /* Almacenamiento bloqueado. */ }
-}
-
-async function home() {
-  setSesion(null);
-  getProgram();
-  const due = [...cards.values()].filter(card => progress.isDue(card)).length;
-  const resumePack = [...savedDownloads.values()].flatMap(item => [packPractice(item), packPractice(item, true)]).filter(Boolean)
-    .sort((a, b) => b.savedAt - a.savedAt)[0];
-  const standard = savedPractice();
-  const saved = (resumePack?.savedAt ?? 0) > (standard?.savedAt ?? 0) ? resumePack : standard;
-  let paso = { programa: libraryChoice.program, temaId: null, temaLabel: null, apartadoId: null,
-    tipo: "elegir", etiqueta: "Elegir tema", detalle: "" };
-  let estudios = [];
-  try {
-    estudios = await progress.allGuidedStudies();
-    paso = siguientePaso(libraryChoice.program, estudios, directory?.pdfTopics ?? []);
-  } catch { /* Sin progreso guiado legible: Inicio usa la práctica guardada o el estado vacío. */ }
-  const pasoTema = paso.temaId ? directory.pdfTopics?.find(t => t.id === paso.temaId) ?? null : null;
-  const programaIds = new Set((directory.pdfTopics ?? []).filter(t => t.program === libraryChoice.program).map(t => t.id));
-  const guidedTs = estudios.filter(row => programaIds.has(row?.id) && row.updated)
-    .reduce((max, row) => Math.max(max, row.updated), 0);
-  const guidedPrimary = Boolean(paso.temaId) && (!saved || (saved.savedAt ?? 0) <= guidedTs);
-  const now = new Date();
-  const fecha = civilDate.format(now).replace(/^\p{L}/u, c => c.toUpperCase());
-  const icoBookmark = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>`;
-  const icoArrow = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>`;
-  const icoList = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1"/></svg>`;
-  const icoCards = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h14v12H7zM3 16V4h14M11 12h6m-6 4h3"/></svg>`;
-  const icoChevron = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
-  const icoLogo = `<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#125346"/><path d="M10 20l3 9m4-15 5 15" stroke="white" fill="none" stroke-width="4.3" stroke-linecap="round"/><path d="m25 10 6 19" stroke="#d8f39c" stroke-width="4.3" stroke-linecap="round"/></svg>`;
-  // Sin historial, Inicio enseña además de la lectura guiada los otros tres
-  // caminos con su cifra real, y una línea de confianza sobria al pie.
-  const sinHistorial = !guidedPrimary && !saved && !pausedExam;
-  const totalTests = directory.counts?.con_clave;
-  const totalCasos = (directory.cases?.length ?? 0) + (directory.openCases?.length ?? 0);
-  const totalExamenes = directory.exams?.length;
-  const accesosTiles = `
+import*as R from"./estudio-progreso.mjs";import{explanationBlocks as ts,glossaryLookup as ca,mixTopics as qt,searchKey as ye,topicProgress as as,variants as ss}from"./estudio-orientacion.mjs";import{enableDownloads as la,downloadCommand as Tt,downloadSize as os,downloadAssets as ns,megabytes as dt}from"./estudio-descargas.mjs";import{pendingQuestions as Ze,questionCoverage as is,questionKey as De}from"./estudio-recorrido.mjs";import{siguientePaso as rs,dominioFuente as cs}from"./estudio-tema.mjs";import"./estudio-atras.mjs";const Q=document.querySelector("main"),da=document.querySelector("#breadcrumb"),ua=document.querySelector("#notification"),ut=new URL("./estudio-datos/",import.meta.url),pa={home:"Inicio",guided:"Temas",study:"Tests",review:"Repaso",exam:"Simulacros",agenda:"Convocatorias",cases:"Supuestos","open-practice":"Práctica escrita",library:"Temario",priorities:"Qué estudiar",progress:"Mi progreso",session:"Sesión",results:"Corrección",downloads:"Descargas"},G=new Intl.NumberFormat("es-ES",{useGrouping:"always"}),pt=new Intl.NumberFormat("es-ES",{maximumFractionDigits:2}),ve=new Map,ls=8,ds=/^(?:indice\.json|pdf-catalogo-|glosario-|examenes-|descargas-|creditos\.json)/;function us(e){const a=ve.get(e);if(a!==void 0)return ve.delete(e),ve.set(e,a),a}function ps(e,a){if(ve.delete(e),ve.set(e,a),!(ve.size<=ls)){for(const t of ve.keys())if(!ds.test(t)){ve.delete(t);break}}}const Pt="opofuente-practica-v1",Et="opofuente-practicas-descargables-v1",Ye=e=>`opofuente-caso-${e}-v1`;let v,Se,mt,M,K,ma,ke,J,_=new Map,ge,Xe="",pe={program:"tai-2026",blocks:{}};const ms=[{id:"tai-2026",short:"TAI",name:"TAI 2026",scope:"tai",exam:{questions:80,minutes:120,denom:3}},{id:"cyl-soporte-2026",short:"Soporte CyL",name:"Soporte informático · Castilla y León",scope:"cyl",exam:{questions:80,minutes:97,denom:4}}],Be=()=>v?.programs?.length?v.programs:ms,Ee=e=>Be().find(a=>a.id===e),fs=e=>Ee(e)?.short??e,gs=e=>Ee(e)?.name??e,fa=e=>Ee(e)?.scope??"",ga="opofuente-programa-v1",Me=()=>{try{const e=localStorage.getItem(ga);e&&Ee(e)&&(pe.program=e)}catch{}return pe.program},et=e=>{if(!e||!Ee(e))return pe.program;pe.program=e;try{localStorage.setItem(ga,e)}catch{}return e};let Z=0,te=!1,X=new Map,Ce="",Mt=!1;const Ae=location.hostname==="appassets.androidplatform.net";let At=!1,je={};const Ie=()=>Ae?At:navigator.onLine;let jt=!1,me;async function Fe(){if(!Ae){It?.();return}if(!jt){jt=!0;try{const e=await fetch(new URL("./conexion-tablet.json",import.meta.url),{cache:"no-store"});if(!e.ok)return;const a=await e.json(),t=a.connected!==At||a.complete!==je.complete;if(je=a,At=a.connected===!0,a.updated&&!M&&["home","downloads"].includes(J)&&!document.querySelector("dialog[open]")){const s=await fetch(new URL("./usar-biblioteca.json",import.meta.url),{cache:"no-store"});if(s.ok&&(await s.json()).ready){location.reload();return}}es(),t&&It?.()}catch{}finally{jt=!1}}}const m=e=>String(e??"").replace(/[&<>"']/g,a=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[a]),tt=e=>"ABCD"[e]??"",ae=e=>Number.isInteger(e.c),at=e=>ae(e)&&e.keyState!=="sin_verificar",ft=e=>at(e)&&!e.outsideProgram,L=(e,a,t="")=>`<button type="button" class="button ${t}" id="${a}">${e}</button>`,le=(e,a="")=>`<div class="heading"><h1>${e}</h1>${a?`<p>${a}</p>`:""}</div>`,c=e=>document.getElementById(e);let bs;const ba=()=>bs??=import("./estudio-pdf.mjs");function B(e){clearTimeout(ma),ua.textContent=e,ma=setTimeout(()=>{ua.textContent=""},4800)}function se(e,a=!0){if(a&&ve.has(e))return us(e);const t=fetch(new URL(e,ut),a?{}:{cache:"no-cache"}).then(s=>{if(!s.ok)throw Error("Este material necesita una conexión o una copia sin conexión.");return s.json()}).catch(s=>{throw ve.delete(e),s});return a&&ps(e,t),t}const Lt=new Map;function gt(e,a){if(Array.isArray(v[e]))return Promise.resolve(v[e]);const t=v[a];if(!t)return v[e]=[],Promise.resolve(v[e]);let s=Lt.get(e);if(!s){const r=n=>se(n).then(i=>(v[e]=Array.isArray(i)?i:[],e==="glossary"&&(Se=ca(v.glossary)),v[e]));s=r(t).catch(async n=>{if(!Ie())throw n;const i=await se("indice.json",!1);if(i&&typeof i=="object"){Object.assign(v,i);const o=i[a];if(o&&o!==t)return r(o)}throw n}).finally(()=>Lt.delete(e)),Lt.set(e,s)}return s}const Dt=()=>gt("glossary","glossaryFile"),hs=()=>gt("exams","examsFile"),ys=()=>gt("downloads","downloadsFile"),vs=()=>gt("pdfTopics","pdfTopicsFile"),$s={glossary:Dt,exams:hs,downloads:ys,pdfTopics:vs};async function qe(e){await Promise.all(e.map(a=>$s[a]?.()??Promise.resolve()))}const ws={exam:["exams","pdfTopics"],agenda:["exams"],study:["downloads","pdfTopics"],library:["downloads","glossary","pdfTopics"],guided:["downloads","glossary","pdfTopics"],priorities:["pdfTopics"],review:["pdfTopics"],cases:["pdfTopics"],downloads:["downloads"]},st=e=>Array.isArray(e)?e:e?.rows??[],ha=e=>{const a=st(e);return a.length?a:e?.case?.questions??e?.written?.questions??[]};function ya(e){const a=new Set;for(const[t,s]of v.studyIndex??[])e.has(s)&&a.add(t);if(!a.size)for(const t of e){const s=String(t).split("-")[0];v.blocks.some(r=>r.id===s)&&a.add(s)}return a.size?[...a]:void 0}async function de(e=void 0,a=void 0){const t=e??(a?.length?ya(new Set(a)):void 0)??v.blocks.map(n=>n.id);if(Ie()||je.complete||!X.size)return(await Promise.all(v.blocks.filter(n=>t.includes(n.id)).map(n=>se(n.file)))).flat();const s=await Promise.all([...X.values()].filter(n=>{if(n.kind==="bloque")return t.includes(n.id.slice(7));if(n.kind!=="tema")return!1;if(!a?.length)return!0;const i=ee(n.id.slice(5));return a.includes(n.id.slice(5))||a.includes(i?.id)||a.includes(i?.studyTopic)}).map(n=>se(n.file)));return[...new Map(s.flatMap(n=>st(n).map(i=>[i.id,i]))).values()].filter(n=>t.includes(n.b))}function Bt(e){const a=[...e];for(let t=a.length-1;t>0;t--){const s=Math.floor(Math.random()*(t+1));[a[t],a[s]]=[a[s],a[t]]}return a}function xe(e,a,t=!1){if(a<1)return[];const s=new Date().getFullYear(),r=t==="official"?[...e].sort((i,o)=>+(o.proof==="oficial")-+(i.proof==="oficial")||(o.year||0)-(i.year||0)||+!!o.x-+!!i.x||i.id.localeCompare(o.id)):t?e.map(i=>{const o=Number.isInteger(i.year)?Math.max(0,s-i.year):null,d=(o===null?1:.6+1.4*Math.exp(-o/4))*(i.proof==="oficial"?1.25:1);return{p:i,order:-Math.log(1-Math.random())/d}}).sort((i,o)=>i.order-o.order).map(({p:i})=>i):Bt(e),n=new Set;return r.filter(i=>{const o=De(i);return n.has(o)?!1:(n.add(o),!0)}).slice(0,a)}const ks=["exam","agenda","cases","open-practice","library","priorities","progress","downloads"];function ne(e,a,t=!0){J==="guided"&&e!=="guided"&&Re?.leave(),J=e,document.title=`${pa[e]??e} · Testario`,da&&(da.textContent=pa[e]??""),bt(),document.querySelectorAll("#primary-nav [data-view]").forEach(r=>{r.dataset.view===e?r.setAttribute("aria-current","page"):r.removeAttribute("aria-current")});const s=c("mas-toggle");if(s){const r=document.querySelector(`#primary-nav [data-view="${e}"]`);ks.includes(e)&&!r?s.setAttribute("aria-current","page"):s.removeAttribute("aria-current")}Q.innerHTML=a,t&&Q.focus()}const va="opofuente-tema-v1";function xs(){try{return localStorage.getItem(va)||"light"}catch{return"light"}}function Ss(e){try{localStorage.setItem(va,e)}catch{}e==="light"||e==="dark"?document.documentElement.dataset.theme=e:document.documentElement.removeAttribute("data-theme"),document.querySelectorAll('input[name="of-theme"]').forEach(a=>{a.checked=a.value===e})}function Cs(){const e=c("mas-sheet"),a=c("mas-toggle");!e||!e.hidden||(e.hidden=!1,a?.setAttribute("aria-expanded","true"),document.querySelector(".shell-bar")?.toggleAttribute("inert",!0),Q.toggleAttribute("inert",!0),document.querySelector(".legal-foot")?.toggleAttribute("inert",!0),c("primary-nav")?.toggleAttribute("inert",!0),c("mas-close")?.focus())}function bt(e=!1){const a=c("mas-sheet"),t=c("mas-toggle");!a||a.hidden||(a.hidden=!0,t?.setAttribute("aria-expanded","false"),document.querySelector(".shell-bar")?.toggleAttribute("inert",!1),Q.toggleAttribute("inert",!1),document.querySelector(".legal-foot")?.toggleAttribute("inert",!1),c("primary-nav")?.toggleAttribute("inert",!1),e&&t?.focus())}function Oe(e){e?document.body.dataset.sesion=e:delete document.body.dataset.sesion}function ht(e){return`<dl class="metrics">${e.map(([a,t])=>`<div><dt>${a}</dt><dd>${t}</dd></div>`).join("")}</dl>`}function Is(e=[]){const a=new Date,t=["Lun","Mar","Mié","Jue","Vie","Sáb","Dom"],s=(a.getDay()+6)%7,r=new Date(a.getFullYear(),a.getMonth(),a.getDate()-s),n=new Set([..._.values()].map(f=>f.updated).concat(e).filter(Boolean).map(f=>Ue.format(new Date(f)))),i=Array.from({length:7},(f,g)=>{const l=new Date(r.getFullYear(),r.getMonth(),r.getDate()+g);return{label:t[g],day:l.getDate(),done:n.has(Ue.format(l)),today:g===s}});let o=0;for(let f=s;f>=0&&i[f].done;f--)o++;if(!o)for(let f=s-1;f>=0&&i[f].done;f--)o++;const u=Ue.format(a),d=[..._.values()].filter(f=>f.updated&&Ue.format(new Date(f.updated))===u).length,p='<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';return`<section class="panel pad gap" id="semana">
+      <div class="split wrap"><h2>Esta semana</h2><span class="label">${o?`${o} ${o===1?"día seguido":"días seguidos"}`:"Sin racha aún"}</span></div>
+      <div class="week gap">${i.map(f=>`<div class="day">${f.label}<b class="${f.done?"done ":""}${f.today?"today":""}"${f.done?' aria-label="Día de estudio"':""}>${f.done?p:f.day}</b></div>`).join("")}</div>
+      <div class="split gap"><strong>Objetivo diario</strong><span class="sub">${d} de 15 preguntas hoy</span></div>
+      <div class="tight"><progress aria-label="Objetivo diario" value="${Math.min(d,15)}" max="15"></progress></div>
+    </section>`}function Rt(){try{return JSON.parse(localStorage.getItem(Et))||{}}catch{return{}}}const Nt=(e,a)=>a?`${e}:15`:e;function ze(e,a=!1){const t=Rt()[Nt(e.id,a)];return t?.questionIds?.[t.index]?t:null}function $a(){try{const e=JSON.parse(localStorage.getItem(Pt));if(e?.state?.mode==="study"&&Number.isInteger(e.state.index)&&(e.state.questionIds?.[e.state.index]||e.state.questions?.[e.state.index]?.id))return e.state}catch{}return null}function He(e){if(!(!e.packId&&!e.caseId&&e.mode!=="study"||e.correctionReplay||e.packRetry))try{const{id:a,mode:t,title:s,questions:r,index:n,answers:i,continuous:o,completed:u,compact:d,recall:p,recallShown:f,mix:g,denom:l,context:b,guide:$,packId:I,packFile:E,newOnly:C,rememberIds:w,topicPractice:A,consulted:j,pdfZoom:x,pdfPinned:S,pdfClosed:k}=e,T={id:a,mode:t,title:s,index:n,answers:i,continuous:o,completed:u,compact:d,recall:p,recallShown:f,mix:g,denom:l,context:b,guide:$,newOnly:C,rememberIds:w,topicPractice:A,consulted:j,pdfZoom:x,pdfPinned:S,pdfClosed:k,timed:!!e.timed,deadline:e.deadline,blocks:[...new Set(r.map(h=>h.b).filter(Boolean))],ratings:{},savedAt:Date.now(),packShort:!!e.packShort,caseReturn:e.caseReturn};if(I){const h=Rt();h[Nt(I,e.packShort)]={...T,packId:I,packFile:E,questionIds:r.map(q=>q.id)},localStorage.setItem(Et,JSON.stringify(h));return}if(e.caseId){localStorage.setItem(Ye(e.caseId),JSON.stringify({...T,caseId:e.caseId,questionIds:r.map(h=>h.id)}));return}C||w?T.questionIds=r.map(h=>h.id):T.questions=r,localStorage.setItem(Pt,JSON.stringify({state:T}))}catch{}}function yt(e){if(e.packId){const a=Rt(),t=Nt(e.packId,e.packShort);if(a[t]?.id===e.id){delete a[t];try{localStorage.setItem(Et,JSON.stringify(a))}catch{}}return}if(e.caseId){try{localStorage.removeItem(Ye(e.caseId))}catch{}return}if(!(e.mode!=="study"||$a()?.id!==e.id))try{localStorage.removeItem(Pt)}catch{}}async function Ve(){Oe(null),Me();const e=[..._.values()].filter(y=>R.isDue(y)).length,a=[...X.values()].flatMap(y=>[ze(y),ze(y,!0)]).filter(Boolean).sort((y,P)=>P.savedAt-y.savedAt)[0],t=$a(),s=(a?.savedAt??0)>(t?.savedAt??0)?a:t;let r={programa:pe.program,temaId:null,temaLabel:null,apartadoId:null,tipo:"elegir",etiqueta:"Elegir tema",detalle:""},n=[];try{n=await R.allGuidedStudies(),r=rs(pe.program,n,v?.pdfTopics??v?.guidedSummary??[])}catch{}const i=r.temaId?(v.pdfTopics??v.guidedSummary??[]).find(y=>y.id===r.temaId)??null:null,o=new Set((v.pdfTopics??[]).filter(y=>y.program===pe.program).map(y=>y.id)),u=n.filter(y=>o.has(y?.id)&&y.updated).reduce((y,P)=>Math.max(y,P.updated),0),d=!!r.temaId&&(!s||(s.savedAt??0)<=u),p=new Date,f=ka.format(p).replace(/^\p{L}/u,y=>y.toUpperCase()),g='<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>',l='<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h18m-7-7 7 7-7 7"/></svg>',b='<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3 6h.1M3 12h.1M3 18h.1"/></svg>',$='<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8h14v12H7zM3 16V4h14M11 12h6m-6 4h3"/></svg>',I='<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',E='<svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#125346"/><path d="M10 20l3 9m4-15 5 15" stroke="white" fill="none" stroke-width="4.3" stroke-linecap="round"/><path d="m25 10 6 19" stroke="#d8f39c" stroke-width="4.3" stroke-linecap="round"/></svg>',C=!d&&!s&&!me,w=v.counts?.con_clave,A=(v.cases?.length??0)+(v.openCases?.length??0),j=v.exams?.length,S=`
     <div class="panel tight home-start">
       <button type="button" class="tile" data-go="study">
-        <span class="symbol">${icoList}</span>
-        <span class="grow"><strong>Hacer un test</strong><small>${totalTests ? `${number.format(totalTests)} preguntas con respuesta` : "Preguntas de todos los programas"}</small></span>
-        ${icoChevron}
+        <span class="symbol">${b}</span>
+        <span class="grow"><strong>Hacer un test</strong><small>${w?`${G.format(w)} preguntas con respuesta`:"Preguntas de todos los programas"}</small></span>
+        ${I}
       </button>
       <button type="button" class="tile" data-go="exam">
-        <span class="symbol">${icoCards}</span>
-        <span class="grow"><strong>Simulacros oficiales</strong><small>${totalExamenes ? `${number.format(totalExamenes)} exámenes completos` : "Exámenes oficiales completos"}</small></span>
-        ${icoChevron}
+        <span class="symbol">${$}</span>
+        <span class="grow"><strong>Simulacros oficiales</strong><small>${j?`${G.format(j)} exámenes completos`:"Exámenes oficiales completos"}</small></span>
+        ${I}
       </button>
       <button type="button" class="tile" data-go="cases">
-        <span class="symbol amber">${icoBookmark}</span>
-        <span class="grow"><strong>Supuestos prácticos</strong><small>${totalCasos ? `${number.format(totalCasos)} supuestos` : "Casos prácticos de desarrollo y sistemas"}</small></span>
-        ${icoChevron}
+        <span class="symbol amber">${g}</span>
+        <span class="grow"><strong>Supuestos prácticos</strong><small>${A?`${G.format(A)} supuestos`:"Casos prácticos de desarrollo y sistemas"}</small></span>
+        ${I}
       </button>
-    </div>`;
-  const inicioAccesos = accesosTiles + (sinHistorial ?
-    `<p class="home-trust sub">Gratis y sin registro · Tu progreso se guarda en este dispositivo y funciona sin conexión.</p>` : "");
-  const art = `<svg class="art" viewBox="0 0 340 310" fill="none" aria-hidden="true">
+    </div>`+(C?'<p class="home-trust sub">Gratis y sin registro · Tu progreso se guarda en este dispositivo y funciona sin conexión.</p>':""),k=`<svg class="art" viewBox="0 0 340 310" fill="none" aria-hidden="true">
     <circle cx="209" cy="169" r="127" fill="#23594b"/><circle cx="208" cy="168" r="147" stroke="#60917b" stroke-dasharray="2 6"/>
     <circle cx="118" cy="94" r="40" fill="#daef9e"/><path d="M10 162h118M1 170h94M255 73h71m-55-8h58M38 115h50" stroke="#548575"/>
     <path d="M231 88V21" stroke="#d6e5bb" stroke-width="2"/><path d="M232 22q20-9 42 0v22q-23-8-42 0" fill="#d8f39c"/>
@@ -454,260 +29,81 @@ async function home() {
     <circle cx="231" cy="110" r="14" fill="#e2edca" stroke="#23594b" stroke-width="3"/>
     <path d="M77 138h320v7H77zm9 10h300v9H86z" fill="#a8c6a9"/>
     <path d="M86 274h300v7H86zm-10 9h304v7H76zm-10 9h300v7H66zm-10 9h300v9H56z" fill="#a9c5a5"/>
-    <path d="M0 310q44-55 94-17 42-5 63 17" fill="#3d7963"/></svg>`;
-  const detallePaso = paso.detalle || "";
-  const btnExam = pausedExam
-    ? `<button type="button" class="action soft" id="resume-exam">Continuar simulacro guardado ${icoArrow}</button>` : "";
-  const btnIndex = pasoTema
-    ? `<button type="button" class="action link" id="home-index">${icoList} Índice del tema</button>` : "";
-  const feature = guidedPrimary ? `
-    <section class="feature gap">${art}<div class="feature-copy">
-      <p class="eyebrow row">${icoBookmark} Continúa donde lo dejaste</p>
-      <h2 class="space">${esc(pasoTema.title)}</h2>
-      ${detallePaso ? `<p class="tight sub">${esc(detallePaso)}</p>` : ""}
-      <div class="gap row"><button type="button" class="action lime" id="resume-guided">${esc(paso.etiqueta)} ${icoArrow}</button>${btnExam || btnIndex}</div>
-    </div></section>` : saved ? `
-    <section class="feature gap">${art}<div class="feature-copy">
-      <p class="eyebrow row">${icoBookmark} Continúa donde lo dejaste</p>
-      <h2 class="space">${esc(saved.title)}</h2>
-      <p class="tight sub">Pregunta ${saved.index + 1} de la tanda guardada</p>
+    <path d="M0 310q44-55 94-17 42-5 63 17" fill="#3d7963"/></svg>`,T=r.detalle||"",h=me?`<button type="button" class="action soft" id="resume-exam">Continuar simulacro guardado ${l}</button>`:"",q=i?`<button type="button" class="action link" id="home-index">${b} Índice del tema</button>`:"",F=d?`
+    <section class="feature gap">${k}<div class="feature-copy">
+      <p class="eyebrow row">${g} Continúa donde lo dejaste</p>
+      <h2 class="space">${m(i.title)}</h2>
+      ${T?`<p class="tight sub">${m(T)}</p>`:""}
+      <div class="gap row"><button type="button" class="action lime" id="resume-guided">${m(r.etiqueta)} ${l}</button>${h||q}</div>
+    </div></section>`:s?`
+    <section class="feature gap">${k}<div class="feature-copy">
+      <p class="eyebrow row">${g} Continúa donde lo dejaste</p>
+      <h2 class="space">${m(s.title)}</h2>
+      <p class="tight sub">Pregunta ${s.index+1} de la tanda guardada</p>
       <div class="gap row">
-        <button type="button" class="action lime" id="resume-practice">Continuar (pregunta ${saved.index + 1}) ${icoArrow}</button>${btnExam}
+        <button type="button" class="action lime" id="resume-practice">Continuar (pregunta ${s.index+1}) ${l}</button>${h}
       </div>
-    </div></section>` : pausedExam ? `
-    <section class="feature gap">${art}<div class="feature-copy">
-      <p class="eyebrow row">${icoBookmark} Continúa donde lo dejaste</p>
+    </div></section>`:me?`
+    <section class="feature gap">${k}<div class="feature-copy">
+      <p class="eyebrow row">${g} Continúa donde lo dejaste</p>
       <h2 class="space">Simulacro en curso</h2>
-      <div class="gap row"><button type="button" class="action lime" id="resume-exam">Continuar simulacro ${icoArrow}</button></div>
-    </div></section>` : `
-    <section class="feature gap">${art}<div class="feature-copy">
-      <p class="eyebrow row">${icoBookmark} Empieza tu estudio</p>
+      <div class="gap row"><button type="button" class="action lime" id="resume-exam">Continuar simulacro ${l}</button></div>
+    </div></section>`:`
+    <section class="feature gap">${k}<div class="feature-copy">
+      <p class="eyebrow row">${g} Empieza tu estudio</p>
       <h2 class="space">Elige un tema y lee por apartados</h2>
-      <p class="tight sub">${paso.detalle ? esc(paso.detalle) : libraryChoice.program === "cyl-soporte-2026" ? "Lectura guiada con preguntas de control al final de cada apartado." : "Lectura guiada con un control de 5 preguntas al final de cada apartado."}</p>
-      <div class="gap row"><button type="button" class="action lime" data-go="guided">${esc(paso.etiqueta)} ${icoArrow}</button></div>
-    </div></section>`;
-  setMain("home", `
+      <p class="tight sub">${r.detalle?m(r.detalle):pe.program==="cyl-soporte-2026"?"Lectura guiada con preguntas de control al final de cada apartado.":"Lectura guiada con un control de 5 preguntas al final de cada apartado."}</p>
+      <div class="gap row"><button type="button" class="action lime" data-go="guided">${m(r.etiqueta)} ${l}</button></div>
+    </div></section>`;ne("home",`
   <div class="of-home">
-    <div class="split wrap"><div><p class="home-brand" aria-hidden="true">${icoLogo}<span>Testario</span></p><p class="eyebrow">${esc(fecha)}</p><h1>Tu estudio de hoy</h1></div><label class="home-program-field"><span class="sr-only">Oposición activa</span><select id="home-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label></div>
-    ${feature}${inicioAccesos}
-    ${due ? `<div class="panel tight"><button type="button" class="tile" id="home-review">
-      <span class="symbol amber">${icoCards}</span>
-      <span class="grow"><strong>Repasar pendientes (${number.format(due)})</strong><small>Repaso programado para hoy</small></span>
-      ${icoChevron}
-    </button></div>` : ""}
-  </div>`);
-  if (due) get("home-review").onclick = () => go("review");
-  const homeProgram = get("home-program");
-  if (homeProgram) {
-    homeProgram.value = libraryChoice.program;
-    homeProgram.onchange = () => { setProgram(homeProgram.value); home(); };
-  }
-  if (pausedExam && get("resume-exam")) get("resume-exam").onclick = resumeExam;
-  if (guidedPrimary && pasoTema) get("resume-guided").onclick = () => abrirGuiado(paso.temaId, true);
-  if (get("home-index")) get("home-index").onclick = () => abrirGuiado(paso.temaId, false);
-  if (saved && get("resume-practice")) get("resume-practice").onclick = async () => {
-    if (saved.packId) return startDownloadTest(savedDownloads.get(saved.packId), saved.packShort, saved);
-    const stamp = ++launchVersion;
-    try {
-      const byId = saved.questionIds && new Map((await questions(saved.blocks?.length ? saved.blocks : undefined)).map(q => [q.id, q]));
-      if (stamp !== launchVersion) return;
-      const rows = byId ? saved.questionIds.map(id => byId.get(id)) : saved.questions;
-      if (rows.some(q => !q)) {
-        clearSavedPractice(saved);
-        home();
-        return notify("El banco se ha actualizado. Empieza otra tanda para continuar desde tu progreso.");
-      }
-      session = { ...saved, questions: rows };
-      renderSession(true, Number.isInteger(saved.answers[saved.index]));
-      if (session.timed) startClock();
-    } catch (error) { if (stamp === launchVersion) notify(error.message); }
-  };
-}
-
-const option = (value, text) => `<option value="${esc(value)}">${esc(text)}</option>`;
-const blockOptions = () => option("", "Todos los bloques") + directory.blocks.map(b => option(b.id, b.name)).join("");
-const countOptions = (numbers, selected = numbers[0]) => numbers.map(n =>
-  `<option value="${n}" ${n === selected ? "selected" : ""}>${n}</option>`).join("");
-
-function keyTag(exam) {
-  if (exam.keyOrigin === "editorial") return " · Respuesta orientativa";
-  if (["definitiva", "oficial", "cotejada_fuente", "fuente"].includes(exam.keyStatus)) return " · Plantilla oficial";
-  if (exam.keyStatus === "provisional") return " · Plantilla provisional";
-  if (["propuesta", "oficial_sin_etiqueta", "sin verificar", "practica", "ampliacion"].includes(exam.keyStatus)) return " · Respuesta orientativa";
-  return "";
-}
-
-const civilDate = new Intl.DateTimeFormat("es-ES", { dateStyle: "long", timeZone: "Europe/Madrid" });
-const madridDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid", dateStyle: "short" });
-const dayLabel = day => /^\d{4}-\d{2}-\d{2}$/.test(day ?? "") ?
-  civilDate.format(new Date(day + "T12:00:00Z")) : day;
-const external = (href, name) => href?.startsWith("https://") ?
-  `<a class="source" href="${esc(href)}" target="_blank" rel="noopener">${esc(name)}</a>` : "";
-
-function agenda() {
-  const data = directory.convocatorias;
-  const today = madridDay.format(new Date());
-  setMain("agenda", heading("Convocatorias") + `<div class="of-extras">
+    <div class="split wrap"><div><p class="home-brand" aria-hidden="true">${E}<span>Testario</span></p><p class="eyebrow">${m(f)}</p><h1>Tu estudio de hoy</h1></div><label class="home-program-field"><span class="sr-only">Oposición activa</span><select id="home-program" aria-label="Oposición activa">${Be().map(y=>D(y.id,y.name)).join("")}</select></label></div>
+    ${F}${S}
+    ${e?`<div class="panel tight"><button type="button" class="tile" id="home-review">
+      <span class="symbol amber">${$}</span>
+      <span class="grow"><strong>Repasar pendientes (${G.format(e)})</strong><small>Repaso programado para hoy</small></span>
+      ${I}
+    </button></div>`:""}
+  </div>`),e&&(c("home-review").onclick=()=>W("review"));const U=c("home-program");U&&(U.value=pe.program,U.onchange=()=>{et(U.value),Ve()}),me&&c("resume-exam")&&(c("resume-exam").onclick=Oa),d&&i&&(c("resume-guided").onclick=()=>sa(r.temaId,!0)),c("home-index")&&(c("home-index").onclick=()=>sa(r.temaId,!1)),s&&c("resume-practice")&&(c("resume-practice").onclick=async()=>{if(s.packId)return Xa(X.get(s.packId),s.packShort,s);const y=++Z;try{const P=s.questionIds&&new Map((await de(s.blocks?.length?s.blocks:void 0)).map(O=>[O.id,O]));if(y!==Z)return;const z=P?s.questionIds.map(O=>P.get(O)):s.questions;if(z.some(O=>!O))return yt(s),Ve(),B("El banco se ha actualizado. Empieza otra tanda para continuar desde tu progreso.");M={...s,questions:z},we(!0,Number.isInteger(s.answers[s.index])),M.timed&&Ne()}catch(P){y===Z&&B(P.message)}})}const D=(e,a)=>`<option value="${m(e)}">${m(a)}</option>`,wa=()=>D("","Todos los bloques")+v.blocks.map(e=>D(e.id,e.name)).join(""),qs=(e,a=e[0])=>e.map(t=>`<option value="${t}" ${t===a?"selected":""}>${t}</option>`).join("");function Ft(e){return e.keyOrigin==="editorial"?" · Respuesta orientativa":["definitiva","oficial","cotejada_fuente","fuente"].includes(e.keyStatus)?" · Plantilla oficial":e.keyStatus==="provisional"?" · Plantilla provisional":["propuesta","oficial_sin_etiqueta","sin verificar","practica","ampliacion"].includes(e.keyStatus)?" · Respuesta orientativa":""}const ka=new Intl.DateTimeFormat("es-ES",{dateStyle:"long",timeZone:"Europe/Madrid"}),Ue=new Intl.DateTimeFormat("sv-SE",{timeZone:"Europe/Madrid",dateStyle:"short"}),ot=e=>/^\d{4}-\d{2}-\d{2}$/.test(e??"")?ka.format(new Date(e+"T12:00:00Z")):e,ie=(e,a)=>e?.startsWith("https://")?`<a class="source" href="${m(e)}" target="_blank" rel="noopener">${m(a)}</a>`:"";function Ts(){const e=v.convocatorias,a=Ue.format(new Date);ne("agenda",le("Convocatorias")+`<div class="of-extras">
     <div class="agenda-list">
-      ${data.events.map(event => {
-        const status = today < event.start ? "Próxima inscripción" : today <= event.end ? "Inscripción abierta" : "Inscripción cerrada";
-        const statusClass = today < event.start ? "is-next" : today <= event.end ? "is-open" : "is-closed";
-        return `<section class="panel">
-          <div class="agenda-heading"><h2>${esc(event.title)}</h2><span class="agenda-status ${statusClass}">${status}</span></div>
+      ${e.events.map(t=>{const s=a<t.start?"Próxima inscripción":a<=t.end?"Inscripción abierta":"Inscripción cerrada",r=a<t.start?"is-next":a<=t.end?"is-open":"is-closed";return`<section class="panel">
+          <div class="agenda-heading"><h2>${m(t.title)}</h2><span class="agenda-status ${r}">${s}</span></div>
           <dl class="agenda-dates">
-            <div><dt>Apertura</dt><dd>${esc(dayLabel(event.start))}</dd></div>
-            <div><dt>Cierre</dt><dd>${esc(dayLabel(event.end))}</dd></div>
-            <div><dt>Examen</dt><dd>${esc(dayLabel(event.examDate) || "Fecha por confirmar")}</dd></div>
-            <div><dt>Plazas</dt><dd>${number.format(event.places)}</dd></div>
+            <div><dt>Apertura</dt><dd>${m(ot(t.start))}</dd></div>
+            <div><dt>Cierre</dt><dd>${m(ot(t.end))}</dd></div>
+            <div><dt>Examen</dt><dd>${m(ot(t.examDate)||"Fecha por confirmar")}</dd></div>
+            <div><dt>Plazas</dt><dd>${G.format(t.places)}</dd></div>
           </dl>
-          ${event.format ? `<p class="muted">${esc(event.format)}</p>` : ""}
+          ${t.format?`<p class="muted">${m(t.format)}</p>`:""}
           <div class="actions">
-            ${today >= event.start && today <= event.end && event.apply?.startsWith("https://") ? `<a class="button primary" href="${esc(event.apply)}" target="_blank" rel="noopener">${esc(event.applyLabel || "Inscribirse")}</a>` : ""}
-            ${external(event.deadlineSource, "Plazo oficial")}
-            ${external(event.notice, event.noticeLabel || "Convocatoria")}
-            ${external(event.guide, "Guía de inscripción del INAP")}
-            ${external(event.follow, event.followLabel || "Seguimiento")}
+            ${a>=t.start&&a<=t.end&&t.apply?.startsWith("https://")?`<a class="button primary" href="${m(t.apply)}" target="_blank" rel="noopener">${m(t.applyLabel||"Inscribirse")}</a>`:""}
+            ${ie(t.deadlineSource,"Plazo oficial")}
+            ${ie(t.notice,t.noticeLabel||"Convocatoria")}
+            ${ie(t.guide,"Guía de inscripción del INAP")}
+            ${ie(t.follow,t.followLabel||"Seguimiento")}
           </div>
-        </section>`;
-      }).join("")}
+        </section>`}).join("")}
       <section class="panel">
         <h2>Castilla y León</h2>
-        <ul class="agenda-sources">${data.sources.map(source => `<li>${external(source.url, source.title)}</li>`).join("")}</ul>
+        <ul class="agenda-sources">${e.sources.map(t=>`<li>${ie(t.url,t.title)}</li>`).join("")}</ul>
       </section>
-      ${(() => {
-        const gsi = programEntry("gsi-2026");
-        if (!gsi?.url || data.events.some(event => /gsi/i.test(event.title))) return "";
-        return `<section class="panel"><div class="agenda-heading"><h2>GSI 2026</h2><span class="agenda-status is-next">Convocatoria</span></div>
+      ${(()=>{const t=Ee("gsi-2026");return!t?.url||e.events.some(s=>/gsi/i.test(s.title))?"":`<section class="panel"><div class="agenda-heading"><h2>GSI 2026</h2><span class="agenda-status is-next">Convocatoria</span></div>
           <p class="muted">Consulta la convocatoria y los plazos oficiales de Gestión de Sistemas e Informática.</p>
-          <div class="actions">${external(gsi.url, "Convocatoria oficial")}</div></section>`;
-      })()}
-      <p class="muted">Fuentes consultadas el ${esc(dayLabel(data.checked))}.</p>
-    </div></div>`);
-}
-
-function examArchive(form) {
-  const entries = [...(directory.exams ?? []), ...(directory.convocatorias?.archive ?? [])].map(exam => ({
-    ...exam, year: (/^\d{4}/.exec(exam.date ?? "") || /\b(?:19|20)\d{2}\b/.exec(exam.title))?.[0],
-    query: searchKey(`${exam.title} ${exam.organizer ?? ""} ${exam.date ?? ""}`),
-  })).sort((a, b) => (b.year ?? "").localeCompare(a.year ?? "") || a.title.localeCompare(b.title, "es"));
-  const years = [...new Set(entries.map(exam => exam.year).filter(Boolean))];
-  const filter = get("archive-form");
-  
-  // con solo el título). Con contenido va abierta por defecto (ver marcado):
-  // cerrada y sin marcador parecía una tarjeta vacía en la tablet.
-  if (!entries.length) { filter?.closest("details")?.remove(); return; }
-  filter.elements.year.innerHTML = option("", "Todos los años") + years.map(year => option(year, year)).join("");
-  const results = get("archive-results");
-  const status = get("archive-count");
-  const pageSize = 18;
-  let visible = pageSize;
-  function render() {
-    const terms = searchKey(filter.elements.query.value).split(" ").filter(Boolean);
-    const year = filter.elements.year.value;
-    const onlyKeys = filter.elements.keys.checked;
-    const matches = entries.filter(exam => (!year || exam.year === year) &&
-      (!onlyKeys || (exam.keyOrigin !== "editorial" && exam.keyUrl?.startsWith("https://"))) &&
-      terms.every(term => exam.query.includes(term)));
-    status.textContent = matches.length ? `${number.format(matches.length)} ${matches.length === 1 ? "resultado" : "resultados"}` : "No hay exámenes para esos filtros.";
-    results.innerHTML = matches.slice(0, visible).map((exam, index) => `
+          <div class="actions">${ie(t.url,"Convocatoria oficial")}</div></section>`})()}
+      <p class="muted">Fuentes consultadas el ${m(ot(e.checked))}.</p>
+    </div></div>`)}function Ps(e){const a=[...v.exams??[],...v.convocatorias?.archive??[]].map(d=>({...d,year:(/^\d{4}/.exec(d.date??"")||/\b(?:19|20)\d{2}\b/.exec(d.title))?.[0],query:ye(`${d.title} ${d.organizer??""} ${d.date??""}`)})).sort((d,p)=>(p.year??"").localeCompare(d.year??"")||d.title.localeCompare(p.title,"es")),t=[...new Set(a.map(d=>d.year).filter(Boolean))],s=c("archive-form");if(!a.length){s?.closest("details")?.remove();return}s.elements.year.innerHTML=D("","Todos los años")+t.map(d=>D(d,d)).join("");const r=c("archive-results"),n=c("archive-count"),i=18;let o=i;function u(){const d=ye(s.elements.query.value).split(" ").filter(Boolean),p=s.elements.year.value,f=s.elements.keys.checked,g=a.filter(l=>(!p||l.year===p)&&(!f||l.keyOrigin!=="editorial"&&l.keyUrl?.startsWith("https://"))&&d.every(b=>l.query.includes(b)));n.textContent=g.length?`${G.format(g.length)} ${g.length===1?"resultado":"resultados"}`:"No hay exámenes para esos filtros.",r.innerHTML=g.slice(0,o).map((l,b)=>`
       <article class="archive-item">
-        <div class="archive-info"><h3 id="archive-title-${index}">${esc(exam.title)}</h3>
-          <p class="muted">${[dayLabel(exam.date) || exam.year, exam.organizer,
-            exam.count ? `${number.format(exam.count)} preguntas disponibles` : exam.openCaseIds?.length ? "Práctica escrita" : "Consulta de documentos"]
-            .filter(Boolean).map(esc).join(" · ")}</p>
+        <div class="archive-info"><h3 id="archive-title-${b}">${m(l.title)}</h3>
+          <p class="muted">${[ot(l.date)||l.year,l.organizer,l.count?`${G.format(l.count)} preguntas disponibles`:l.openCaseIds?.length?"Práctica escrita":"Consulta de documentos"].filter(Boolean).map(m).join(" · ")}</p>
         <div class="archive-links">
-          ${external(exam.sourceUrl, exam.sourceUrl === exam.keyUrl
-            ? (exam.keyStatus === "provisional" ? "Cuadernillo con respuestas por confirmar" : "Cuadernillo con respuestas")
-            : "Cuadernillo o fuente")}
-          ${exam.sourceUrl === exam.keyUrl ? "" : external(exam.keyUrl, exam.keyOrigin === "editorial" ? "Referencia de las respuestas" :
-            exam.keyStatus === "provisional" ? "Plantilla por confirmar" : "Plantilla")}
-          ${external(exam.decisionUrl, "Resolución posterior")}
+          ${ie(l.sourceUrl,l.sourceUrl===l.keyUrl?l.keyStatus==="provisional"?"Cuadernillo con respuestas por confirmar":"Cuadernillo con respuestas":"Cuadernillo o fuente")}
+          ${l.sourceUrl===l.keyUrl?"":ie(l.keyUrl,l.keyOrigin==="editorial"?"Referencia de las respuestas":l.keyStatus==="provisional"?"Plantilla por confirmar":"Plantilla")}
+          ${ie(l.decisionUrl,"Resolución posterior")}
         </div></div>
         <div class="archive-actions">
-          ${exam.count ? `<button type="button" class="button quiet" aria-describedby="archive-title-${index}" data-exam-choice="${esc(exam.id)}">${exam.keyOrigin === "editorial" ? "Practicar" : "Seleccionar"}</button>` : ""}
-          ${(exam.openCaseIds ?? []).map(id => {
-            const practice = directory.openCases?.find(item => item.id === id);
-            return practice ? `<button type="button" class="button quiet" aria-describedby="archive-title-${index}" data-archive-practice="${esc(id)}">${esc(exam.openCaseIds.length === 1 ? "Practicar" : practice.title.replace(/^.*? · /, ""))}</button>` : "";
-          }).join("")}
+          ${l.count?`<button type="button" class="button quiet" aria-describedby="archive-title-${b}" data-exam-choice="${m(l.id)}">${l.keyOrigin==="editorial"?"Practicar":"Seleccionar"}</button>`:""}
+          ${(l.openCaseIds??[]).map($=>{const I=v.openCases?.find(E=>E.id===$);return I?`<button type="button" class="button quiet" aria-describedby="archive-title-${b}" data-archive-practice="${m($)}">${m(l.openCaseIds.length===1?"Practicar":I.title.replace(/^.*? · /,""))}</button>`:""}).join("")}
         </div>
-      </article>`).join("") + (visible < matches.length
-        ? '<button type="button" class="button" id="archive-more">Ver más exámenes</button>' : "");
-  }
-  filter.onsubmit = event => {
-    event.preventDefault();
-    visible = pageSize;
-    render();
-    (results.querySelector(".archive-item button, .archive-item a") || status).focus();
-  };
-  filter.oninput = () => {
-    visible = pageSize;
-    render();
-  };
-  results.onclick = event => {
-    if (event.target.closest("#archive-more")) {
-      const start = visible;
-      visible += pageSize;
-      render();
-      const next = results.querySelectorAll(".archive-item")[start];
-      next?.querySelector("button, a")?.focus();
-      return;
-    }
-    const practice = event.target.closest("[data-archive-practice]");
-    if (practice) {
-      go("cases");
-      openPractice(practice.dataset.archivePractice);
-      return;
-    }
-    const selected = event.target.closest("[data-exam-choice]");
-    if (!selected) return;
-    const exam = entries.find(item => item.id === selected.dataset.examChoice);
-    if (exam?.keyOrigin === "editorial") {
-      startPaperStudy(exam);
-      return;
-    }
-    form.elements.origin.value = selected.dataset.examChoice;
-    form.elements.origin.onchange();
-    form.elements.origin.focus({ preventScroll: true });
-    form.scrollIntoView({ block: "start" });
-  };
-  render();
-}
-
-async function startPaperStudy(exam) {
-  await go("study");
-  return loadSession("study", async () => ({ title: exam.title, rows: (await questions(exam.blocks))
-    .filter(q => q.exam === exam.id && usableForStudy(q)).sort((a, b) => a.examOrder - b.examOrder) }));
-}
-
- 
-const studyScopeForProgram = program => programScope(program);
-
-function matchesStudyScope(block, topic, scope) {
-  if (scope === "tai") return /^b[1-4]$/.test(block) && !/^(?:gsi-2026-|g[1-4]-)/.test(topic ?? "");
-  if (scope === "cyl") return topic?.startsWith("cyl-soporte-2026-");
-  if (scope === "gsi") return /^(?:gsi-2026-|g[1-4]-)/.test(topic ?? "");
-  if (scope === "technical") return block === "c1" && /^b[2-4]-/.test(topic ?? "");
-  return true;
-}
-
-function studyTopicOptions(available) {
-  const groups = new Map();
-  for (const entry of directory.topics) {
-    if (!available.has(entry.id)) continue;
-    const pdf = pdfTopicFor(entry.id);
-    const entryProgram = programEntry(pdf?.program);
-    const group = pdf?.program === "tai-2026" ? `TAI 2026 · Bloque ${entry.id[1]}` :
-      pdf?.program === "cyl-soporte-2026" ? "Soporte informático · Castilla y León" :
-      entryProgram ? entryProgram.name : "Otras convocatorias";
-    if (!groups.has(group)) groups.set(group, []);
-    groups.get(group).push(option(entry.id, pdf ? `${pdf.label} · ${pdf.title}` : entry.title));
-  }
-  return option("", "Todos los temas") + [...groups].map(([label, choices]) =>
-    `<optgroup label="${esc(label)}">${choices.join("")}</optgroup>`).join("");
-}
-
-function studySetup() {
-  setMain("study", heading("Tests", "Elige qué quieres practicar. Corrección inmediata, hoja de respuestas para moverte entre preguntas y PDF del tema al lado.") + `
+      </article>`).join("")+(o<g.length?'<button type="button" class="button" id="archive-more">Ver más exámenes</button>':"")}s.onsubmit=d=>{d.preventDefault(),o=i,u(),(r.querySelector(".archive-item button, .archive-item a")||n).focus()},s.oninput=()=>{o=i,u()},r.onclick=d=>{if(d.target.closest("#archive-more")){const l=o;o+=i,u(),r.querySelectorAll(".archive-item")[l]?.querySelector("button, a")?.focus();return}const p=d.target.closest("[data-archive-practice]");if(p){W("cases"),Wt(p.dataset.archivePractice);return}const f=d.target.closest("[data-exam-choice]");if(!f)return;const g=a.find(l=>l.id===f.dataset.examChoice);if(g?.keyOrigin==="editorial"){Es(g);return}e.elements.origin.value=f.dataset.examChoice,e.elements.origin.onchange(),e.elements.origin.focus({preventScroll:!0}),e.scrollIntoView({block:"start"})},u()}async function Es(e){return await W("study"),$e("study",async()=>({title:e.title,rows:(await de(e.blocks)).filter(a=>a.exam===e.id&&at(a)).sort((a,t)=>a.examOrder-t.examOrder)}))}const Ms=e=>fa(e);function vt(e,a,t){return t==="tai"?/^b[1-4]$/.test(e)&&!/^(?:gsi-2026-|g[1-4]-)/.test(a??""):t==="cyl"?a?.startsWith("cyl-soporte-2026-"):t==="gsi"?/^(?:gsi-2026-|g[1-4]-)/.test(a??""):t==="technical"?e==="c1"&&/^b[2-4]-/.test(a??""):!0}function As(e){const a=new Map;for(const t of v.topics){if(!e.has(t.id))continue;const s=ee(t.id),r=Ee(s?.program),n=s?.program==="tai-2026"?`TAI 2026 · Bloque ${t.id[1]}`:s?.program==="cyl-soporte-2026"?"Soporte informático · Castilla y León":r?r.name:"Otras convocatorias";a.has(n)||a.set(n,[]),a.get(n).push(D(t.id,s?`${s.label} · ${s.title}`:t.title))}return D("","Todos los temas")+[...a].map(([t,s])=>`<optgroup label="${m(t)}">${s.join("")}</optgroup>`).join("")}function xa(){ne("study",le("Tests","Elige qué quieres practicar. Corrección inmediata, hoja de respuestas para moverte entre preguntas y PDF del tema al lado.")+`
     <div class="study-presets" role="group" aria-label="Tests rápidos">
       <button type="button" class="study-preset" data-preset="quick"><strong>Tanda rápida</strong><small>15 nuevas · corrección inmediata</small></button>
       <button type="button" class="study-preset" data-preset="official"><strong>Oficiales recientes</strong><small>30 · oficiales y recientes primero</small></button>
@@ -716,310 +112,48 @@ function studySetup() {
     <form id="study-form" class="panel pr-setup">
       <h2>Configurar test a medida</h2>
       <div class="form-grid">
-        <label class="field">Programa<select name="scope">${option("", "Todos los programas")}${directoryPrograms().map(p => option(p.scope, p.name)).join("")}${option("technical", "Tecnología de otros exámenes C1")}</select></label>
-        <label class="field">Tema<select name="topic">${option("", "Todos los temas")}</select></label>
-        <label class="field">Cantidad<select name="count">${[15, 30, 50, 80].map(n =>
-          option(n, `${n} preguntas`)).join("")}${option("continua", "Todas las pendientes")}</select></label>
+        <label class="field">Programa<select name="scope">${D("","Todos los programas")}${Be().map(x=>D(x.scope,x.name)).join("")}${D("technical","Tecnología de otros exámenes C1")}</select></label>
+        <label class="field">Tema<select name="topic">${D("","Todos los temas")}</select></label>
+        <label class="field">Cantidad<select name="count">${[15,30,50,80].map(x=>D(x,`${x} preguntas`)).join("")}${D("continua","Todas las pendientes")}</select></label>
       </div>
       <details class="study-more">
         <summary>Más opciones</summary>
         <fieldset><legend>Filtro de banco</legend>
         <div class="form-grid">
-          <label class="field">Bloque<select name="block">${blockOptions()}</select></label>
-          <label class="field">Concepto<select name="tag">${option("", "Todos los conceptos")}</select></label>
+          <label class="field">Bloque<select name="block">${wa()}</select></label>
+          <label class="field">Concepto<select name="tag">${D("","Todos los conceptos")}</select></label>
         </div>
         <div class="actions">
           <label><input name="explained" type="checkbox"> Solo preguntas con explicación</label>
-          ${directory.pdfBase ? `<label><input name="theory" type="checkbox"> Solo preguntas con PDF del tema</label>` : ""}
+          ${v.pdfBase?'<label><input name="theory" type="checkbox"> Solo preguntas con PDF del tema</label>':""}
         </div></fieldset>
         <fieldset><legend>Modo de sesión</legend>
         <div class="form-grid">
-          <label class="field">Preguntas<select name="queue">${option("new", "Solo nuevas")}${option("due", "Repaso pendiente")}${option("all", "Cualquiera")}</select></label>
-          <label class="field">Presentación<select name="presentation">${option("test", "Test con corrección inmediata")}${option("cards", "Tarjetas rápidas")}
-            ${option("recall", "Recordar antes de ver las opciones")}</select></label>
-          <label class="field">Orden<select name="order">${option("official", "Oficiales y recientes primero")}${option("recent", "Ponderar exámenes recientes")}
-            ${option("mix", "Alternar temas")}${option("random", "Aleatorio sin prioridad")}</select></label>
+          <label class="field">Preguntas<select name="queue">${D("new","Solo nuevas")}${D("due","Repaso pendiente")}${D("all","Cualquiera")}</select></label>
+          <label class="field">Presentación<select name="presentation">${D("test","Test con corrección inmediata")}${D("cards","Tarjetas rápidas")}
+            ${D("recall","Recordar antes de ver las opciones")}</select></label>
+          <label class="field">Orden<select name="order">${D("official","Oficiales y recientes primero")}${D("recent","Ponderar exámenes recientes")}
+            ${D("mix","Alternar temas")}${D("random","Aleatorio sin prioridad")}</select></label>
         </div></fieldset>
         <p class="muted bank-coverage" id="bank-coverage"></p>
         <button type="button" class="button quiet" id="study-pack" hidden>Descargar selección</button>
       </details>
       <div class="actions"><button class="button primary" id="study-start">Empezar test</button><button type="button" class="button quiet" id="study-printable">Vista imprimible</button><small id="available-count" aria-live="polite"></small></div>
-    </form>`);
-  const form = get("study-form");
-  const { block, topic, tag, explained, theory, scope, count: size, order, presentation, queue } = form.elements;
-  let pool;
-  const baseRows = (rows, data) => rows.filter(p => inStudyBank(p) &&
-    matchesStudyScope(p.b, p.t, data.get("scope")) &&
-    (!data.get("block") || p.b === data.get("block")) &&
-    (!data.get("topic") || p.t === data.get("topic")) &&
-    (!data.get("tag") || p.tags?.includes(data.get("tag"))));
-  const filtered = (rows, bank, data) => {
-    const candidates = rows.filter(p => (!data.get("explained") || p.x) && (!data.get("theory") || questionPdfTopic(p)));
-    if (data.get("queue") === "new") return pendingQuestions(candidates, bank, cards);
-    if (data.get("queue") === "due") return candidates.filter(p => cards.get(p.id) && progress.isDue(cards.get(p.id)));
-    return candidates;
-  };
-  function showActualCount() {
-    if (!pool) return;
-    const data = new FormData(form);
-    const selected = baseRows(pool, data);
-    const remaining = new Set(filtered(selected, pool, data).map(questionKey)).size;
-    const coverage = questionCoverage(selected, questionPdfTopic, sectionForQuestion);
-    get("available-count").textContent = `${number.format(remaining)} ${queue.value === "new" ? "nuevas" : "disponibles"}`;
-    get("bank-coverage").textContent = coverage.total ?
-      (directory.pdfBase ?
-        `${number.format(coverage.pdf)} de ${number.format(coverage.total)} preguntas tienen temario en PDF · ${number.format(coverage.linked)} con apartado concreto · ${number.format(coverage.suggested)} con página orientativa` :
-        `${number.format(coverage.pdf)} de ${number.format(coverage.total)} preguntas tienen tema de estudio relacionado`) : "";
-    get("study-start").disabled = !remaining;
-  }
-  function updateFilters() {
-    const available = (directory.studyIndex ?? []).filter(([b, t, , x, related]) =>
-      matchesStudyScope(b, t, scope.value) && (!explained.checked || x) && (!theory?.checked || related));
-    const blocks = new Set(available.map(row => row[0]));
-    const blockCounts = new Map();
-    for (const row of available) blockCounts.set(row[0], (blockCounts.get(row[0]) ?? 0) + (row[5] ?? 0));
-    const hasBlock = id => blocks.has(id) && (blockCounts.get(id) ?? 0) >= 5;
-    const chosenBlock = block.value;
-    block.innerHTML = option("", "Todos los bloques") + directory.blocks.filter(b => hasBlock(b.id))
-      .map(b => option(b.id, b.name)).join("");
-    if (hasBlock(chosenBlock)) block.value = chosenBlock;
-    const rows = available.filter(([b, , , x, related]) =>
-      (!block.value || block.value === b) && (!explained.checked || x) && (!theory?.checked || related));
-    const topics = new Set(rows.map(row => row[1]).filter(Boolean));
-    const chosenTopic = topic.value;
-    topic.innerHTML = studyTopicOptions(topics);
-    if (topics.has(chosenTopic)) topic.value = chosenTopic;
-    topic.disabled = !topics.size;
-    const scoped = rows.filter(([, t]) => !topic.value || t === topic.value);
-    const tags = new Set(scoped.flatMap(([, , values]) => values).filter(value => {
-      const assigned = directory.tagTopics?.[value] ?? "";
-      if (topic.value && assigned) return topic.value.startsWith("cyl-") ||
-        (assigned.includes("-") ? assigned === topic.value : topic.value.startsWith(assigned + "-"));
-      return !block.value || !assigned || ["c1", "cyl", "sin"].includes(block.value) || assigned.split("-")[0] === block.value;
-    }));
-    const chosenTag = tag.value;
-    tag.innerHTML = option("", tags.size ? "Todos los conceptos" : "Sin conceptos en esta selección") +
-      Object.entries(directory.tags).filter(([id]) => tags.has(id)).map(([k, v]) => option(k, v)).join("");
-    if (tags.has(chosenTag)) tag.value = chosenTag;
-    tag.disabled = !tags.size;
-    const count = scoped.filter(([, , tags]) => !tag.value || tags.includes(tag.value))
-      .reduce((sum, row) => sum + row[5], 0);
-    get("available-count").textContent = `${number.format(count)} preguntas disponibles`;
-    get("study-start").disabled = !count;
-    const topicPack = topic.value && pdfTopicFor(topic.value);
-    const packId = topicPack ? `tema-${topicPack.id}` : block.value && `bloque-${block.value}`;
-    const download = get("study-pack");
-    download.hidden = android || !packId || !directory.downloads?.some(pack => pack.id === packId);
-    download.dataset.packGo = packId || "";
-    download.textContent = topicPack ? "Descargar el tema completo" : "Descargar el bloque completo";
-    const full = size.querySelector('[value="continua"]');
-    full.textContent = queue.value === "new" ? "Todas las pendientes" : "Todas las disponibles";
-    showActualCount();
-  }
-  if (studyFilters) {
-    scope.value = studyFilters.get("scope");
-    size.value = studyFilters.get("count");
-    order.value = studyFilters.get("order");
-    queue.value = studyFilters.get("queue") || "new";
-    presentation.value = studyFilters.get("presentation");
-    explained.checked = studyFilters.has("explained");
-    if (theory) theory.checked = studyFilters.has("theory");
-    for (const element of [block, topic, tag]) {
-      updateFilters();
-      const saved = studyFilters.get(element.name);
-      if (Array.from(element.options).some(option => option.value === saved)) element.value = saved;
-    }
-  } else if (studyScopePreselect) scope.value = studyScopePreselect;
-  else scope.value = programScope(getProgram()) || scope.value;
-  if (studyScopePreselect) studyScopePreselect = "";
-  updateFilters();
-  
-  // recuentos del formulario salen del índice; el banco solo se pide al
-  // personalizar o al empezar el test.
-  // Carga acotada: solo los bloques de la selección (bloque, tema o ámbito
-  // del índice). Con «solo nuevas» se añaden los bloques con intentos
-  // registrados, para que el conjunto de vistas coincida con el banco entero.
-  let poolKey = "";
-  const wantedFor = data => {
-    if (data.get("block")) return [data.get("block")];
-    if (data.get("topic")) return blocksForTopics(new Set([data.get("topic")]));
-    const scope = data.get("scope");
-    if (scope) {
-      const wanted = new Set();
-      for (const [block, topic] of directory.studyIndex ?? []) {
-        if (matchesStudyScope(block, topic, scope)) wanted.add(block);
-      }
-      if (wanted.size) return [...wanted];
-    }
-    return undefined;
-  };
-  const wantedKeyFor = data => {
-    const wanted = wantedFor(data);
-    const seenBlocks = data.get("queue") === "new"
-      ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
-        .filter(block => directory.blocks.some(entry => entry.id === block)))].sort() : [];
-    return `${(wanted ?? directory.blocks.map(block => block.id)).slice().sort().join(",")}|${seenBlocks.join(",")}|${data.get("topic") ?? ""}`;
-  };
-  const topicPackRows = async data => {
-    const topicId = data.get("topic");
-    if (!topicId) return null;
-    try { await ensureLazy(["downloads"]); } catch { /* Sin red: vale la copia guardada. */ }
-    const pdf = pdfTopicFor(topicId);
-    const pack = pdf && (savedDownloads.get(`tema-${pdf.id}`) ??
-      directory.downloads?.find(item => item.id === `tema-${pdf.id}`));
-    if (!pack) return null;
-    return packRows(await json(pack.file));
-  };
-  const eligeBloquePreset = count => {
-    const opciones = [...block.options].map(opt => opt.value).filter(Boolean);
-    if (!opciones.length) return "";
-    const porBloque = new Map();
-    for (const [b, , , , , n] of directory.studyIndex ?? []) porBloque.set(b, (porBloque.get(b) ?? 0) + (n ?? 0));
-    const validos = opciones.filter(id => (porBloque.get(id) ?? 0) >= count);
-    const lista = validos.length ? validos : opciones;
-    return lista[Math.floor(Math.random() * lista.length)];
-  };
-
-  const cargarBanco = () => {
-    const data = new FormData(form);
-    const key = wantedKeyFor(data);
-    if (pool && poolKey === key) { showActualCount(); return; }
-    const wanted = wantedFor(data);
-    const seenBlocks = data.get("queue") === "new"
-      ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
-        .filter(block => wanted?.includes(block) === false))].filter(Boolean) : [];
-    const loadBlocks = wanted ? [...new Set([...wanted, ...seenBlocks])] : undefined;
-    const counter = get("available-count");
-    if (counter) counter.textContent = "Cargando banco…";
-    const load = topicPackRows(data).then(packRowsFound => packRowsFound ?? questions(loadBlocks));
-    load.then(rows => {
-      if (!form.isConnected || wantedKeyFor(new FormData(form)) !== key) return;
-      pool = rows;
-      poolKey = key;
-      showActualCount();
-    }).catch(() => { showActualCount(); });
-  };
-  form.addEventListener("change", event => {
-    updateFilters();
-    studyFilters = new FormData(form);
-    // Cantidad, orden y presentación no cambian el banco: no recargar.
-    if (!["count", "order", "presentation"].includes(event.target.name)) cargarBanco();
-  });
-  document.querySelectorAll(".study-preset").forEach(btn => {
-    btn.onclick = () => {
-      const preset = btn.dataset.preset;
-      if (preset === "due" && ![...cards.values()].some(card => progress.isDue(card))) {
-        return notify("No tienes repaso pendiente. Cuando falles o marques una duda, aparecerá aquí.");
-      }
-      const resumen = btn.querySelector("small");
-      const textoOriginal = resumen?.textContent;
-      if (resumen) resumen.textContent = "Cargando preguntas…";
-      btn.setAttribute("aria-busy", "true");
-      btn.disabled = true;
-      setTimeout(() => { if (btn.isConnected) { btn.disabled = false; btn.removeAttribute("aria-busy"); if (resumen && textoOriginal) resumen.textContent = textoOriginal; } }, 2500);
-      if (preset === "quick") { queue.value = "new"; size.value = "15"; order.value = "recent"; presentation.value = "test"; }
-      if (preset === "official") { queue.value = "all"; size.value = "30"; order.value = "official"; presentation.value = "test"; }
-      if (preset === "due") { queue.value = "due"; size.value = "continua"; presentation.value = "test"; }
-      updateFilters();
-      // Si no hay tema ni bloque elegidos, carga un solo bloque (en vez de b1-b4).
-      if (!topic.value && !block.value) {
-        const elegido = eligeBloquePreset(preset === "official" ? 30 : 15);
-        if (elegido) block.value = elegido;
-      }
-      studyFilters = new FormData(form);
-      form.requestSubmit();
-    };
-  });
-  ensureLazy(["downloads"]).then(() => { if (form.isConnected) updateFilters(); }).catch(() => {});
-  if (get("study-printable")) get("study-printable").onclick = async () => {
-    const data = new FormData(form);
-    try {
-      const chosen = data.get("block");
-      const key = wantedKeyFor(data);
-      const bank = pool && poolKey === key ? pool : await topicPackRows(data) ?? await (async () => {
-        const wanted = wantedFor(data);
-        const seenBlocks = data.get("queue") === "new"
-          ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
-            .filter(block => directory.blocks.some(entry => entry.id === block)))] : [];
-        return questions(wanted ? [...new Set([...wanted, ...seenBlocks])] : undefined);
-      })();
-      const availableRows = filtered(baseRows(bank, data), bank, data);
-      const full = data.get("count") === "continua";
-      const limit = full ? availableRows.length : Number(data.get("count"));
-      const name = pdfTopicFor(data.get("topic"))?.title ?? directory.topics.find(t => t.id === data.get("topic"))?.title ??
-        directory.blocks.find(b => b.id === chosen)?.name;
-      const order = data.get("order");
-      const rows = order === "mix" ? mixTopics(studySample(availableRows, availableRows.length, true), limit) :
-        studySample(availableRows, limit, order === "official" ? "official" : order === "recent");
-      printableView(rows, name || "Test de estudio", () => studySetup());
-    } catch (error) { notify(error.message); }
-  };
-  form.onsubmit = e => {
-    e.preventDefault();
-    const data = new FormData(form);
-    studyFilters = data;
-    loadSession("study", async () => {
-      const chosen = data.get("block");
-      const key = wantedKeyFor(data);
-      const bank = pool && poolKey === key ? pool : await topicPackRows(data) ?? await (async () => {
-        const wanted = wantedFor(data);
-        const seenBlocks = data.get("queue") === "new"
-          ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
-            .filter(block => directory.blocks.some(entry => entry.id === block)))] : [];
-        return questions(wanted ? [...new Set([...wanted, ...seenBlocks])] : undefined);
-      })();
-      const rows = filtered(baseRows(bank, data), bank, data);
-      const full = data.get("count") === "continua";
-      const count = full ? rows.length : Number(data.get("count"));
-      const order = data.get("order");
-      const presentation = data.get("presentation");
-      const name = pdfTopicFor(data.get("topic"))?.title ?? directory.topics.find(t => t.id === data.get("topic"))?.title ??
-        directory.blocks.find(b => b.id === chosen)?.name;
-      return { title: name || "Test de estudio", newOnly: data.get("queue") === "new", rememberIds: full,
-        compact: presentation !== "test", recall: presentation === "recall", mix: order === "mix",
-        rows: order === "mix" ? mixTopics(studySample(rows, rows.length, true), count) :
-          studySample(rows, count, order === "official" ? "official" : order === "recent") };
-    });
-  };
-}
-
-/* Defecto por programa (indice.json → programs: TAI 80 en 120 min −1/3;
-   CyL 97 min −1/4; GSI 100 en 100 min −1/3). */
-const formatoSimulacro = () => {
-  const exam = programEntry(getProgram())?.exam;
-  return exam ? { questions: exam.questions, minutes: exam.minutes, denom: exam.denom } : { questions: 80, minutes: 120, denom: 3 };
-};
-
-function examSetup() {
-  const formato = formatoSimulacro();
-  const examGroup = e => {
-    const texto = `${e.id} ${e.title} ${e.organizer ?? ""}`;
-    if (e.program === "gsi-2026" || /\bGSI\b/.test(texto)) return "GSI";
-    if (e.program === "cyl-soporte-2026" || /CyL|Castilla y León|Soporte/i.test(texto)) return "Soporte CyL";
-    if (e.program === "tai-2026" || /\bTAI\b/.test(texto)) return "TAI";
-    return "Otros organismos C1";
-  };
-  const examGroups = new Map();
-  for (const e of directory.exams ?? []) {
-    if (!examGroups.has(examGroup(e))) examGroups.set(examGroup(e), []);
-    examGroups.get(examGroup(e)).push(option(e.id, `${e.title} (${e.count})${keyTag(e)}${e.programTopics ? ` · programa de ${e.programTopics} temas` : ""}`));
-  }
-  const examGroupOrder = ["TAI", "GSI", "Soporte CyL", "Otros organismos C1"];
-  setMain("exam", heading("Simulacro cronometrado", "Puedes cambiar o dejar en blanco las respuestas hasta que entregues.") + `<div class="of-extras">
-    ${pausedExam ? `<section class="panel"><h2>Simulacro en curso</h2><p class="muted">${esc(pausedExam.title)} · el tiempo sigue corriendo.</p>
+    </form>`);const e=c("study-form"),{block:a,topic:t,tag:s,explained:r,theory:n,scope:i,count:o,order:u,presentation:d,queue:p}=e.elements;let f;const g=(x,S)=>x.filter(k=>ft(k)&&vt(k.b,k.t,S.get("scope"))&&(!S.get("block")||k.b===S.get("block"))&&(!S.get("topic")||k.t===S.get("topic"))&&(!S.get("tag")||k.tags?.includes(S.get("tag")))),l=(x,S,k)=>{const T=x.filter(h=>(!k.get("explained")||h.x)&&(!k.get("theory")||be(h)));return k.get("queue")==="new"?Ze(T,S,_):k.get("queue")==="due"?T.filter(h=>_.get(h.id)&&R.isDue(_.get(h.id))):T};function b(){if(!f)return;const x=new FormData(e),S=g(f,x),k=new Set(l(S,f,x).map(De)).size,T=is(S,be,_e);c("available-count").textContent=`${G.format(k)} ${p.value==="new"?"nuevas":"disponibles"}`,c("bank-coverage").textContent=T.total?v.pdfBase?`${G.format(T.pdf)} de ${G.format(T.total)} preguntas tienen temario en PDF · ${G.format(T.linked)} con apartado concreto · ${G.format(T.suggested)} con página orientativa`:`${G.format(T.pdf)} de ${G.format(T.total)} preguntas tienen tema de estudio relacionado`:"",c("study-start").disabled=!k}function $(){const x=(v.studyIndex??[]).filter(([N,ce,,Le,Y])=>vt(N,ce,i.value)&&(!r.checked||Le)&&(!n?.checked||Y)),S=new Set(x.map(N=>N[0])),k=new Map;for(const N of x)k.set(N[0],(k.get(N[0])??0)+(N[5]??0));const T=N=>S.has(N)&&(k.get(N)??0)>=5,h=a.value;a.innerHTML=D("","Todos los bloques")+v.blocks.filter(N=>T(N.id)).map(N=>D(N.id,N.name)).join(""),T(h)&&(a.value=h);const q=x.filter(([N,,,ce,Le])=>(!a.value||a.value===N)&&(!r.checked||ce)&&(!n?.checked||Le)),F=new Set(q.map(N=>N[1]).filter(Boolean)),U=t.value;t.innerHTML=As(F),F.has(U)&&(t.value=U),t.disabled=!F.size;const y=q.filter(([,N])=>!t.value||N===t.value),P=new Set(y.flatMap(([,,N])=>N).filter(N=>{const ce=v.tagTopics?.[N]??"";return t.value&&ce?t.value.startsWith("cyl-")||(ce.includes("-")?ce===t.value:t.value.startsWith(ce+"-")):!a.value||!ce||["c1","cyl","sin"].includes(a.value)||ce.split("-")[0]===a.value})),z=s.value;s.innerHTML=D("",P.size?"Todos los conceptos":"Sin conceptos en esta selección")+Object.entries(v.tags).filter(([N])=>P.has(N)).map(([N,ce])=>D(N,ce)).join(""),P.has(z)&&(s.value=z),s.disabled=!P.size;const O=y.filter(([,,N])=>!s.value||N.includes(s.value)).reduce((N,ce)=>N+ce[5],0);c("available-count").textContent=`${G.format(O)} preguntas disponibles`,c("study-start").disabled=!O;const V=t.value&&ee(t.value),H=V?`tema-${V.id}`:a.value&&`bloque-${a.value}`,oe=c("study-pack");oe.hidden=Ae||!H||!v.downloads?.some(N=>N.id===H),oe.dataset.packGo=H||"",oe.textContent=V?"Descargar el tema completo":"Descargar el bloque completo";const he=o.querySelector('[value="continua"]');he.textContent=p.value==="new"?"Todas las pendientes":"Todas las disponibles",b()}if(ge){i.value=ge.get("scope"),o.value=ge.get("count"),u.value=ge.get("order"),p.value=ge.get("queue")||"new",d.value=ge.get("presentation"),r.checked=ge.has("explained"),n&&(n.checked=ge.has("theory"));for(const x of[a,t,s]){$();const S=ge.get(x.name);Array.from(x.options).some(k=>k.value===S)&&(x.value=S)}}else Xe?i.value=Xe:i.value=fa(Me())||i.value;Xe&&(Xe=""),$();let I="";const E=x=>{if(x.get("block"))return[x.get("block")];if(x.get("topic"))return ya(new Set([x.get("topic")]));const S=x.get("scope");if(S){const k=new Set;for(const[T,h]of v.studyIndex??[])vt(T,h,S)&&k.add(T);if(k.size)return[...k]}},C=x=>{const S=E(x),k=x.get("queue")==="new"?[...new Set([..._.values()].filter(T=>T.attempts>0).map(T=>T.block).filter(T=>v.blocks.some(h=>h.id===T)))].sort():[];return`${(S??v.blocks.map(T=>T.id)).slice().sort().join(",")}|${k.join(",")}|${x.get("topic")??""}`},w=async x=>{const S=x.get("topic");if(!S)return null;try{await qe(["downloads"])}catch{}const k=ee(S),T=k&&(X.get(`tema-${k.id}`)??v.downloads?.find(h=>h.id===`tema-${k.id}`));return T?st(await se(T.file)):null},A=x=>{const S=[...a.options].map(q=>q.value).filter(Boolean);if(!S.length)return"";const k=new Map;for(const[q,,,,,F]of v.studyIndex??[])k.set(q,(k.get(q)??0)+(F??0));const T=S.filter(q=>(k.get(q)??0)>=x),h=T.length?T:S;return h[Math.floor(Math.random()*h.length)]},j=()=>{const x=new FormData(e),S=C(x);if(f&&I===S){b();return}const k=E(x),T=x.get("queue")==="new"?[...new Set([..._.values()].filter(U=>U.attempts>0).map(U=>U.block).filter(U=>k?.includes(U)===!1))].filter(Boolean):[],h=k?[...new Set([...k,...T])]:void 0,q=c("available-count");q&&(q.textContent="Cargando banco…"),w(x).then(U=>U??de(h)).then(U=>{!e.isConnected||C(new FormData(e))!==S||(f=U,I=S,b())}).catch(()=>{b()})};e.addEventListener("change",x=>{$(),ge=new FormData(e),["count","order","presentation"].includes(x.target.name)||j()}),document.querySelectorAll(".study-preset").forEach(x=>{x.onclick=()=>{const S=x.dataset.preset;if(S==="due"&&![..._.values()].some(h=>R.isDue(h)))return B("No tienes repaso pendiente. Cuando falles o marques una duda, aparecerá aquí.");const k=x.querySelector("small"),T=k?.textContent;if(k&&(k.textContent="Cargando preguntas…"),x.setAttribute("aria-busy","true"),x.disabled=!0,setTimeout(()=>{x.isConnected&&(x.disabled=!1,x.removeAttribute("aria-busy"),k&&T&&(k.textContent=T))},2500),S==="quick"&&(p.value="new",o.value="15",u.value="recent",d.value="test"),S==="official"&&(p.value="all",o.value="30",u.value="official",d.value="test"),S==="due"&&(p.value="due",o.value="continua",d.value="test"),$(),!t.value&&!a.value){const h=A(S==="official"?30:15);h&&(a.value=h)}ge=new FormData(e),e.requestSubmit()}}),qe(["downloads"]).then(()=>{e.isConnected&&$()}).catch(()=>{}),c("study-printable")&&(c("study-printable").onclick=async()=>{const x=new FormData(e);try{const S=x.get("block"),k=C(x),T=f&&I===k?f:await w(x)??await(async()=>{const z=E(x),O=x.get("queue")==="new"?[...new Set([..._.values()].filter(V=>V.attempts>0).map(V=>V.block).filter(V=>v.blocks.some(H=>H.id===V)))]:[];return de(z?[...new Set([...z,...O])]:void 0)})(),h=l(g(T,x),T,x),F=x.get("count")==="continua"?h.length:Number(x.get("count")),U=ee(x.get("topic"))?.title??v.topics.find(z=>z.id===x.get("topic"))?.title??v.blocks.find(z=>z.id===S)?.name,y=x.get("order"),P=y==="mix"?qt(xe(h,h.length,!0),F):xe(h,F,y==="official"?"official":y==="recent");Za(P,U||"Test de estudio",()=>xa())}catch(S){B(S.message)}}),e.onsubmit=x=>{x.preventDefault();const S=new FormData(e);ge=S,$e("study",async()=>{const k=S.get("block"),T=C(S),h=f&&I===T?f:await w(S)??await(async()=>{const O=E(S),V=S.get("queue")==="new"?[...new Set([..._.values()].filter(H=>H.attempts>0).map(H=>H.block).filter(H=>v.blocks.some(oe=>oe.id===H)))]:[];return de(O?[...new Set([...O,...V])]:void 0)})(),q=l(g(h,S),h,S),F=S.get("count")==="continua",U=F?q.length:Number(S.get("count")),y=S.get("order"),P=S.get("presentation");return{title:(ee(S.get("topic"))?.title??v.topics.find(O=>O.id===S.get("topic"))?.title??v.blocks.find(O=>O.id===k)?.name)||"Test de estudio",newOnly:S.get("queue")==="new",rememberIds:F,compact:P!=="test",recall:P==="recall",mix:y==="mix",rows:y==="mix"?qt(xe(q,q.length,!0),U):xe(q,U,y==="official"?"official":y==="recent")}})}}const Sa=()=>{const e=Ee(Me())?.exam;return e?{questions:e.questions,minutes:e.minutes,denom:e.denom}:{questions:80,minutes:120,denom:3}};function Ot(){const e=Sa(),a=i=>{const o=`${i.id} ${i.title} ${i.organizer??""}`;return i.program==="gsi-2026"||/\bGSI\b/.test(o)?"GSI":i.program==="cyl-soporte-2026"||/CyL|Castilla y León|Soporte/i.test(o)?"Soporte CyL":i.program==="tai-2026"||/\bTAI\b/.test(o)?"TAI":"Otros organismos C1"},t=new Map;for(const i of v.exams??[])t.has(a(i))||t.set(a(i),[]),t.get(a(i)).push(D(i.id,`${i.title} (${i.count})${Ft(i)}${i.programTopics?` · programa de ${i.programTopics} temas`:""}`));const s=["TAI","GSI","Soporte CyL","Otros organismos C1"];ne("exam",le("Simulacro cronometrado","Puedes cambiar o dejar en blanco las respuestas hasta que entregues.")+`<div class="of-extras">
+    ${me?`<section class="panel"><h2>Simulacro en curso</h2><p class="muted">${m(me.title)} · el tiempo sigue corriendo.</p>
       <div class="actions"><button type="button" class="button primary" id="exam-resume">Continuar simulacro</button>
-      <button type="button" class="button quiet" id="exam-discard">Descartar simulacro</button></div></section>` : ""}
+      <button type="button" class="button quiet" id="exam-discard">Descartar simulacro</button></div></section>`:""}
     <form id="exam-form" class="panel">
       <div class="form-grid">
         <label class="field span-two">Origen<select name="origin">
-          ${option("", "Preguntas aleatorias con clave oficial")}
-          ${examGroupOrder.filter(name => examGroups.has(name)).map(name => `<optgroup label="${esc(name)}">${examGroups.get(name).join("")}</optgroup>`).join("")}
+          ${D("","Preguntas aleatorias con clave oficial")}
+          ${s.filter(i=>t.has(i)).map(i=>`<optgroup label="${m(i)}">${t.get(i).join("")}</optgroup>`).join("")}
         </select></label>
-        <label class="field" id="exam-block">Bloque<select name="block">${blockOptions()}</select></label>
-        <label class="field" id="exam-program">Programa<select name="program">${option("", "Todos los programas")}${directoryPrograms().map(p => option(p.scope, p.name)).join("")}</select></label>
-        <label class="field" id="exam-length">Preguntas<select name="count">${countOptions([15, 30, 50, 80, 100], formato.questions ?? 80)}</select></label>
-        <label class="field">Duración (minutos)<input name="minutes" type="number" min="1" max="240" value="${formato.minutes}" required></label>
-        <label class="field">Penalización por fallo<select name="denom">${[[3, "−1/3 de un acierto"], [4, "−1/4 de un acierto"], [2, "−1/2 de un acierto"], [0, "Sin penalización"]].map(([value, label]) => `<option value="${value}"${value === formato.denom ? " selected" : ""}>${label}</option>`).join("")}</select></label>
+        <label class="field" id="exam-block">Bloque<select name="block">${wa()}</select></label>
+        <label class="field" id="exam-program">Programa<select name="program">${D("","Todos los programas")}${Be().map(i=>D(i.scope,i.name)).join("")}</select></label>
+        <label class="field" id="exam-length">Preguntas<select name="count">${qs([15,30,50,80,100],e.questions??80)}</select></label>
+        <label class="field">Duración (minutos)<input name="minutes" type="number" min="1" max="240" value="${e.minutes}" required></label>
+        <label class="field">Penalización por fallo<select name="denom">${[[3,"−1/3 de un acierto"],[4,"−1/4 de un acierto"],[2,"−1/2 de un acierto"],[0,"Sin penalización"]].map(([i,o])=>`<option value="${i}"${i===e.denom?" selected":""}>${o}</option>`).join("")}</select></label>
       </div>
       <div class="actions"><button class="button primary">Iniciar simulacro</button><button type="button" class="button quiet" id="exam-printable">Vista imprimible</button></div>
       <p class="muted" id="exam-note" aria-live="polite">Preguntas con clave oficial del banco.</p>
@@ -1033,137 +167,19 @@ function examSetup() {
       </form>
       <p class="muted" id="archive-count" role="status" tabindex="-1"></p>
       <div id="archive-results"></div>
-    </details></div>`);
-  const form = get("exam-form");
-  form.elements.origin.onchange = () => {
-    const official = Boolean(form.elements.origin.value);
-    get("exam-block").hidden = official;
-    get("exam-program").hidden = official;
-    get("exam-length").hidden = official;
-    const chosen = (directory.exams ?? []).find(paper => paper.id === form.elements.origin.value);
-    const formato = formatoSimulacro();
-    form.elements.minutes.value = chosen?.minutes ?? formato.minutes;
-    form.elements.denom.value = String(chosen?.denom ?? formato.denom);
-    get("exam-note").innerHTML = chosen ? [
-      chosen.keyStatus && keyTag(chosen) ? `${esc(keyTag(chosen).replace(" · ", ""))}.` : "",
-      chosen.annulled?.length ? `Anuladas: ${esc(chosen.annulled.join(", "))}.` : "",
-      chosen.reserveUsed?.length ? `Reservas activadas: ${esc(chosen.reserveUsed.join(", "))}.` : "",
-      chosen.simulationNote ? esc(chosen.simulationNote) :
-        chosen.excluded ? `${number.format(chosen.excluded)} preguntas anuladas o excluidas de este cuestionario.` : "",
-      chosen.denom == null || !chosen.minutes ? "Los campos sin dato oficial usan valores ajustables." : "",
-      external(chosen.sourceUrl, chosen.sourceUrl === chosen.keyUrl ? "Cuadernillo con respuestas" : "Cuestionario o fuente"),
-      chosen.sourceUrl !== chosen.keyUrl ? external(chosen.keyUrl, chosen.keyOrigin === "editorial" ? "Referencia de las respuestas" : "Plantilla de respuestas") : "",
-      external(chosen.decisionUrl, "Resolución posterior"),
-    ].filter(Boolean).join(" ") : "Preguntas con clave oficial del banco.";
-  };
-  const loadExamRows = async data => {
-    const origin = (directory.exams ?? []).find(exam => exam.id === data.get("origin"));
-    const block = data.get("block");
-    const scope = data.get("program");
-    const editorial = new Set((directory.exams ?? []).filter(exam => exam.keyOrigin === "editorial").map(exam => exam.id));
-    const rows = (await questions(origin?.blocks ?? (block ? [block] : undefined))).filter(p => {
-      if (!origin) return p.proof === "oficial" && !editorial.has(p.exam) &&
-        (!scope || matchesStudyScope(p.b, p.t, scope));
-      return p.exam === origin.id && (origin.keyOrigin === "editorial" ? usableForStudy(p) :
-        p.proof === "oficial" || p.keyStatus === "provisional");
-    });
-    return { origin, rows: origin ? rows.sort((a, b) => a.examOrder - b.examOrder) :
-      studySample(rows, Number(data.get("count"))) };
-  };
-  if (get("exam-resume")) get("exam-resume").onclick = resumeExam;
-  if (get("exam-discard")) get("exam-discard").onclick = async () => {
-    if (!await askConfirm({ title: "Descartar simulacro", message: "Se borrará el simulacro en curso sin entregarlo. Esta acción no se puede deshacer.", confirmLabel: "Descartar", cancelLabel: "Cancelar" })) return;
-    try { await progress.discardExam(pausedExam); pausedExam = null; examSetup(); notify("Simulacro descartado."); }
-    catch (error) { notify(error.message); }
-  };
-  if (get("exam-printable")) get("exam-printable").onclick = async () => {
-    try {
-      const { origin, rows } = await loadExamRows(new FormData(form));
-      printableView(rows, origin ? origin.title : "Simulacro", () => examSetup());
-    } catch (error) { notify(error.message); }
-  };
-  form.onsubmit = e => {
-    e.preventDefault();
-    const data = new FormData(form);
-    loadSession("exam", async () => {
-      const { origin, rows } = await loadExamRows(data);
-      return {
-        title: origin ? origin.title : "Simulacro", rows,
-        denom: Number(data.get("denom")), duration: Number(data.get("minutes")),
-      };
-    });
-  };
-  examArchive(form);
-}
-
-function startQuickCards() {
-  return loadSession("study", async () => {
-    const rows = (await questions()).filter(p => usableForStudy(p) && p.x && !p.outsideProgram);
-    const due = rows.filter(p => cards.has(p.id) && progress.isDue(cards.get(p.id)));
-    const fresh = pendingQuestions(rows, rows, cards);
-    const selected = studySample(due, fresh.length ? 5 : 15);
-    const used = new Set(selected.map(p => p.studyKey || p.id));
-    const next = studySample(fresh.filter(p => !used.has(questionKey(p))), 15 - selected.length, true);
-    return { title: "Tarjetas rápidas", rows: [...next, ...selected], compact: true };
-  });
-}
-
-function reviewSetup() {
-  const all = [...cards.values()];
-  const due = all.filter(c => progress.isDue(c));
-  const wrong = all.filter(progress.needsRetry);
-  const errata = all.filter(c => c.errata);
-  const nada = !due.length && !wrong.length && !errata.length;
-  setMain("review", heading("Repaso") + `
+    </details></div>`);const r=c("exam-form");r.elements.origin.onchange=()=>{const i=!!r.elements.origin.value;c("exam-block").hidden=i,c("exam-program").hidden=i,c("exam-length").hidden=i;const o=(v.exams??[]).find(d=>d.id===r.elements.origin.value),u=Sa();r.elements.minutes.value=o?.minutes??u.minutes,r.elements.denom.value=String(o?.denom??u.denom),c("exam-note").innerHTML=o?[o.keyStatus&&Ft(o)?`${m(Ft(o).replace(" · ",""))}.`:"",o.annulled?.length?`Anuladas: ${m(o.annulled.join(", "))}.`:"",o.reserveUsed?.length?`Reservas activadas: ${m(o.reserveUsed.join(", "))}.`:"",o.simulationNote?m(o.simulationNote):o.excluded?`${G.format(o.excluded)} preguntas anuladas o excluidas de este cuestionario.`:"",o.denom==null||!o.minutes?"Los campos sin dato oficial usan valores ajustables.":"",ie(o.sourceUrl,o.sourceUrl===o.keyUrl?"Cuadernillo con respuestas":"Cuestionario o fuente"),o.sourceUrl!==o.keyUrl?ie(o.keyUrl,o.keyOrigin==="editorial"?"Referencia de las respuestas":"Plantilla de respuestas"):"",ie(o.decisionUrl,"Resolución posterior")].filter(Boolean).join(" "):"Preguntas con clave oficial del banco."};const n=async i=>{const o=(v.exams??[]).find(g=>g.id===i.get("origin")),u=i.get("block"),d=i.get("program"),p=new Set((v.exams??[]).filter(g=>g.keyOrigin==="editorial").map(g=>g.id)),f=(await de(o?.blocks??(u?[u]:void 0))).filter(g=>o?g.exam===o.id&&(o.keyOrigin==="editorial"?at(g):g.proof==="oficial"||g.keyStatus==="provisional"):g.proof==="oficial"&&!p.has(g.exam)&&(!d||vt(g.b,g.t,d)));return{origin:o,rows:o?f.sort((g,l)=>g.examOrder-l.examOrder):xe(f,Number(i.get("count")))}};c("exam-resume")&&(c("exam-resume").onclick=Oa),c("exam-discard")&&(c("exam-discard").onclick=async()=>{if(await Wa({title:"Descartar simulacro",message:"Se borrará el simulacro en curso sin entregarlo. Esta acción no se puede deshacer.",confirmLabel:"Descartar",cancelLabel:"Cancelar"}))try{await R.discardExam(me),me=null,Ot(),B("Simulacro descartado.")}catch(i){B(i.message)}}),c("exam-printable")&&(c("exam-printable").onclick=async()=>{try{const{origin:i,rows:o}=await n(new FormData(r));Za(o,i?i.title:"Simulacro",()=>Ot())}catch(i){B(i.message)}}),r.onsubmit=i=>{i.preventDefault();const o=new FormData(r);$e("exam",async()=>{const{origin:u,rows:d}=await n(o);return{title:u?u.title:"Simulacro",rows:d,denom:Number(o.get("denom")),duration:Number(o.get("minutes"))}})},Ps(r)}function Ca(){return $e("study",async()=>{const e=(await de()).filter(i=>at(i)&&i.x&&!i.outsideProgram),a=e.filter(i=>_.has(i.id)&&R.isDue(_.get(i.id))),t=Ze(e,e,_),s=xe(a,t.length?5:15),r=new Set(s.map(i=>i.studyKey||i.id));return{title:"Tarjetas rápidas",rows:[...xe(t.filter(i=>!r.has(De(i))),15-s.length,!0),...s],compact:!0}})}function js(){const e=[..._.values()],a=e.filter(i=>R.isDue(i)),t=e.filter(R.needsRetry),s=e.filter(i=>i.errata),r=!a.length&&!t.length&&!s.length;ne("review",le("Repaso")+`
     <section class="panel pad pr-review">
-      ${!all.length ? `<p>Aquí aparecerán las preguntas que falles, marques como duda o te toque repasar por repetición espaciada.</p>
-      <p class="sub">Empieza por un tema o un test y el repaso se llenará con tus propios fallos.</p>
-      <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-cards-empty">Tarjetas rápidas</button><button type="button" class="button" id="review-topics">Ir a Temas</button></div>` :
-      nada ? `<p>Todo al día: no tienes nada pendiente de repasar.</p>
+      ${e.length?r?`<p>Todo al día: no tienes nada pendiente de repasar.</p>
       <p class="sub">Aquí aparecerán automáticamente las preguntas que falles o marques como duda, para repasarlas a su tiempo.</p>
-      <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-cards-empty">Tarjetas rápidas</button><button type="button" class="button" id="review-home">Volver al estudio</button></div>` :
-      `<div class="actions">
-        ${due.length ? button(`Repasar pendientes (${number.format(due.length)})`, "due", "primary") : ""}
-        ${wrong.length ? button(`Repetir falladas (${number.format(wrong.length)})`, "mistakes", due.length ? "secondary" : "primary") : ""}
-        ${errata.length ? button(`Revisar erratas (${number.format(errata.length)})`, "errata", "secondary") : ""}
-        ${button("Tarjetas rápidas", "review-cards", due.length || wrong.length ? "secondary" : "primary")}
-      </div>`}
-    </section>`);
-  const start = (items, title) => loadSession("review", async () => {
-    const blocks = items.every(c => directory.blocks.some(b => b.id === c.block)) ? [...new Set(items.map(c => c.block))] : undefined;
-    const pool = (await questions(blocks)).filter(gradable);
-    if (items.some(c => c.block === "casos")) {
-      const cases = await json(directory.caseFile);
-      pool.push(...cases.flatMap(c => c.questions).filter(gradable));
-    }
-    const references = new Map(pool.map(p => [p.id, p]));
-    if (blocks && items.some(c => !references.has(c.id))) {
-      for (const p of (await questions()).filter(gradable)) references.set(p.id, p);
-    }
-    const rows = items.sort((a, b) => Number(b.doubt) - Number(a.doubt) ||
-      Number(a.card?.due ?? 0) - Number(b.card?.due ?? 0))
-      .map(c => references.get(c.id)).filter(Boolean).slice(0, 50);
-    return { title, rows };
-  });
-  if (get("review-test")) get("review-test").onclick = () => go("study");
-  if (get("review-cards-empty")) get("review-cards-empty").onclick = startQuickCards;
-  if (get("review-topics")) get("review-topics").onclick = () => go("guided");
-  if (get("due")) get("due").onclick = () => start(due, "Repaso programado");
-  if (get("review-cards")) get("review-cards").onclick = startQuickCards;
-  if (get("mistakes")) get("mistakes").onclick = () => start(wrong, "Preguntas falladas");
-  if (get("errata")) get("errata").onclick = () => start(errata, "Revisión de erratas");
-  if (get("review-home")) get("review-home").onclick = () => go("home");
-}
-
-const displayCase = item => item.number ? `Supuesto ${item.number} · ${item.studyTitle}` : item.studyTitle || item.title;
-let lastCaseWritten = false;
-let lastCaseTrack = "";
-let lastCaseStatus = "pending";
-let lastCaseProgram = "";
-let lastCaseYear = "";
-
-function caseSetup() {
-  setMain("cases", heading("Supuestos", "Casos prácticos para razonar: lee el enunciado, guarda tu planteamiento y comprueba cada paso.") + `<div class="of-extras">
+      <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-cards-empty">Tarjetas rápidas</button><button type="button" class="button" id="review-home">Volver al estudio</button></div>`:`<div class="actions">
+        ${a.length?L(`Repasar pendientes (${G.format(a.length)})`,"due","primary"):""}
+        ${t.length?L(`Repetir falladas (${G.format(t.length)})`,"mistakes",a.length?"secondary":"primary"):""}
+        ${s.length?L(`Revisar erratas (${G.format(s.length)})`,"errata","secondary"):""}
+        ${L("Tarjetas rápidas","review-cards",a.length||t.length?"secondary":"primary")}
+      </div>`:`<p>Aquí aparecerán las preguntas que falles, marques como duda o te toque repasar por repetición espaciada.</p>
+      <p class="sub">Empieza por un tema o un test y el repaso se llenará con tus propios fallos.</p>
+      <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-cards-empty">Tarjetas rápidas</button><button type="button" class="button" id="review-topics">Ir a Temas</button></div>`}
+    </section>`);const n=(i,o)=>$e("review",async()=>{const u=i.every(g=>v.blocks.some(l=>l.id===g.block))?[...new Set(i.map(g=>g.block))]:void 0,d=(await de(u)).filter(ae);if(i.some(g=>g.block==="casos")){const g=await se(v.caseFile);d.push(...g.flatMap(l=>l.questions).filter(ae))}const p=new Map(d.map(g=>[g.id,g]));if(u&&i.some(g=>!p.has(g.id)))for(const g of(await de()).filter(ae))p.set(g.id,g);const f=i.sort((g,l)=>Number(l.doubt)-Number(g.doubt)||Number(g.card?.due??0)-Number(l.card?.due??0)).map(g=>p.get(g.id)).filter(Boolean).slice(0,50);return{title:o,rows:f}});c("review-test")&&(c("review-test").onclick=()=>W("study")),c("review-cards-empty")&&(c("review-cards-empty").onclick=Ca),c("review-topics")&&(c("review-topics").onclick=()=>W("guided")),c("due")&&(c("due").onclick=()=>n(a,"Repaso programado")),c("review-cards")&&(c("review-cards").onclick=Ca),c("mistakes")&&(c("mistakes").onclick=()=>n(t,"Preguntas falladas")),c("errata")&&(c("errata").onclick=()=>n(s,"Revisión de erratas")),c("review-home")&&(c("review-home").onclick=()=>W("home"))}const Ge=e=>e.number?`Supuesto ${e.number} · ${e.studyTitle}`:e.studyTitle||e.title;let zt=!1,Ht="",Vt="pending",Ut="",Gt="";function Ls(){ne("cases",le("Supuestos","Casos prácticos para razonar: lee el enunciado, guarda tu planteamiento y comprueba cada paso.")+`<div class="of-extras">
     <div class="download-tabs" aria-label="Tipo de supuesto">
       <button type="button" class="button quiet" id="cases-test" aria-pressed="true">Tipo test</button>
       <button type="button" class="button quiet" id="cases-written" aria-pressed="false">Escritos</button>
@@ -1177,881 +193,119 @@ function caseSetup() {
       <label class="field" id="case-year-field">Año<select id="case-year"><option value="">Todos</option></select></label>
       <label class="field">Buscar<input id="case-search" type="search" placeholder="Número o materia"></label></div>
     <p class="muted bank-coverage" id="case-count"></p>
-    <div id="case-results"></div></div>`);
-  let written = false;
-  let completed = {};
-  const track = get("case-track"), term = get("case-search"), results = get("case-results");
-  const status = get("case-status");
-  const programSel = get("case-program"), yearSel = get("case-year");
-  track.value = lastCaseTrack;
-  status.value = lastCaseStatus;
-  const caseProgramOf = item => item.program || item.tipo || item.category || item.track || "";
-  const caseYearOf = item => String(item.year ?? (/((?:19|20)\d{2})/.exec(`${item.title ?? ""} ${item.id}`)?.[1] ?? ""));
-  const grupoLegible = raw => ({
-    "II + III": "Desarrollo (II + III)", "II + IV": "Sistemas (II + IV)",
-    III: "Bloque III · Desarrollo", IV: "Bloque IV · Sistemas",
-    desarrollo: "Desarrollo (GSI)", sistemas: "Sistemas (GSI)",
-    "cyl-soporte-2026": "Soporte CyL", "gsi-2026": "GSI 2026", "tai-2026": "TAI 2026",
-    "Soporte CyL": "Soporte CyL", Otros: "Otros supuestos",
-  })[raw] ?? raw;
-  const buildCaseFilters = () => {
-    const items = written ? directory.openCases : directory.cases;
-    const programs = [...new Set(items.map(caseProgramOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
-    programSel.innerHTML = option("", "Todos") + programs.map(p => option(p, grupoLegible(p))).join("");
-    if (programs.includes(lastCaseProgram)) programSel.value = lastCaseProgram;
-    const years = [...new Set(items.map(caseYearOf).filter(Boolean))].sort().reverse();
-    yearSel.innerHTML = option("", "Todos") + years.map(y => option(y, y)).join("");
-    if (years.includes(lastCaseYear)) yearSel.value = lastCaseYear;
-    get("case-year-field").hidden = !years.length;
-    get("case-program-field").hidden = !programs.length;
-  };
-  const enCurso = item => {
-    if (written) return 0;
-    try {
-      const saved = JSON.parse(localStorage.getItem(casePracticeKey(item.id)));
-      return saved && Number.isInteger(saved.index) &&
-        Object.values(saved.answers ?? {}).some(Number.isInteger) ? saved.index + 1 : 0;
-    } catch { return 0; }
-  };
-  const render = () => {
-    const query = searchKey(term.value.trim());
-    const ordinal = query.match(/^(?:supuesto\s+)?(\d+)$/)?.[1];
-    const selected = track.value === "desarrollo" ? ["III", "II + III"] : track.value === "sistemas" ? ["IV", "II + IV"] : [track.value];
-    const matched = (written ? directory.openCases : directory.cases).filter(item => item.count &&
-      (written || !track.value || selected.includes(item.track || (item.category === "Soporte CyL" ? "cyl" : ""))) &&
-      (!programSel.value || caseProgramOf(item) === programSel.value) &&
-      (!yearSel.value || caseYearOf(item) === yearSel.value) &&
-      (ordinal ? item.number === Number(ordinal) : query.split(/\s+/).every(word => searchKey(displayCase(item)).includes(word))));
-    const solved = item => completed[item.id] > 0;
-    const done = matched.filter(solved).length;
-    get("case-count").textContent = `${matched.length - done} pendientes · ${done} resueltos`;
-    const rows = matched.filter(item => !status.value || solved(item) === (status.value === "done"));
-    if (!written && selected.length === 2) {
-      rows.sort((a, b) => Number(b.track === selected[1]) - Number(a.track === selected[1]));
-    }
-    const groupOf = item => grupoLegible(written
-      ? (item.tipo === "desarrollo" ? "Desarrollo (GSI)" : caseProgramOf(item) || "Soporte CyL")
-      : (item.track || (item.category === "Soporte CyL" ? "Soporte CyL" : "Otros")));
-    const groups = new Map();
-    for (const item of rows) {
-      if (!groups.has(groupOf(item))) groups.set(groupOf(item), []);
-      groups.get(groupOf(item)).push(item);
-    }
-    results.innerHTML = rows.length ? [...groups].map(([label, items]) => {
-      const resueltos = items.filter(solved).length;
-      return `<h3 class="case-group-title">${esc(label)} · ${items.length - resueltos} pendientes · ${resueltos} resueltos</h3>
-      <div class="question-list">${items.map(item => {
-        const curso = enCurso(item);
-        return `<button type="button" class="case-row${solved(item) ? " is-solved" : ""}" data-case="${esc(item.id)}"><strong>${esc(displayCase(item))}${curso ? `<span class="case-progress-pill">En curso · preg. ${curso}</span>` : ""}</strong>
-      <small>${item.count} ${written ? (item.tipo === "desarrollo" ? "preguntas" : "ejercicios") : "preguntas"}${item.tipo === "desarrollo" ? ` · desarrollo · ${esc(String(item.minutos ?? 180))} min · GSI` : ""}${item.track ? ` · ${esc(item.track)}` : ""}${item.partial ? " · fragmento" : ""}${solved(item) ? " · resuelto" : ""}</small></button>`;
-      }).join("")}</div>`;
-    }).join("") :
-      '<p class="muted">No hay supuestos en esta selección.</p>';
-  };
-  const pick = mode => {
-    written = lastCaseWritten = mode;
-    get("cases-test").setAttribute("aria-pressed", String(!mode));
-    get("cases-written").setAttribute("aria-pressed", String(mode));
-    get("case-track-field").hidden = mode;
-    buildCaseFilters();
-    render();
-  };
-  get("cases-test").onclick = () => pick(false);
-  get("cases-written").onclick = () => pick(true);
-  track.onchange = () => { lastCaseTrack = track.value; render(); };
-  status.onchange = () => { lastCaseStatus = status.value; render(); };
-  programSel.onchange = () => { lastCaseProgram = programSel.value; render(); };
-  yearSel.onchange = () => { lastCaseYear = yearSel.value; render(); };
-  term.oninput = render;
-  results.onclick = event => {
-    const selected = event.target.closest("[data-case]");
-    if (selected) (written ? openPractice : prepareCase)(selected.dataset.case);
-  };
-  pick(lastCaseWritten);
-  progress.allCaseCompletions().then(saved => {
-    if (!results.isConnected) return;
-    completed = saved;
-    render();
-  }).catch(() => { /* El catálogo también se puede abrir sin el historial. */ });
-}
+    <div id="case-results"></div></div>`);let e=!1,a={};const t=c("case-track"),s=c("case-search"),r=c("case-results"),n=c("case-status"),i=c("case-program"),o=c("case-year");t.value=Ht,n.value=Vt;const u=$=>$.program||$.tipo||$.category||$.track||"",d=$=>String($.year??/((?:19|20)\d{2})/.exec(`${$.title??""} ${$.id}`)?.[1]??""),p=$=>({"II + III":"Desarrollo (II + III)","II + IV":"Sistemas (II + IV)",III:"Bloque III · Desarrollo",IV:"Bloque IV · Sistemas",desarrollo:"Desarrollo (GSI)",sistemas:"Sistemas (GSI)","cyl-soporte-2026":"Soporte CyL","gsi-2026":"GSI 2026","tai-2026":"TAI 2026","Soporte CyL":"Soporte CyL",Otros:"Otros supuestos"})[$]??$,f=()=>{const $=e?v.openCases:v.cases,I=[...new Set($.map(u).filter(Boolean))].sort((C,w)=>C.localeCompare(w,"es"));i.innerHTML=D("","Todos")+I.map(C=>D(C,p(C))).join(""),I.includes(Ut)&&(i.value=Ut);const E=[...new Set($.map(d).filter(Boolean))].sort().reverse();o.innerHTML=D("","Todos")+E.map(C=>D(C,C)).join(""),E.includes(Gt)&&(o.value=Gt),c("case-year-field").hidden=!E.length,c("case-program-field").hidden=!I.length},g=$=>{if(e)return 0;try{const I=JSON.parse(localStorage.getItem(Ye($.id)));return I&&Number.isInteger(I.index)&&Object.values(I.answers??{}).some(Number.isInteger)?I.index+1:0}catch{return 0}},l=()=>{const $=ye(s.value.trim()),I=$.match(/^(?:supuesto\s+)?(\d+)$/)?.[1],E=t.value==="desarrollo"?["III","II + III"]:t.value==="sistemas"?["IV","II + IV"]:[t.value],C=(e?v.openCases:v.cases).filter(k=>k.count&&(e||!t.value||E.includes(k.track||(k.category==="Soporte CyL"?"cyl":"")))&&(!i.value||u(k)===i.value)&&(!o.value||d(k)===o.value)&&(I?k.number===Number(I):$.split(/\s+/).every(T=>ye(Ge(k)).includes(T)))),w=k=>a[k.id]>0,A=C.filter(w).length;c("case-count").textContent=`${C.length-A} pendientes · ${A} resueltos`;const j=C.filter(k=>!n.value||w(k)===(n.value==="done"));!e&&E.length===2&&j.sort((k,T)=>+(T.track===E[1])-+(k.track===E[1]));const x=k=>p(e?k.tipo==="desarrollo"?"Desarrollo (GSI)":u(k)||"Soporte CyL":k.track||(k.category==="Soporte CyL"?"Soporte CyL":"Otros")),S=new Map;for(const k of j)S.has(x(k))||S.set(x(k),[]),S.get(x(k)).push(k);r.innerHTML=j.length?[...S].map(([k,T])=>{const h=T.filter(w).length;return`<h3 class="case-group-title">${m(k)} · ${T.length-h} pendientes · ${h} resueltos</h3>
+      <div class="question-list">${T.map(q=>{const F=g(q);return`<button type="button" class="case-row${w(q)?" is-solved":""}" data-case="${m(q.id)}"><strong>${m(Ge(q))}${F?`<span class="case-progress-pill">En curso · preg. ${F}</span>`:""}</strong>
+      <small>${q.count} ${e?q.tipo==="desarrollo"?"preguntas":"ejercicios":"preguntas"}${q.tipo==="desarrollo"?` · desarrollo · ${m(String(q.minutos??180))} min · GSI`:""}${q.track?` · ${m(q.track)}`:""}${q.partial?" · fragmento":""}${w(q)?" · resuelto":""}</small></button>`}).join("")}</div>`}).join(""):'<p class="muted">No hay supuestos en esta selección.</p>'},b=$=>{e=zt=$,c("cases-test").setAttribute("aria-pressed",String(!$)),c("cases-written").setAttribute("aria-pressed",String($)),c("case-track-field").hidden=$,f(),l()};c("cases-test").onclick=()=>b(!1),c("cases-written").onclick=()=>b(!0),t.onchange=()=>{Ht=t.value,l()},n.onchange=()=>{Vt=n.value,l()},i.onchange=()=>{Ut=i.value,l()},o.onchange=()=>{Gt=o.value,l()},s.oninput=l,r.onclick=$=>{const I=$.target.closest("[data-case]");I&&(e?Wt:qa)(I.dataset.case)},b(zt),R.allCaseCompletions().then($=>{r.isConnected&&(a=$,l())}).catch(()=>{})}function _t(e){return e?`<div class="case-guide">
+    <h2>Cómo resolverlo</h2><p>${m(e.objective)}</p>
+    <ol>${e.steps.map(a=>`<li>${m(a)}</li>`).join("")}</ol>
+    <h3>Ejercicio previo</h3><p>${m(e.task)}</p>
+  </div>`:""}const Kt=e=>/^!\[[^\]]+\]\(figuras\/[a-z0-9.-]+\)$/i.test(String(e??"").trim());function Ia(e,a){const t=c("show-case-context");if(!t)return;const s=c("case-inline");if(s){t.setAttribute("aria-controls",s.id),t.removeAttribute("aria-haspopup");const i=()=>{e.caseExpanded=s.open,t.setAttribute("aria-expanded",String(s.open))};s.ontoggle=i,t.onclick=()=>{s.open=!s.open,s.open&&s.querySelector("summary").scrollIntoView({block:"nearest"})},i();return}const r=[e.context,a.context===e.context?null:a.context].filter(Boolean).join(`
 
-function caseGuide(guide) {
-  if (!guide) return "";
-  return `<div class="case-guide">
-    <h2>Cómo resolverlo</h2><p>${esc(guide.objective)}</p>
-    <ol>${guide.steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol>
-    <h3>Ejercicio previo</h3><p>${esc(guide.task)}</p>
-  </div>`;
-}
-
-const figureOnly = text => /^!\[[^\]]+\]\(figuras\/[a-z0-9.-]+\)$/i.test(String(text ?? "").trim());
-
-function bindCaseContext(state, question) {
-  const trigger = get("show-case-context");
-  if (!trigger) return;
-  const inline = get("case-inline");
-  if (inline) {
-    trigger.setAttribute("aria-controls", inline.id);
-    trigger.removeAttribute("aria-haspopup");
-    const change = () => {
-      state.caseExpanded = inline.open;
-      trigger.setAttribute("aria-expanded", String(inline.open));
-    };
-    inline.ontoggle = change;
-    trigger.onclick = () => {
-      inline.open = !inline.open;
-      if (inline.open) inline.querySelector("summary").scrollIntoView({ block: "nearest" });
-    };
-    change();
-    return;
-  }
-  const context = [state.context, question.context === state.context ? null : question.context].filter(Boolean).join("\n\n");
-  const title = state.context ? state.title : figureOnly(context) ? "Figura del enunciado" : "Enunciado";
-  trigger.onclick = () => {
-    const dialog = document.createElement("dialog");
-    dialog.className = "study-reader case-reader";
-    dialog.setAttribute("aria-labelledby", "case-reader-title");
-    dialog.innerHTML = `<header class="reader-head"><h2 id="case-reader-title">${esc(title)}</h2>
+`),n=e.context?e.title:Kt(r)?"Figura del enunciado":"Enunciado";t.onclick=()=>{const i=document.createElement("dialog");i.className="study-reader case-reader",i.setAttribute("aria-labelledby","case-reader-title"),i.innerHTML=`<header class="reader-head"><h2 id="case-reader-title">${m(n)}</h2>
       <form method="dialog"><button class="quiet">Cerrar</button></form></header>
-      <div class="reader-pages" tabindex="0" aria-label="Enunciado y figuras"><div id="case-context" class="reader-copy reading">${readingText(context)}</div>
-      ${glossaryDetails(definitions(context, questionPdfTopic(question)?.id || question.t), "case-reader-guide")}
-      ${state.guide ? `<details class="case-reader-guide"><summary>Ver el planteamiento</summary>${caseGuide(state.guide)}</details>` : ""}</div>`;
-    document.body.append(dialog);
-    dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
-    const pages = dialog.querySelector(".reader-pages");
-    const savePosition = () => { state.caseReading = { context, scroll: pages.scrollTop }; };
-    dialog.addEventListener("cancel", savePosition);
-    dialog.querySelector("form").addEventListener("submit", savePosition);
-    dialog.addEventListener("close", () => {
-      dialog.remove();
-      trigger.focus({ preventScroll: true });
-    }, { once: true });
-    dialog.showModal();
-    if (state.caseReading?.context === context) pages.scrollTop = state.caseReading.scroll;
-  };
-}
-
-const caseContextAction = (state, q) => state.context || q.context
-  ? `<button type="button" class="button quiet" id="show-case-context" aria-haspopup="dialog" aria-keyshortcuts="E">${figureOnly(q.context) ? (state.context ? "Enunciado y figura" : "Figura") : "Enunciado"}</button>` : "";
-
-async function prepareCase(id, pack = undefined) {
-  try { await loadGlossary(); } catch { /* Sin glosario: la guía no muestra términos. */ }
-  pack ??= savedDownloads.get(`caso-${id}`);
-  let catalogoPack = null;
-  if (!pack) {
-    try { await ensureLazy(["downloads"]); } catch { /* Offline: queda la copia guardada. */ }
-    catalogoPack = directory.downloads?.find(item => item.id === `caso-${id}`) ?? null;
-  }
-  const fuentePack = pack ?? catalogoPack;
-  const version = ++launchVersion;
-  try {
-    const [data, draft] = await Promise.all([fuentePack ? json(fuentePack.file) : json(directory.caseFile), progress.caseDraft(id)]);
-    if (version !== launchVersion || activeView !== "cases") return;
-    const found = fuentePack ? data.case : data.find(c => c.id === id);
-    if (!found) throw Error("El caso no está disponible en esta edición.");
-    const guide = found.guide;
-    const caseReturn = pack ? "downloads" : "cases";
-    let saved;
-    try {
-      saved = (pack && packPractice(pack)) || JSON.parse(localStorage.getItem(casePracticeKey(found.id))) ||
-        (found.previousCaseId && JSON.parse(localStorage.getItem(casePracticeKey(found.previousCaseId))));
-    } catch { /* Almacenamiento bloqueado. */ }
-    if (saved && !found.questions[saved.index]) saved = null;
-    const themes = (guide?.topics ?? []).map(pdfTopicFor).filter(pdfAvailable);
-    const amplified = found.questions.filter(q => q.ampliacion).length;
-    const minutosMeta = Math.max(10, found.questions.length * 2);
-    const itinerario = found.track || found.category || "";
-    const asideHtml = guide || (themes.length && directory.pdfBase)
-      ? `<aside class="panel">${guide ? `<details class="case-guide-fold"><summary>Ver la guía de resolución</summary>${caseGuide(guide)}</details>` : ""}
-          ${themes.length && directory.pdfBase ? `<div class="actions case-topics">${themes.map(t => `<button type="button" class="quiet" data-case-pdf="${esc(t.id)}">PDF · ${esc(t.label)}</button>`).join("")}</div>` : ""}
-        </aside>` : "";
-    setMain("cases", heading(esc(displayCase(found))) + `<div class="of-extras">
+      <div class="reader-pages" tabindex="0" aria-label="Enunciado y figuras"><div id="case-context" class="reader-copy reading">${re(r)}</div>
+      ${Ke(Se(r,be(a)?.id||a.t),"case-reader-guide")}
+      ${e.guide?`<details class="case-reader-guide"><summary>Ver el planteamiento</summary>${_t(e.guide)}</details>`:""}</div>`,document.body.append(i),i.addEventListener("click",d=>{d.target===i&&i.close()});const o=i.querySelector(".reader-pages"),u=()=>{e.caseReading={context:r,scroll:o.scrollTop}};i.addEventListener("cancel",u),i.querySelector("form").addEventListener("submit",u),i.addEventListener("close",()=>{i.remove(),t.focus({preventScroll:!0})},{once:!0}),i.showModal(),e.caseReading?.context===r&&(o.scrollTop=e.caseReading.scroll)}}const Qt=(e,a)=>e.context||a.context?`<button type="button" class="button quiet" id="show-case-context" aria-haspopup="dialog" aria-keyshortcuts="E">${Kt(a.context)?e.context?"Enunciado y figura":"Figura":"Enunciado"}</button>`:"";async function qa(e,a=void 0){try{await Dt()}catch{}a??=X.get(`caso-${e}`);let t=null;if(!a){try{await qe(["downloads"])}catch{}t=v.downloads?.find(n=>n.id===`caso-${e}`)??null}const s=a??t,r=++Z;try{const[n,i]=await Promise.all([se(s?s.file:v.caseFile),R.caseDraft(e)]);if(r!==Z||J!=="cases")return;const o=s?n.case:n.find(j=>j.id===e);if(!o)throw Error("El caso no está disponible en esta edición.");const u=o.guide,d=a?"downloads":"cases";let p;try{p=a&&ze(a)||JSON.parse(localStorage.getItem(Ye(o.id)))||o.previousCaseId&&JSON.parse(localStorage.getItem(Ye(o.previousCaseId)))}catch{}p&&!o.questions[p.index]&&(p=null);const f=(u?.topics??[]).map(ee).filter(nt),g=o.questions.filter(j=>j.ampliacion).length,l=Math.max(10,o.questions.length*2),b=o.track||o.category||"",$=u||f.length&&v.pdfBase?`<aside class="panel">${u?`<details class="case-guide-fold"><summary>Ver la guía de resolución</summary>${_t(u)}</details>`:""}
+          ${f.length&&v.pdfBase?`<div class="actions case-topics">${f.map(j=>`<button type="button" class="quiet" data-case-pdf="${m(j.id)}">PDF · ${m(j.label)}</button>`).join("")}</div>`:""}
+        </aside>`:"";ne("cases",le(m(Ge(o)))+`<div class="of-extras">
       <div class="actions"><button type="button" class="quiet" id="back-case-top">‹ Supuestos</button></div>
-      <p class="case-meta">${found.questions.length} preguntas · ~${minutosMeta} min${itinerario ? ` · ${esc(itinerario)}` : ""}</p>
+      <p class="case-meta">${o.questions.length} preguntas · ~${l} min${b?` · ${m(b)}`:""}</p>
       <div class="case-workspace">
-        <section class="panel"><h2>Enunciado</h2><div class="reading">${readingText(found.context)}</div>
-        ${amplified ? `<p class="muted case-amplified">Incluye ${amplified} preguntas adicionales de práctica para completar el supuesto.</p>` : ""}
+        <section class="panel"><h2>Enunciado</h2><div class="reading">${re(o.context)}</div>
+        ${g?`<p class="muted case-amplified">Incluye ${g} preguntas adicionales de práctica para completar el supuesto.</p>`:""}
         </section>
         <section class="panel case-draft"><label class="field case-notes" for="case-notes">Tu planteamiento <small>(opcional)</small></label>
-          <textarea id="case-notes" rows="2" maxlength="12000" placeholder="Datos relevantes, pasos y cálculos…">${esc(draft ?? "")}</textarea>
+          <textarea id="case-notes" rows="2" maxlength="12000" placeholder="Datos relevantes, pasos y cálculos…">${m(i??"")}</textarea>
           <small id="draft-status" aria-live="polite">Borrador en este navegador</small>
         </section>
-        ${asideHtml}
+        ${$}
       </div>
-      <div class="actions"><label class="case-timer"><input type="checkbox" id="case-timer"> Con cronómetro (~${minutosMeta} min)</label>${button(saved ? `Continuar · pregunta ${saved.index + 1}` : "Empezar las preguntas", "start-case", "primary")}${button(pack ? "Volver a descargas" : "Volver a los supuestos", "back-case")}
-      ${pack || android ? "" : `<button type="button" class="button quiet" data-pack-go="caso-${esc(id)}">Descargar supuesto</button>`}</div></div>`);
-    const notes = get("case-notes");
-    const status = get("draft-status");
-    const save = async () => {
-      try {
-        await progress.storeCaseDraft(id, notes.value);
-        status.textContent = "Guardado";
-      } catch (error) { notify(error.message); }
-    };
-    
-    const autoFilas = () => {
-      notes.style.height = "auto";
-      notes.style.height = `${notes.scrollHeight}px`;
-    };
-    let draftTimer;
-    notes.oninput = () => {
-      autoFilas();
-      status.textContent = "Guardando…";
-      clearTimeout(draftTimer);
-      draftTimer = setTimeout(() => save(), 600);
-    };
-    autoFilas();
-    notes.onchange = save;
-    window.addEventListener("pagehide", () => { if (notes.isConnected) save(); }, { once: true });
-    get("start-case").onclick = async () => {
-      const conCronometro = Boolean(get("case-timer")?.checked);
-      await save();
-      if (!notes.isConnected) return;
-      if (saved) {
-        const previous = new Map((saved.questionIds ?? []).map((id, i) => [id, saved.answers?.[i]]));
-        const answers = Object.fromEntries(found.questions.flatMap((question, i) => {
-          const inherited = previous.get(question.previousId);
-          const choice = previous.get(question.id) ?? (question.previousChoices?.[inherited] ?? inherited);
-          return Number.isInteger(choice) ? [[i, choice]] : [];
-        }));
-        session = { ...saved, title: displayCase(found), answers, questions: found.questions, context: found.context,
-          guide, caseId: found.id, caseReturn, packId: pack?.id, packFile: pack?.file, material: pack && data,
-          timed: conCronometro, deadline: conCronometro ? Date.now() + minutosMeta * 60000 : undefined };
-        renderSession(true, Number.isInteger(session.answers[session.index]));
-        if (session.timed) startClock();
-        return;
-      }
-      loadSession("cases", async () => ({
-        title: displayCase(found), rows: found.questions, context: found.context, guide, pack,
-        caseId: found.id, caseReturn, material: pack && data,
-        timed: conCronometro, minutes: minutosMeta,
-      }));
-    };
-    get("back-case").onclick = () => go(pack ? "downloads" : "cases");
-    if (get("back-case-top")) get("back-case-top").onclick = () => go(pack ? "downloads" : "cases");
-    main.querySelectorAll("[data-case-pdf]").forEach(btn => {
-      btn.onclick = () => openPdf(themes.find(t => t.id === btn.dataset.casePdf));
-    });
-  } catch (error) {
-    if (version === launchVersion) notify(error.message);
-  }
-}
-
-async function openPractice(id, pack = undefined) {
-  try { await loadGlossary(); } catch { /* Sin glosario: no se muestran términos. */ }
-  pack ??= savedDownloads.get(`escrito-${id}`);
-  let catalogoPack = null;
-  if (!pack) {
-    try { await ensureLazy(["downloads"]); } catch { /* Offline: queda la copia guardada. */ }
-    catalogoPack = directory.downloads?.find(item => item.id === `escrito-${id}`) ?? null;
-  }
-  const fuentePack = pack ?? catalogoPack;
-  const version = ++launchVersion;
-  let found;
-  try {
-    const data = await json(fuentePack?.file || directory.openFile);
-    if (version !== launchVersion || activeView !== "cases") return;
-    found = fuentePack ? data.written : data.find(item => item.id === id);
-    if (!found) throw Error("El supuesto escrito no está disponible en esta edición.");
-  } catch (error) {
-    if (version === launchVersion && activeView === "cases") notify(error.message);
-    return;
-  }
-  const sources = found.sources ?? [];
-  const topic = pdfTopicFor(found.topic);
-  const glossary = definitions(found.context, topic?.id || found.topic);
-  const readings = found.questions.map(question => {
-    const target = pdfTopicFor(question.topic);
-    return pdfAvailable(target) ? { target, section: sectionForQuestion(question, target) } : null;
-  });
-  const practiceBlocks = [...new Set(found.questions.map(question => question.practiceBlock).filter(Boolean))];
-  const rubricPoints = question => (question.criterios ?? []).reduce((sum, item) => sum + (Number(item.puntos) || 0), 0);
-  const totalRubric = found.questions.reduce((sum, question) => sum + rubricPoints(question), 0);
-  const totalCriterios = found.questions.reduce((sum, question) => sum + (question.criterios?.length ?? 0), 0);
-  const desarrollo = found.tipo === "desarrollo";
-  setQuestionMain("open-practice", heading(esc(displayCase(found))) + `<div class="of-extras">
+      <div class="actions"><label class="case-timer"><input type="checkbox" id="case-timer"> Con cronómetro (~${l} min)</label>${L(p?`Continuar · pregunta ${p.index+1}`:"Empezar las preguntas","start-case","primary")}${L(a?"Volver a descargas":"Volver a los supuestos","back-case")}
+      ${a||Ae?"":`<button type="button" class="button quiet" data-pack-go="caso-${m(e)}">Descargar supuesto</button>`}</div></div>`);const I=c("case-notes"),E=c("draft-status"),C=async()=>{try{await R.storeCaseDraft(e,I.value),E.textContent="Guardado"}catch(j){B(j.message)}},w=()=>{I.style.height="auto",I.style.height=`${I.scrollHeight}px`};let A;I.oninput=()=>{w(),E.textContent="Guardando…",clearTimeout(A),A=setTimeout(()=>C(),600)},w(),I.onchange=C,window.addEventListener("pagehide",()=>{I.isConnected&&C()},{once:!0}),c("start-case").onclick=async()=>{const j=!!c("case-timer")?.checked;if(await C(),!!I.isConnected){if(p){const x=new Map((p.questionIds??[]).map((k,T)=>[k,p.answers?.[T]])),S=Object.fromEntries(o.questions.flatMap((k,T)=>{const h=x.get(k.previousId),q=x.get(k.id)??k.previousChoices?.[h]??h;return Number.isInteger(q)?[[T,q]]:[]}));M={...p,title:Ge(o),answers:S,questions:o.questions,context:o.context,guide:u,caseId:o.id,caseReturn:d,packId:a?.id,packFile:a?.file,material:a&&n,timed:j,deadline:j?Date.now()+l*6e4:void 0},we(!0,Number.isInteger(M.answers[M.index])),M.timed&&Ne();return}$e("cases",async()=>({title:Ge(o),rows:o.questions,context:o.context,guide:u,pack:a,caseId:o.id,caseReturn:d,material:a&&n,timed:j,minutes:l}))}},c("back-case").onclick=()=>W(a?"downloads":"cases"),c("back-case-top")&&(c("back-case-top").onclick=()=>W(a?"downloads":"cases")),Q.querySelectorAll("[data-case-pdf]").forEach(j=>{j.onclick=()=>Te(f.find(x=>x.id===j.dataset.casePdf))})}catch(n){r===Z&&B(n.message)}}async function Wt(e,a=void 0){try{await Dt()}catch{}a??=X.get(`escrito-${e}`);let t=null;if(!a){try{await qe(["downloads"])}catch{}t=v.downloads?.find(w=>w.id===`escrito-${e}`)??null}const s=a??t,r=++Z;let n;try{const w=await se(s?.file||v.openFile);if(r!==Z||J!=="cases")return;if(n=s?w.written:w.find(A=>A.id===e),!n)throw Error("El supuesto escrito no está disponible en esta edición.")}catch(w){r===Z&&J==="cases"&&B(w.message);return}const i=n.sources??[],o=ee(n.topic),u=Se(n.context,o?.id||n.topic),d=n.questions.map(w=>{const A=ee(w.topic);return nt(A)?{target:A,section:_e(w,A)}:null}),p=[...new Set(n.questions.map(w=>w.practiceBlock).filter(Boolean))],f=w=>(w.criterios??[]).reduce((A,j)=>A+(Number(j.puntos)||0),0),g=n.questions.reduce((w,A)=>w+f(A),0),l=n.questions.reduce((w,A)=>w+(A.criterios?.length??0),0),b=n.tipo==="desarrollo";Yt("open-practice",le(m(Ge(n)))+`<div class="of-extras">
     <section class="panel">
-      <div class="actions written-actions">${button("Salir del supuesto", "open-practice-back", "quiet")}
+      <div class="actions written-actions">${L("Salir del supuesto","open-practice-back","quiet")}
       <button type="button" class="button" id="written-complete" aria-pressed="false">Marcar resuelto</button>
-      ${pdfAvailable(topic) ? questionPdfAction({ t: topic.id, e: "" }) : ""}</div>
-      ${desarrollo ? `<p class="case-dev-meta"><strong>Supuesto de desarrollo</strong> · ${esc(String(found.minutos ?? 180))} min · ${found.questions.length} preguntas · ${totalRubric} puntos${totalRubric ? " · rúbrica orientativa de 10 puntos por pregunta" : ""}</p>` : ""}
-      <div class="case-context reading">${readingText(found.context)}</div>
-      ${glossaryDetails(glossary, "topic-sources", "Términos del enunciado")}
-      ${(found.guide ?? []).length ? `<details class="topic-sources"><summary>Cómo abordar el supuesto</summary>
-        <ul>${found.guide.map(item => `<li>${esc(item)}</li>`).join("")}</ul></details>` : ""}
-      ${practiceBlocks.length ? `<label class="field practice-block-picker" for="practice-block">Bloque específico
-        <select id="practice-block">${practiceBlocks.map(block => option(block, block)).join("")}</select></label>` : ""}
-      ${totalCriterios ? `<p class="rubric-progress" id="rubric-progress" aria-live="polite">0 de ${totalCriterios} criterios autoevaluados · Estimación: 0 ptos</p>` : ""}
-      <ol class="practice${practiceBlocks.length ? " practice-grouped" : ""}">${found.questions.map((question, index) => `
-        <li${question.practiceBlock ? ` data-practice-block="${esc(question.practiceBlock)}"${question.practiceBlock !== practiceBlocks[0] ? " hidden" : ""}` : ""}>
-        <div class="practice-prompt">${readingText(question.e)}</div>
-        ${question.o?.length ? `<ul>${question.o.map((option, index) => `<li>${"ABCD"[index]}) ${esc(option)}</li>`).join("")}</ul>` : ""}
-        ${glossaryDetails(definitions(question.e, readings[index]?.target?.id || topic?.id), "topic-sources", "Términos de la pregunta")}
-        ${question.criterios?.length ? `<details class="case-rubric case-rubric-fold"><summary>Autoevaluación y rúbrica · ${rubricPoints(question)} ptos</summary>
-          <ul>${question.criterios.map(item => `<li><label><input type="checkbox" data-rubric-points="${Number(item.puntos) || 0}" data-rubric-q="${index}"><span>${esc(item.criterio)}</span></label><b>${Number(item.puntos) || 0} ${(Number(item.puntos) || 0) === 1 ? "pto" : "ptos"}</b></li>`).join("")}</ul>
-        </details>` : ""}
-        ${readings[index] ? `<button type="button" class="button quiet" data-practice-pdf="${index}" title="${esc(readings[index].section?.label || readings[index].target.title)}">${readings[index].section ? `Temario PDF · p. ${readings[index].section.page}` : "Temario PDF"}</button>` : ""}
-        ${question.solution ? `<details class="case-solution"><summary>Ver solución orientativa</summary>
-          <div class="reading">${readingText(question.solution)}</div>
-          ${glossaryDetails(definitions(question.solution, readings[index]?.target?.id || topic?.id), "topic-sources", "Términos de la solución")}
-          </details>` : ""}</li>`).join("")}</ol>
-      ${sources.length ? `<details class="topic-sources"><summary>Fuentes (${sources.length})</summary>
-        <ul>${sources.map(item => `<li><a href="${esc(item.url)}" target="_blank" rel="noopener">${esc(item.label || item.url)}</a></li>`).join("")}</ul></details>` : ""}
-      ${pack || android ? "" : `<button type="button" class="button quiet" data-pack-go="escrito-${esc(id)}">Descargar supuesto</button>`}
-    </section></div>`);
-  get("open-practice-back").onclick = () => go(pack ? "downloads" : "cases");
-  const complete = get("written-complete");
-  const setComplete = resolved => {
-    complete.setAttribute("aria-pressed", String(resolved));
-    complete.textContent = resolved ? "Resuelto · volver a pendiente" : "Marcar resuelto";
-  };
-  progress.allCaseCompletions().then(saved => { if (complete.isConnected) setComplete(saved[id] > 0); }).catch(() => {});
-  complete.onclick = async () => {
-    complete.disabled = true;
-    const resolved = complete.getAttribute("aria-pressed") !== "true";
-    try { await progress.completeCase(id, resolved); setComplete(resolved); }
-    catch (error) { notify(error.message); }
-    finally { complete.disabled = false; }
-  };
-  if (get("answer-pdf")) bindQuestionPdf({ t: topic.id, e: "" });
-  const rubricProgress = get("rubric-progress");
-  if (rubricProgress) {
-    const casillas = [...main.querySelectorAll("[data-rubric-points]")];
-    const claveRubrica = `opofuente-rubrica-${id}`;
-    try {
-      const guardadas = JSON.parse(localStorage.getItem(claveRubrica) || "[]");
-      if (Array.isArray(guardadas)) guardadas.forEach(i => { if (casillas[i]) casillas[i].checked = true; });
-    } catch { /* Sin almacenamiento: solo esta sesión. */ }
-    const actualizaRubrica = () => {
-      const marcadas = casillas.filter(c => c.checked);
-      const puntos = marcadas.reduce((sum, c) => sum + (Number(c.dataset.rubricPoints) || 0), 0);
-      rubricProgress.textContent = `${marcadas.length} de ${casillas.length} criterios autoevaluados · Estimación: ${puntos} ptos`;
-    };
-    actualizaRubrica();
-    casillas.forEach(c => {
-      c.onchange = () => {
-        try { localStorage.setItem(claveRubrica, JSON.stringify(casillas.flatMap((casilla, i) => casilla.checked ? [i] : []))); } catch { /* Sin almacenamiento. */ }
-        actualizaRubrica();
-      };
-    });
-  }
-  const blockPicker = get("practice-block");
-  if (blockPicker) blockPicker.onchange = () => {
-    main.querySelectorAll("[data-practice-block]").forEach(row => {
-      row.hidden = row.dataset.practiceBlock !== blockPicker.value;
-    });
-  };
-  main.querySelectorAll("[data-practice-pdf]").forEach(button => {
-    button.onclick = () => {
-      const { target, section } = readings[button.dataset.practicePdf];
-      bindQuestionPdf({ t: target.id, e: "", pdfSection: section?.heading }, false, button).show(true);
-    };
-  });
-}
-function figureMarkup(figure, base = url) {
-  if (!figure) return "";
-  const source = /^(?:https?:|\/|\.\/)/.test(figure.src) ? figure.src : new URL(figure.src, base);
-  const image = `<img src="${esc(source)}" alt="${esc(figure.alt || "")}" loading="lazy">`;
-  const canOpen = /^figuras\/[a-z0-9.-]+\.(?:png|jpe?g|webp)$/i.test(figure.src);
-  return `<figure class="text-figure">${canOpen ? `<a href="${esc(source)}" target="_blank" rel="noopener" aria-label="Abrir figura a tamaño completo">${image}</a>` : image}`
-    + `<figcaption>${esc(figure.alt || "")}</figcaption></figure>`;
-}
+      ${nt(o)?St({t:o.id,e:""}):""}</div>
+      ${b?`<p class="case-dev-meta"><strong>Supuesto de desarrollo</strong> · ${m(String(n.minutos??180))} min · ${n.questions.length} preguntas · ${g} puntos${g?" · rúbrica orientativa de 10 puntos por pregunta":""}</p>`:""}
+      <div class="case-context reading">${re(n.context)}</div>
+      ${Ke(u,"topic-sources","Términos del enunciado")}
+      ${(n.guide??[]).length?`<details class="topic-sources"><summary>Cómo abordar el supuesto</summary>
+        <ul>${n.guide.map(w=>`<li>${m(w)}</li>`).join("")}</ul></details>`:""}
+      ${p.length?`<label class="field practice-block-picker" for="practice-block">Bloque específico
+        <select id="practice-block">${p.map(w=>D(w,w)).join("")}</select></label>`:""}
+      ${l?`<p class="rubric-progress" id="rubric-progress" aria-live="polite">0 de ${l} criterios autoevaluados · Estimación: 0 ptos</p>`:""}
+      <ol class="practice${p.length?" practice-grouped":""}">${n.questions.map((w,A)=>`
+        <li${w.practiceBlock?` data-practice-block="${m(w.practiceBlock)}"${w.practiceBlock!==p[0]?" hidden":""}`:""}>
+        <div class="practice-prompt">${re(w.e)}</div>
+        ${w.o?.length?`<ul>${w.o.map((j,x)=>`<li>${"ABCD"[x]}) ${m(j)}</li>`).join("")}</ul>`:""}
+        ${Ke(Se(w.e,d[A]?.target?.id||o?.id),"topic-sources","Términos de la pregunta")}
+        ${w.criterios?.length?`<details class="case-rubric case-rubric-fold"><summary>Autoevaluación y rúbrica · ${f(w)} ptos</summary>
+          <ul>${w.criterios.map(j=>`<li><label><input type="checkbox" data-rubric-points="${Number(j.puntos)||0}" data-rubric-q="${A}"><span>${m(j.criterio)}</span></label><b>${Number(j.puntos)||0} ${(Number(j.puntos)||0)===1?"pto":"ptos"}</b></li>`).join("")}</ul>
+        </details>`:""}
+        ${d[A]?`<button type="button" class="button quiet" data-practice-pdf="${A}" title="${m(d[A].section?.label||d[A].target.title)}">${d[A].section?`Temario PDF · p. ${d[A].section.page}`:"Temario PDF"}</button>`:""}
+        ${w.solution?`<details class="case-solution"><summary>Ver solución orientativa</summary>
+          <div class="reading">${re(w.solution)}</div>
+          ${Ke(Se(w.solution,d[A]?.target?.id||o?.id),"topic-sources","Términos de la solución")}
+          </details>`:""}</li>`).join("")}</ol>
+      ${i.length?`<details class="topic-sources"><summary>Fuentes (${i.length})</summary>
+        <ul>${i.map(w=>`<li><a href="${m(w.url)}" target="_blank" rel="noopener">${m(w.label||w.url)}</a></li>`).join("")}</ul></details>`:""}
+      ${a||Ae?"":`<button type="button" class="button quiet" data-pack-go="escrito-${m(e)}">Descargar supuesto</button>`}
+    </section></div>`),c("open-practice-back").onclick=()=>W(a?"downloads":"cases");const $=c("written-complete"),I=w=>{$.setAttribute("aria-pressed",String(w)),$.textContent=w?"Resuelto · volver a pendiente":"Marcar resuelto"};R.allCaseCompletions().then(w=>{$.isConnected&&I(w[e]>0)}).catch(()=>{}),$.onclick=async()=>{$.disabled=!0;const w=$.getAttribute("aria-pressed")!=="true";try{await R.completeCase(e,w),I(w)}catch(A){B(A.message)}finally{$.disabled=!1}},c("answer-pdf")&&kt({t:o.id,e:""});const E=c("rubric-progress");if(E){const w=[...Q.querySelectorAll("[data-rubric-points]")],A=`opofuente-rubrica-${e}`;try{const x=JSON.parse(localStorage.getItem(A)||"[]");Array.isArray(x)&&x.forEach(S=>{w[S]&&(w[S].checked=!0)})}catch{}const j=()=>{const x=w.filter(k=>k.checked),S=x.reduce((k,T)=>k+(Number(T.dataset.rubricPoints)||0),0);E.textContent=`${x.length} de ${w.length} criterios autoevaluados · Estimación: ${S} ptos`};j(),w.forEach(x=>{x.onchange=()=>{try{localStorage.setItem(A,JSON.stringify(w.flatMap((S,k)=>S.checked?[k]:[])))}catch{}j()}})}const C=c("practice-block");C&&(C.onchange=()=>{Q.querySelectorAll("[data-practice-block]").forEach(w=>{w.hidden=w.dataset.practiceBlock!==C.value})}),Q.querySelectorAll("[data-practice-pdf]").forEach(w=>{w.onclick=()=>{const{target:A,section:j}=d[w.dataset.practicePdf];kt({t:A.id,e:"",pdfSection:j?.heading},!1,w).show(!0)}})}function Ta(e,a=ut){if(!e)return"";const t=/^(?:https?:|\/|\.\/)/.test(e.src)?e.src:new URL(e.src,a),s=`<img src="${m(t)}" alt="${m(e.alt||"")}" loading="lazy">`;return`<figure class="text-figure">${/^figuras\/[a-z0-9.-]+\.(?:png|jpe?g|webp)$/i.test(e.src)?`<a href="${m(t)}" target="_blank" rel="noopener" aria-label="Abrir figura a tamaño completo">${s}</a>`:s}<figcaption>${m(e.alt||"")}</figcaption></figure>`}function Ds(e){return`<div class="figure-grid">${e.map(a=>a.text?`<figure class="text-figure"><figcaption>${m(a.pie||"Figura de texto")}</figcaption><div class="reading">${re(a.text)}</div></figure>`:`<figure><img src="${m(new URL(a.src,ut))}" alt="${m(a.alt||a.pie||"")}" loading="lazy"><figcaption>${m(a.pie||a.alt||"")}${a.page?` <span class="muted">· ${m(a.page)}</span>`:""}</figcaption></figure>`).join("")}</div>`}function ue(e){const a=t=>t.replace(/\x60([^\x60\n]+)\x60/g,"<code>$1</code>");return m(e).replace(/`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g,(t,s,r,n)=>s!==void 0?`<code>${s}</code>`:r!==void 0?`<strong>${a(r)}</strong>`:`<em>${a(n)}</em>`)}const $t=e=>m(e).replace(/\b(?:incorrect[ao](?:s)?(?:\/[ao]s?)?|fals[ao](?:s)?(?:\/[ao]s?)?|excepto)\b/gi,a=>`<mark>${a}</mark>`);function re(e,a=ut){const t=[],s=[];return String(e).replace(/^ {0,3}(`{3,}|~{3,})[\w+-]*[ \t]*\r?\n([\s\S]*?)\r?\n {0,3}\1[ \t]*$/gm,(i,o,u)=>(t.push(u),`
 
-function figureGrid(figures) {
-  return `<div class="figure-grid">${figures.map(figure => figure.text ?
-    `<figure class="text-figure"><figcaption>${esc(figure.pie || "Figura de texto")}</figcaption>`
-    + `<div class="reading">${readingText(figure.text)}</div></figure>` :
-    `<figure><img src="${esc(new URL(figure.src, url))}"`
-    + ` alt="${esc(figure.alt || figure.pie || "")}" loading="lazy"><figcaption>${esc(figure.pie || figure.alt || "")}`
-    + `${figure.page ? ` <span class="muted">· ${esc(figure.page)}</span>` : ""}</figcaption></figure>`).join("")}</div>`;
-}
+\0code${t.length-1}\0
 
-function readingInline(text) {
-  const inlineCode = value => value.replace(/\x60([^\x60\n]+)\x60/g, "<code>$1</code>");
-  return esc(text).replace(/`([^`\n]+)`|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g, (_, code, strong, italic) =>
-    code !== undefined ? `<code>${code}</code>` : strong !== undefined ? `<strong>${inlineCode(strong)}</strong>` : `<em>${inlineCode(italic)}</em>`);
-}
+`)).replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g,(i,o,u)=>(s.push({alt:o,src:u}),`\0fig${s.length-1}\0`)).replace(/^\s*(#{1,6}\s+.+)$/gm,`
 
-const questionPrompt = text => esc(text).replace(/\b(?:incorrect[ao](?:s)?(?:\/[ao]s?)?|fals[ao](?:s)?(?:\/[ao]s?)?|excepto)\b/gi, word => `<mark>${word}</mark>`);
+$1
 
-function readingText(prose, base = url) {
-  const codeBlocks = [];
-  const images = [];
-  const tokens = String(prose).replace(/^ {0,3}(`{3,}|~{3,})[\w+-]*[ \t]*\r?\n([\s\S]*?)\r?\n {0,3}\1[ \t]*$/gm, (_, fence, code) => {
-    codeBlocks.push(code);
-    return `\n\n\u0000code${codeBlocks.length - 1}\u0000\n\n`;
-  }).replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, alt, src) => {
-    images.push({ alt, src });
-    return `\u0000fig${images.length - 1}\u0000`;
-  });
-  const html = tokens.replace(/^\s*(#{1,6}\s+.+)$/gm, "\n\n$1\n\n").split(/\n\s*\n/).map(part => {
-    const line = part.trim();
-    if (!line) return "";
-    const heading = line.match(/^#{1,6}\s+(.+)$/);
-    const rows = line.split("\n");
-    const cells = row => row.trim().replace(/^\||\|$/g, "").split("|").map(cell => readingInline(cell.trim()));
-    if (rows.length > 2 && rows.every(row => row.trim().startsWith("|")) && /^[|\s:-]+$/.test(rows[1])) {
-      const headings = cells(rows[0]);
-      return `<div class="reader-table"><table><thead><tr>${headings.map(cell => `<th scope="col">${cell}</th>`).join("")}</tr></thead>
-        <tbody>${rows.slice(2).map(row => `<tr>${cells(row).map(cell => `<td>${cell}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
-    }
-    if (rows.every(row => /^\s*[-*•]\s+/.test(row))) {
-      return `<ul>${rows.map(row => `<li>${readingInline(row.replace(/^\s*[-*•]\s+/, ""))}</li>`).join("")}</ul>`;
-    }
-    if (rows.length > 1 && rows.every(row => /^\s*\d+[.)]\s+/.test(row))) {
-      const start = Number(rows[0].match(/\d+/)[0]);
-      return `<ol start="${start}">${rows.map(row => `<li>${readingInline(row.replace(/^\s*\d+[.)]\s+/, ""))}</li>`).join("")}</ol>`;
-    }
-    if (/^\u0000(?:fig|code)\d+\u0000$/.test(line)) return line;
-    return heading ? `<h4>${readingInline(heading[1])}</h4>` : `<p>${readingInline(line)}</p>`;
-  }).join("");
-  return html.replace(/\u0000fig(\d+)\u0000/g, (match, index) => figureMarkup(images[Number(index)], base))
-    .replace(/\u0000code(\d+)\u0000/g, (_, index) => `<pre class="reading-code" tabindex="0"><code>${esc(codeBlocks[Number(index)])}</code></pre>`);
-}
+`).split(/\n\s*\n/).map(i=>{const o=i.trim();if(!o)return"";const u=o.match(/^#{1,6}\s+(.+)$/),d=o.split(`
+`),p=f=>f.trim().replace(/^\||\|$/g,"").split("|").map(g=>ue(g.trim()));return d.length>2&&d.every(f=>f.trim().startsWith("|"))&&/^[|\s:-]+$/.test(d[1])?`<div class="reader-table"><table><thead><tr>${p(d[0]).map(g=>`<th scope="col">${g}</th>`).join("")}</tr></thead>
+        <tbody>${d.slice(2).map(g=>`<tr>${p(g).map(l=>`<td>${l}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:d.every(f=>/^\s*[-*•]\s+/.test(f))?`<ul>${d.map(f=>`<li>${ue(f.replace(/^\s*[-*•]\s+/,""))}</li>`).join("")}</ul>`:d.length>1&&d.every(f=>/^\s*\d+[.)]\s+/.test(f))?`<ol start="${Number(d[0].match(/\d+/)[0])}">${d.map(g=>`<li>${ue(g.replace(/^\s*\d+[.)]\s+/,""))}</li>`).join("")}</ol>`:/^\u0000(?:fig|code)\d+\u0000$/.test(o)?o:u?`<h4>${ue(u[1])}</h4>`:`<p>${ue(o)}</p>`}).join("").replace(/\u0000fig(\d+)\u0000/g,(i,o)=>Ta(s[Number(o)],a)).replace(/\u0000code(\d+)\u0000/g,(i,o)=>`<pre class="reading-code" tabindex="0"><code>${m(t[Number(o)])}</code></pre>`)}function wt(e,a=310){const t=String(e??"").trim().replace(/\s+/g," ");if(t.length<=a)return t;const s=t.slice(0,a),r=Math.max(s.lastIndexOf(". "),s.lastIndexOf("? "),s.lastIndexOf("! "));return r>90?s.slice(0,r+1):s.slice(0,s.lastIndexOf(" ")).trimEnd()+"…"}function Pa(e){const a=[];let t="Lectura de la fuente",s=[];function r(){let n=s.join(`
+`).trim(),i=0;for(;n;){let o=n.length;if(o>2300){const u=n.slice(0,2300);o=Math.max(u.lastIndexOf(`
 
-function shortContext(text, limit = 310) {
-  const clean = String(text ?? "").trim().replace(/\s+/g, " ");
-  if (clean.length <= limit) return clean;
-  const brief = clean.slice(0, limit);
-  const end = Math.max(brief.lastIndexOf(". "), brief.lastIndexOf("? "), brief.lastIndexOf("! "));
-  return end > 90 ? brief.slice(0, end + 1) : brief.slice(0, brief.lastIndexOf(" ")).trimEnd() + "…";
-}
-
-function teachingSections(text) {
-  const sections = [];
-  let title = "Lectura de la fuente";
-  let content = [];
-  function commit() {
-    let remaining = content.join("\n").trim();
-    let number = 0;
-    while (remaining) {
-      let end = remaining.length;
-      if (end > 2300) {
-        const far = remaining.slice(0, 2300);
-        end = Math.max(far.lastIndexOf("\n\n"), far.lastIndexOf(". "), far.lastIndexOf(" "));
-        if (end < 100) end = 2300;
-        else if (remaining[end] === ".") end++;
-      }
-      sections.push({ title: number ? `${title} · continuación ${number}` : title, text: remaining.slice(0, end) });
-      remaining = remaining.slice(end).trim();
-      number++;
-    }
-    content = [];
-  }
-  for (const line of String(text ?? "").split(/\r?\n/)) {
-    const match = line.match(/^\s*#{1,6}\s+(.+)$/);
-    if (match) {
-      commit();
-      title = match[1].trim();
-    } else {
-      content.push(line);
-    }
-  }
-  commit();
-  return sections;
-}
-
-function openReader(entry, start = "") {
-  const chapters = entry.chapters ?? teachingSections(entry.text || entry.summary || (entry.outline ?? []).join("\n"));
-  if (!chapters.length && !entry.url) return;
-  const focused = document.activeElement;
-  const dialog = document.createElement("dialog");
-  dialog.className = "study-reader";
-  dialog.setAttribute("aria-labelledby", "reader-title");
-  dialog.innerHTML = `<div class="reader-head"><div><small>Lectura</small>
-    <h2 id="reader-title">${esc(entry.title)}</h2></div><form method="dialog"><button class="quiet">Cerrar</button></form></div>
-    ${chapters.length ? `<label class="field reader-index">Apartado<select id="reader-chapters">
-      ${chapters.map((chapter, i) => option(i, chapter.title)).join("")}</select></label>` : ""}
+`),u.lastIndexOf(". "),u.lastIndexOf(" ")),o<100?o=2300:n[o]==="."&&o++}a.push({title:i?`${t} · continuación ${i}`:t,text:n.slice(0,o)}),n=n.slice(o).trim(),i++}s=[]}for(const n of String(e??"").split(/\r?\n/)){const i=n.match(/^\s*#{1,6}\s+(.+)$/);i?(r(),t=i[1].trim()):s.push(n)}return r(),a}function Jt(e,a=""){const t=e.chapters??Pa(e.text||e.summary||(e.outline??[]).join(`
+`));if(!t.length&&!e.url)return;const s=document.activeElement,r=document.createElement("dialog");r.className="study-reader",r.setAttribute("aria-labelledby","reader-title"),r.innerHTML=`<div class="reader-head"><div><small>Lectura</small>
+    <h2 id="reader-title">${m(e.title)}</h2></div><form method="dialog"><button class="quiet">Cerrar</button></form></div>
+    ${t.length?`<label class="field reader-index">Apartado<select id="reader-chapters">
+      ${t.map((d,p)=>D(p,d.title)).join("")}</select></label>`:""}
     <div class="reader-pages" id="reader-page" tabindex="0"></div>
     <footer class="reader-foot">
-      ${entry.url?.startsWith("https://") ? `<a class="source" href="${esc(entry.url)}" target="_blank" rel="noopener">${esc(entry.source)}</a>` :
-      `<small class="source">${esc(entry.source)}</small>`}
-      ${chapters.length > 1 ? `<div class="reader-controls">${button("Anterior", "reader-previous")}
-        ${button("Siguiente apartado", "reader-next", "primary")}</div>` : ""}
-    </footer>`;
-  document.body.append(dialog);
-  dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
-  const selection = dialog.querySelector("#reader-chapters");
-  const page = dialog.querySelector("#reader-page");
-  const previous = dialog.querySelector("#reader-previous");
-  const next = dialog.querySelector("#reader-next");
-  if (selection) {
-    const show = () => {
-      const index = Number(selection.value);
-      const chapter = chapters[index];
-      page.innerHTML = `${entry.review ? `<p class="review-note">Tema en actualización. Contrasta las referencias con la norma vigente.</p>` : ""}<h3>${esc(chapter.title)}</h3><div class="reader-copy">${readingText(chapter.text)}</div>`;
-      page.scrollTop = 0;
-      if (previous) previous.disabled = index === 0;
-      if (next) next.disabled = index === chapters.length - 1;
-    };
-    selection.onchange = show;
-    if (previous) previous.onclick = () => { selection.selectedIndex--; show(); };
-    if (next) next.onclick = () => { selection.selectedIndex++; show(); };
-    if (start) {
-      const match = chapters.findIndex(chapter => chapter.title.toLowerCase().includes(String(start).toLowerCase()));
-      if (match > 0) selection.selectedIndex = match;
-    }
-    show();
-  } else {
-    page.textContent = "Abre el enlace de la fuente para consultar el documento.";
-  }
-  dialog.addEventListener("close", () => { dialog.remove(); focused?.focus(); }, { once: true });
-  dialog.showModal();
-}
-
-
-function topicSheet(entry, materials, table, info, id) {
-  const annexes = materials.annexes ?? [];
-  const figures = materials.figures ?? [];
-  const sections = (materials.sections ?? []).map(section => table[section.id]).filter(Boolean);
-  const long = materials.long;
-  const tabs = [
-    ["texto", long ? "Temario largo" : "Texto disponible", long || entry.text],
-    ["resumen", "Resumen", entry.summary],
-    ["esquema", "Esquema", Array.isArray(entry.outline) && entry.outline.length],
-    ["apartados", "Apartados", sections.length],
-    ["anexos", `Recursos (${annexes.length})`, annexes.length],
-    ["figuras", `Figuras (${figures.length})`, figures.length],
-  ].filter(([, , available]) => available);
-  const source = entry.url?.startsWith("https://")
-    ? `<a class="source" href="${esc(entry.url)}" rel="noopener" target="_blank">${esc(entry.source)}</a>`
-    : `<small class="source">${esc(entry.source)}</small>`;
-  const badge = materials.status && materials.status !== "cotejado" ? `<span class="topic-badge review">Borrador de estudio</span>` : "";
-  return `<div class="topic-heading">
-    <h2>${esc(entry.title)} ${badge}</h2>
-    ${entry.program ? `<p class="muted">${esc(entry.program)}</p>` : ""}
-    ${source}
-  </div>${info?.count ? `<div class="actions"><button id="start-topic" class="button primary">Practicar este tema</button>
-      <small>${number.format(info.count)} preguntas con respuesta</small></div>` : ""}
-    ${tabs.length ? `<div class="topic-tabs" aria-label="Material del tema">${tabs.map(([key, label]) =>
-      `<button type="button" class="quiet" data-topic-view="${key}" aria-pressed="false">${label}</button>`).join("")}</div>
-      <div id="topic-content" class="topic-content"></div>` :
-      `<p class="muted">${id.startsWith("cyl-") ? "Epígrafe del programa oficial. Borrador de estudio." : "Borrador de estudio."}</p>`}`;
-}
-
-function hydrateTopicSheet(entry, materials, table, info, id) {
-  const figures = materials.figures ?? [];
-  const presentation = {
-    texto: () => {
-      const long = materials.long;
-      const content = long?.text ?? entry.text;
-      return `${materials.reviewed === false ? `<p class="review-note">Tema en actualización. Contrasta las referencias con la norma vigente.</p>` : ""}
-        <p>${esc(teachingSections(content)[0]?.title ?? entry.title)}</p>
-        <div class="actions">${button("Leer por apartados", "open-topic-reader")}${materials.hasCase ? button("Abrir caso práctico", "open-topic-case") : ""}</div>
-        <small class="source">${esc(long?.source ?? entry.source)}${materials.updated ? ` · actualizado ${esc(materials.updated)}` : ""}</small>
-        ${(materials.officialSources ?? []).length ? `<details class="topic-sources"><summary>Normativa y documentos oficiales (${materials.officialSources.length})</summary>
-          <ul>${materials.officialSources.map(item => `<li>${esc(item.title)}${item.edition ? ` · ${esc(item.edition)}` : ""}${item.url ? ` · <a href="${esc(item.url)}" target="_blank" rel="noopener">abrir</a>` : ""}</li>`).join("")}</ul></details>` : ""}`;
-    },
-    resumen: () => `<article class="reading">${readingText(entry.summary)}</article>`,
-    esquema: () => `<ul class="topic-outline">${entry.outline.map(item => `<li>${esc(item)}</li>`).join("")}</ul>`,
-    apartados: () => (materials.sections ?? []).map(item => table[item.id]).filter(Boolean).map(section =>
-      `<details><summary>${esc(section.title)}</summary><article class="reading">${readingText(section.text)}</article>
-      <small class="source">${esc(section.source)}</small></details>`).join(""),
-    anexos: () => (materials.annexes ?? []).map((annex, i) =>
-      `<details data-annex="${i}"><summary>${esc(annex.title)}</summary><small class="source">${esc(annex.source)}</small></details>`).join(""),
-    figuras: () => figureGrid(figures),
-  };
-  const tabs = [...main.querySelectorAll("[data-topic-view]")];
-  const container = get("topic-content");
-  for (const tab of tabs) {
-    tab.onclick = () => {
-      for (const peer of tabs) peer.setAttribute("aria-pressed", peer === tab);
-      const view = tab.dataset.topicView;
-      container.innerHTML = presentation[view]();
-      if (view === "texto") get("open-topic-reader").onclick = () => openReader({ ...entry, ...(materials.long ?? {}) });
-      if (view === "texto" && get("open-topic-case")) get("open-topic-case").onclick =
-        () => openReader({ ...entry, ...(materials.long ?? {}) }, "Caso práctico");
-      if (view === "anexos") {
-        container.querySelectorAll("[data-annex]").forEach(detail => {
-          detail.addEventListener("toggle", () => {
-            if (detail.open && !detail.querySelector("article")) {
-              detail.insertAdjacentHTML("beforeend", `<article class="reading">${readingText(
-                materials.annexes[Number(detail.dataset.annex)].text)}</article>`);
-            }
-          });
-        });
-      }
-    };
-  }
-  (tabs.find(tab => tab.dataset.topicView === "resumen") ?? tabs[0])?.click();
-  if (info?.count) {
-    get("start-topic").onclick = () => loadSession("study", async () => ({
-      title: entry.title,
-      rows: studySample((await questions(undefined, [id])).filter(p => p.t === id && usableForStudy(p) && p.x), 15),
-    }));
-  }
-}
-
-function pdfUrl(topic, page = 1) {
-  const file = new URL(topic.pdf, new URL(directory.pdfBase, import.meta.url));
-  file.searchParams.set("v", topic.version);
-  file.hash = `page=${page}`;
-  return file.href;
-}
-
-function collectionPdf(kind, page, label, title) {
-  return `<button type="button" class="quiet" data-collection-pdf="${esc(kind)}" data-collection-page="${page}"
-    data-collection-title="${esc(title)}">${esc(label)}</button>`;
-}
-
-function collectionCredit(collection) {
-  return `<p class="collection-credit">${esc(collection.author)} · ${external(collection.licenseUrl, collection.license)}</p>`;
-}
-
-function collectionQuestionLinks(question) {
-  const collection = directory.pdfCollection;
-  const entry = question.collectionRef;
-  if (!directory.pdfBase || !entry || !collection?.documents[entry.kind]) return "";
-  return `<div class="actions">${collectionPdf(entry.kind, entry.page, `Original · p. ${entry.page}`, question.e)}
-    ${collectionPdf(entry.kind, entry.key, `Solucionario · p. ${entry.key}`, question.e)}</div>${collectionCredit(collection)}`;
-}
-
-async function openPdf(topic, page = 1, { position, onClose, offset = 0 } = {}) {
-  if (!topic || !directory.pdfBase) return;
-  try { await loadPdfViewer(); } catch { notify("No se pudo cargar el lector de PDF."); return; }
-  const file = pdfUrl(topic, page);
-  const focused = document.activeElement;
-  const dialog = document.createElement("dialog");
-  dialog.className = "pdf-reader";
-  dialog.setAttribute("aria-label", topic.title);
-  dialog.innerHTML = `<study-pdf data-pdf="${esc(file)}" data-start="${page}" data-offset="${offset}"></study-pdf>`;
-  document.body.append(dialog);
-  const viewer = dialog.querySelector("study-pdf");
-  viewer.restorePosition(position);
-  viewer.configure({ title: topic.title, close: () => dialog.close(),
-    exams: pdfTopicFor(topic.id)?.pdf === topic.pdf ? () => examsForTopic(topic) : undefined });
-  dialog.addEventListener("close", () => {
-    onClose?.(viewer.readingPosition());
-    dialog.remove();
-    focused?.focus();
-  }, { once: true });
-  dialog.showModal();
-}
-
-async function examsForTopic(topic) {
-  if (!directory.examenesFile) return [];
-  return (await json(directory.examenesFile))[topic.id] ?? [];
-}
-
-function pdfTopicFor(id) {
-  return (directory.pdfTopics ?? []).find(topic => topic.id === id || topic.studyTopic === id);
-}
-
-// Resumen breve (PDF corto por tema); null si el tema aún no lo tiene o si
-// esta edición no sirve PDFs (pdfBase null: el botón no debe pintarse).
-function summaryOf(topic) {
-  if (!directory.pdfBase) return null;
-  const source = pdfTopicFor(topic?.id);
-  return source?.summary ? { ...source, ...source.summary, title: `${source.title} · Resumen breve` } : null;
-}
-
-function pdfAvailable(topic) {
-  if (!directory.pdfBase || !topic) return false;
-  if (studyOnline() || nativeLibrary.complete) return true;
-  const file = new URL(pdfUrl(topic));
-  file.hash = "";
-  return [...savedDownloads.values()].some(pack => pack.assets.some(asset => asset.url === file.href));
-}
-
-const questionPdfTopic = q => {
-  const current = (session ?? result)?.material?.topic;
-  if (current && [q.t, q.theory].some(id => id === current.id || id === current.studyTopic)) return current;
-  return pdfTopicFor(q.pdfTopic) || pdfTopicFor(q.t) || pdfTopicFor(q.theory);
-};
-
-function sectionForQuestion(q, topic) {
-  const linked = topic?.sections?.find(section => section.heading === q.pdfSection);
-  if (linked) return linked;
-  const words = value => " " + searchKey(value).replace(/[^\p{L}\p{N}]+/gu, " ").trim() + " ";
-  const stem = words(q.e), choice = words(q.o?.[q.c]);
-  const sections = (topic?.sections ?? []).map(section => {
-    const weights = (section.terms ?? []).map(term => {
-      const literal = words(term);
-      return stem.includes(literal) ? 100 + literal.length : !section.stemOnly && choice.includes(literal) ? literal.length : 0;
-    });
-    return { section, weight: Math.max(0, ...weights) };
-  }).filter(match => match.weight).sort((a, b) => b.weight - a.weight);
-  if (sections[0]?.weight !== sections[1]?.weight) return sections[0]?.section;
-  if (q.pdfHint && q.pdfHint.topic === topic?.id) return { page: q.pdfHint.page, suggested: true };
-}
-
-function setQuestionMain(view, content, focus = true) {
-  const flow = get("question-flow");
-  if (activeView === view && flow) {
-    flow.innerHTML = content;
-    if (focus) main.focus();
-    return;
-  }
-  setMain(view, `<div class="question-workspace" id="question-workspace">
-    <div class="question-flow" id="question-flow">${content}</div>
+      ${e.url?.startsWith("https://")?`<a class="source" href="${m(e.url)}" target="_blank" rel="noopener">${m(e.source)}</a>`:`<small class="source">${m(e.source)}</small>`}
+      ${t.length>1?`<div class="reader-controls">${L("Anterior","reader-previous")}
+        ${L("Siguiente apartado","reader-next","primary")}</div>`:""}
+    </footer>`,document.body.append(r),r.addEventListener("click",d=>{d.target===r&&r.close()});const n=r.querySelector("#reader-chapters"),i=r.querySelector("#reader-page"),o=r.querySelector("#reader-previous"),u=r.querySelector("#reader-next");if(n){const d=()=>{const p=Number(n.value),f=t[p];i.innerHTML=`${e.review?'<p class="review-note">Tema en actualización. Contrasta las referencias con la norma vigente.</p>':""}<h3>${m(f.title)}</h3><div class="reader-copy">${re(f.text)}</div>`,i.scrollTop=0,o&&(o.disabled=p===0),u&&(u.disabled=p===t.length-1)};if(n.onchange=d,o&&(o.onclick=()=>{n.selectedIndex--,d()}),u&&(u.onclick=()=>{n.selectedIndex++,d()}),a){const p=t.findIndex(f=>f.title.toLowerCase().includes(String(a).toLowerCase()));p>0&&(n.selectedIndex=p)}d()}else i.textContent="Abre el enlace de la fuente para consultar el documento.";r.addEventListener("close",()=>{r.remove(),s?.focus()},{once:!0}),r.showModal()}function Bs(e,a,t,s,r){const n=a.annexes??[],i=a.figures??[],o=(a.sections??[]).map(g=>t[g.id]).filter(Boolean),u=a.long,d=[["texto",u?"Temario largo":"Texto disponible",u||e.text],["resumen","Resumen",e.summary],["esquema","Esquema",Array.isArray(e.outline)&&e.outline.length],["apartados","Apartados",o.length],["anexos",`Recursos (${n.length})`,n.length],["figuras",`Figuras (${i.length})`,i.length]].filter(([,,g])=>g),p=e.url?.startsWith("https://")?`<a class="source" href="${m(e.url)}" rel="noopener" target="_blank">${m(e.source)}</a>`:`<small class="source">${m(e.source)}</small>`,f=a.status&&a.status!=="cotejado"?'<span class="topic-badge review">Borrador de estudio</span>':"";return`<div class="topic-heading">
+    <h2>${m(e.title)} ${f}</h2>
+    ${e.program?`<p class="muted">${m(e.program)}</p>`:""}
+    ${p}
+  </div>${s?.count?`<div class="actions"><button id="start-topic" class="button primary">Practicar este tema</button>
+      <small>${G.format(s.count)} preguntas con respuesta</small></div>`:""}
+    ${d.length?`<div class="topic-tabs" aria-label="Material del tema">${d.map(([g,l])=>`<button type="button" class="quiet" data-topic-view="${g}" aria-pressed="false">${l}</button>`).join("")}</div>
+      <div id="topic-content" class="topic-content"></div>`:`<p class="muted">${r.startsWith("cyl-")?"Epígrafe del programa oficial. Borrador de estudio.":"Borrador de estudio."}</p>`}`}function Rs(e,a,t,s,r){const n=a.figures??[],i={texto:()=>{const d=a.long,p=d?.text??e.text;return`${a.reviewed===!1?'<p class="review-note">Tema en actualización. Contrasta las referencias con la norma vigente.</p>':""}
+        <p>${m(Pa(p)[0]?.title??e.title)}</p>
+        <div class="actions">${L("Leer por apartados","open-topic-reader")}${a.hasCase?L("Abrir caso práctico","open-topic-case"):""}</div>
+        <small class="source">${m(d?.source??e.source)}${a.updated?` · actualizado ${m(a.updated)}`:""}</small>
+        ${(a.officialSources??[]).length?`<details class="topic-sources"><summary>Normativa y documentos oficiales (${a.officialSources.length})</summary>
+          <ul>${a.officialSources.map(f=>`<li>${m(f.title)}${f.edition?` · ${m(f.edition)}`:""}${f.url?` · <a href="${m(f.url)}" target="_blank" rel="noopener">abrir</a>`:""}</li>`).join("")}</ul></details>`:""}`},resumen:()=>`<article class="reading">${re(e.summary)}</article>`,esquema:()=>`<ul class="topic-outline">${e.outline.map(d=>`<li>${m(d)}</li>`).join("")}</ul>`,apartados:()=>(a.sections??[]).map(d=>t[d.id]).filter(Boolean).map(d=>`<details><summary>${m(d.title)}</summary><article class="reading">${re(d.text)}</article>
+      <small class="source">${m(d.source)}</small></details>`).join(""),anexos:()=>(a.annexes??[]).map((d,p)=>`<details data-annex="${p}"><summary>${m(d.title)}</summary><small class="source">${m(d.source)}</small></details>`).join(""),figuras:()=>Ds(n)},o=[...Q.querySelectorAll("[data-topic-view]")],u=c("topic-content");for(const d of o)d.onclick=()=>{for(const f of o)f.setAttribute("aria-pressed",f===d);const p=d.dataset.topicView;u.innerHTML=i[p](),p==="texto"&&(c("open-topic-reader").onclick=()=>Jt({...e,...a.long??{}})),p==="texto"&&c("open-topic-case")&&(c("open-topic-case").onclick=()=>Jt({...e,...a.long??{}},"Caso práctico")),p==="anexos"&&u.querySelectorAll("[data-annex]").forEach(f=>{f.addEventListener("toggle",()=>{f.open&&!f.querySelector("article")&&f.insertAdjacentHTML("beforeend",`<article class="reading">${re(a.annexes[Number(f.dataset.annex)].text)}</article>`)})})};(o.find(d=>d.dataset.topicView==="resumen")??o[0])?.click(),s?.count&&(c("start-topic").onclick=()=>$e("study",async()=>({title:e.title,rows:xe((await de(void 0,[r])).filter(d=>d.t===r&&at(d)&&d.x),15)})))}function Zt(e,a=1){const t=new URL(e.pdf,new URL(v.pdfBase,import.meta.url));return t.searchParams.set("v",e.version),t.hash=`page=${a}`,t.href}function Ea(e,a,t,s){return`<button type="button" class="quiet" data-collection-pdf="${m(e)}" data-collection-page="${a}"
+    data-collection-title="${m(s)}">${m(t)}</button>`}function Ns(e){return`<p class="collection-credit">${m(e.author)} · ${ie(e.licenseUrl,e.license)}</p>`}function Fs(e){const a=v.pdfCollection,t=e.collectionRef;return!v.pdfBase||!t||!a?.documents[t.kind]?"":`<div class="actions">${Ea(t.kind,t.page,`Original · p. ${t.page}`,e.e)}
+    ${Ea(t.kind,t.key,`Solucionario · p. ${t.key}`,e.e)}</div>${Ns(a)}`}async function Te(e,a=1,{position:t,onClose:s,offset:r=0}={}){if(!e||!v.pdfBase)return;try{await qe(["pdfTopics"])}catch{}try{await ba()}catch{B("No se pudo cargar el lector de PDF.");return}const n=Zt(e,a),i=document.activeElement,o=document.createElement("dialog");o.className="pdf-reader",o.setAttribute("aria-label",e.title);const u=e.textFile?` data-text-index="./estudio-datos/${m(e.textFile)}"`:"";o.innerHTML=`<study-pdf data-pdf="${m(n)}" data-start="${a}" data-offset="${r}"${u}></study-pdf>`,document.body.append(o);const d=o.querySelector("study-pdf");d.restorePosition(t),d.configure({title:e.title,close:()=>o.close(),exams:ee(e.id)?.pdf===e.pdf?()=>Ma(e):void 0}),o.addEventListener("close",()=>{s?.(d.readingPosition()),o.remove(),i?.focus()},{once:!0}),o.showModal()}async function Ma(e){return v.examenesFile?(await se(v.examenesFile))[e.id]??[]:[]}function ee(e){return(v.pdfTopics??[]).find(a=>a.id===e||a.studyTopic===e)}function Os(e){if(!v.pdfBase)return null;const a=ee(e?.id);return a?.summary?{...a,...a.summary,title:`${a.title} · Resumen breve`}:null}function nt(e){if(!v.pdfBase||!e)return!1;if(Ie()||je.complete)return!0;const a=new URL(Zt(e));return a.hash="",[...X.values()].some(t=>t.assets.some(s=>s.url===a.href))}const be=e=>{const a=(M??K)?.material?.topic;return a&&[e.t,e.theory].some(t=>t===a.id||t===a.studyTopic)?a:ee(e.pdfTopic)||ee(e.t)||ee(e.theory)};function _e(e,a){const t=a?.sections?.find(o=>o.heading===e.pdfSection);if(t)return t;const s=o=>" "+ye(o).replace(/[^\p{L}\p{N}]+/gu," ").trim()+" ",r=s(e.e),n=s(e.o?.[e.c]),i=(a?.sections??[]).map(o=>{const u=(o.terms??[]).map(d=>{const p=s(d);return r.includes(p)?100+p.length:!o.stemOnly&&n.includes(p)?p.length:0});return{section:o,weight:Math.max(0,...u)}}).filter(o=>o.weight).sort((o,u)=>u.weight-o.weight);if(i[0]?.weight!==i[1]?.weight)return i[0]?.section;if(e.pdfHint&&e.pdfHint.topic===a?.id)return{page:e.pdfHint.page,suggested:!0}}function Yt(e,a,t=!0){const s=c("question-flow");if(J===e&&s){s.innerHTML=a,t&&Q.focus();return}ne(e,`<div class="question-workspace" id="question-workspace">
+    <div class="question-flow" id="question-flow">${a}</div>
     <aside class="question-pdf" id="question-pdf" aria-label="Temario en PDF" hidden></aside>
-  </div>`, focus);
-}
-
-function clearQuestionPdf(state) {
-  const reader = get("question-pdf");
-  const position = reader?.querySelector("study-pdf")?.readingPosition();
-  if (!position) return;
-  if (state) {
-    state.pdfZoom = position.zoom;
-  }
-  reader.hidden = true;
-  reader.replaceChildren();
-  return position;
-}
-
-function bindQuestionPdf(q, auto = false, trigger = get("answer-pdf")) {
-  const reader = get("question-pdf");
-  const topic = questionPdfTopic(q);
-  if (!trigger || !reader || !topic) return;
-  const section = sectionForQuestion(q, topic);
-  const overview = topic.quickPage || topic.overviewPage;
-  const start = section?.page ?? overview ?? 1;
-  const target = `${topic.id}:${start}:${section?.offset ?? 0}`;
-  const readingState = activeView === "session" ? session : result;
-  let closedPosition;
-  trigger.setAttribute("aria-expanded", String(!reader.hidden && reader.dataset.target === target));
-  const show = focus => {
-    if (reader.hidden || reader.dataset.target !== target) {
-      const text = closedPosition?.text ?? false;
-      const zoom = readingState?.pdfZoom ?? 1;
-      reader.dataset.target = target;
-      reader.innerHTML = `<study-pdf data-pdf="${esc(pdfUrl(topic))}" data-start="${start}" data-offset="${section?.offset ?? 0}" data-zoom="${zoom}" ${text ? "data-text" : ""}></study-pdf>`;
-      const viewer = reader.querySelector("study-pdf");
-      viewer.restorePosition(closedPosition);
-      viewer.configure({
-        title: topic.title, closeId: "close-question-pdf", exams: () => examsForTopic(topic),
-        close: () => {
-          closedPosition = clearQuestionPdf(readingState);
-          if (session) { session.pdfClosed = true; session.pdfPinned = false; }
-          const current = get("answer-pdf");
-          current?.setAttribute("aria-expanded", "false");
-          (current ?? main).focus();
-        },
-        section: section && !section.suggested && (() => viewer.go(start, section.offset)),
-        overview: overview && (() => viewer.go(overview)),
-        expand: () => openPdf(topic, viewer.page, {
-          position: viewer.readingPosition(),
-          onClose: position => { if (viewer.isConnected) viewer.restorePosition(position); },
-        }),
-      });
-      reader.onkeydown = event => {
-        if (event.key === "Escape") {
-          get("close-question-pdf").click();
-          event.stopPropagation();
-        }
-      };
-      reader.hidden = false;
-    }
-    trigger.setAttribute("aria-expanded", "true");
-    if (!focus) return;
-    if (session) { session.pdfClosed = false; session.pdfPinned = true; }
-    reader.querySelector(".pdf-paper").focus({ preventScroll: true });
-    if (matchMedia("(max-width: 759px)").matches) reader.scrollIntoView({ block: "start" });
-    else {
-      const feedback = get("feedback-title");
-      if (feedback && feedback.getBoundingClientRect().bottom > innerHeight * .75) {
-        feedback.scrollIntoView({ block: "center" });
-      }
-    }
-  };
-  trigger.onclick = () => {
-    document.querySelectorAll(".session-more[open]").forEach(menu => { menu.open = false; });
-    if (session?.mode !== "exam" && session && !Number.isInteger(session.answers[session.index])) {
-      (session.consulted ??= {})[session.index] = true;
-      savePractice(session);
-    }
-    show(true);
-  };
-  if (auto && matchMedia("(min-width: 760px) and (orientation: landscape)").matches) {
-    if (reader.hidden) show(false);
-    else trigger.setAttribute("aria-expanded", "true");
-  }
-  return { show };
-}
-
-function revealCorrectionDetails() {
-  main.querySelectorAll(".answer-links > details").forEach(details => {
-    details.addEventListener("toggle", () => {
-      if (details.open && details.isConnected) details.querySelector("summary").scrollIntoView({ block: "nearest" });
-    });
-  });
-}
-
-function glossaryDetails(entries, className, label = "Términos") {
-  if (!entries.length) return "";
-  return `<details class="${className}"><summary>${label}</summary>
-    <dl class="answer-glossary">${entries.map(([term, name, meaning]) => `<div><dt><strong>${esc(term)}</strong> ${esc(name)}</dt><dd>${esc(meaning)}</dd></div>`).join("")}</dl>
-  </details>`;
-}
-
-function startTopicPractice(topic, related = false, size = 15) {
-  return loadSession("study", async () => {
-    const ids = new Set(related ? topic.related : [topic.studyTopic, topic.id]);
-    const pool = await questions(undefined, [...ids]);
-    const selected = pool.filter(p => inStudyBank(p) && (ids.has(p.t) || ids.has(questionPdfTopic(p)?.id)));
-    const pending = pendingQuestions(selected, pool, cards);
-    return { title: related ? `Temas afines · ${topic.label}` : topic.title,
-      newOnly: true, topicPractice: related ? undefined : { id: topic.id, size },
-      rows: studySample(pending, size || pending.length, "official") };
-  });
-}
-
-async function chooseTopicPractice(topic) {
-  const stamp = launchVersion;
-  const pool = await questions(undefined, [topic.studyTopic, topic.id]);
-  if (launchVersion !== stamp) return;
-  const rows = pool.filter(p => inStudyBank(p) && questionPdfTopic(p)?.id === topic.id);
-  const total = new Set(rows.map(questionKey)).size;
-  const remaining = new Set(pendingQuestions(rows, pool, cards).map(questionKey)).size;
-  const dialog = document.createElement("dialog");
-  dialog.className = "topic-practice-dialog";
-  dialog.setAttribute("aria-labelledby", "topic-practice-title");
-  const focused = document.activeElement;
-  dialog.innerHTML = `<form method="dialog"><h2 id="topic-practice-title">${esc(topic.title)}</h2>
-    <p>${number.format(remaining)} preguntas nuevas · ${number.format(total - remaining)} respondidas</p>
-    <div class="actions">${remaining ? `<button class="button primary" value="15">${Math.min(15, remaining)} nuevas</button>
-      ${remaining > 15 ? `<button class="button" value="30">${Math.min(30, remaining)} nuevas</button>` : ""}
-      ${remaining > 30 ? '<button class="button" value="0">Todas las pendientes</button>' : ""}` :
-      '<button class="button primary" value="review">Ir a repaso</button>'}
-      <button class="button quiet" value="cancel">Cerrar</button></div></form>`;
-  document.body.append(dialog);
-  dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close("cancel"); });
-  dialog.addEventListener("close", () => {
-    const choice = dialog.returnValue;
-    dialog.remove();
-    focused?.focus?.();
-    if (choice === "review") go("review");
-    else if (choice && choice !== "cancel") startTopicPractice(topic, false, Number(choice));
-  }, { once: true });
-  dialog.showModal();
-}
-
-function pdfShelf() {
-  if (!directory.pdfBase || !directory.pdfTopics?.length) return "";
-  return `<section class="panel pdf-shelf" aria-label="Temarios en PDF">
+  </div>`,t)}function Xt(e){const a=c("question-pdf"),t=a?.querySelector("study-pdf")?.readingPosition();if(t)return e&&(e.pdfZoom=t.zoom),a.hidden=!0,a.replaceChildren(),t}function kt(e,a=!1,t=c("answer-pdf")){const s=c("question-pdf"),r=be(e);if(!t||!s||!r)return;const n=_e(e,r),i=r.quickPage||r.overviewPage,o=n?.page??i??1,u=`${r.id}:${o}:${n?.offset??0}`,d=J==="session"?M:K;let p;t.setAttribute("aria-expanded",String(!s.hidden&&s.dataset.target===u));const f=g=>{if(s.hidden||s.dataset.target!==u){const l=p?.text??!1,b=d?.pdfZoom??1;s.dataset.target=u;const $=r.textFile?` data-text-index="./estudio-datos/${m(r.textFile)}"`:"";s.innerHTML=`<study-pdf data-pdf="${m(Zt(r))}" data-start="${o}" data-offset="${n?.offset??0}" data-zoom="${b}" ${l?"data-text":""}${$}></study-pdf>`;const I=s.querySelector("study-pdf");I.restorePosition(p),I.configure({title:r.title,closeId:"close-question-pdf",exams:()=>Ma(r),close:()=>{p=Xt(d),M&&(M.pdfClosed=!0,M.pdfPinned=!1);const E=c("answer-pdf");E?.setAttribute("aria-expanded","false"),(E??Q).focus()},section:n&&!n.suggested&&(()=>I.go(o,n.offset)),overview:i&&(()=>I.go(i)),expand:()=>Te(r,I.page,{position:I.readingPosition(),onClose:E=>{I.isConnected&&I.restorePosition(E)}})}),s.onkeydown=E=>{E.key==="Escape"&&(c("close-question-pdf").click(),E.stopPropagation())},s.hidden=!1}if(t.setAttribute("aria-expanded","true"),!!g)if(M&&(M.pdfClosed=!1,M.pdfPinned=!0),s.querySelector(".pdf-paper").focus({preventScroll:!0}),matchMedia("(max-width: 759px)").matches)s.scrollIntoView({block:"start"});else{const l=c("feedback-title");l&&l.getBoundingClientRect().bottom>innerHeight*.75&&l.scrollIntoView({block:"center"})}};return t.onclick=()=>{document.querySelectorAll(".session-more[open]").forEach(g=>{g.open=!1}),M?.mode!=="exam"&&M&&!Number.isInteger(M.answers[M.index])&&((M.consulted??={})[M.index]=!0,He(M)),f(!0)},a&&matchMedia("(min-width: 760px) and (orientation: landscape)").matches&&(s.hidden?f(!1):t.setAttribute("aria-expanded","true")),{show:f}}function Aa(){Q.querySelectorAll(".answer-links > details").forEach(e=>{e.addEventListener("toggle",()=>{e.open&&e.isConnected&&e.querySelector("summary").scrollIntoView({block:"nearest"})})})}function Ke(e,a,t="Términos"){return e.length?`<details class="${a}"><summary>${t}</summary>
+    <dl class="answer-glossary">${e.map(([s,r,n])=>`<div><dt><strong>${m(s)}</strong> ${m(r)}</dt><dd>${m(n)}</dd></div>`).join("")}</dl>
+  </details>`:""}function it(e,a=!1,t=15){return $e("study",async()=>{const s=new Set(a?e.related:[e.studyTopic,e.id]),r=await de(void 0,[...s]),n=r.filter(o=>ft(o)&&(s.has(o.t)||s.has(be(o)?.id))),i=Ze(n,r,_);return{title:a?`Temas afines · ${e.label}`:e.title,newOnly:!0,topicPractice:a?void 0:{id:e.id,size:t},rows:xe(i,t||i.length,"official")}})}async function ja(e){const a=Z,t=await de(void 0,[e.studyTopic,e.id]);if(Z!==a)return;const s=t.filter(u=>ft(u)&&be(u)?.id===e.id),r=new Set(s.map(De)).size,n=new Set(Ze(s,t,_).map(De)).size,i=document.createElement("dialog");i.className="topic-practice-dialog",i.setAttribute("aria-labelledby","topic-practice-title");const o=document.activeElement;i.innerHTML=`<form method="dialog"><h2 id="topic-practice-title">${m(e.title)}</h2>
+    <p>${G.format(n)} preguntas nuevas · ${G.format(r-n)} respondidas</p>
+    <div class="actions">${n?`<button class="button primary" value="15">${Math.min(15,n)} nuevas</button>
+      ${n>15?`<button class="button" value="30">${Math.min(30,n)} nuevas</button>`:""}
+      ${n>30?'<button class="button" value="0">Todas las pendientes</button>':""}`:'<button class="button primary" value="review">Ir a repaso</button>'}
+      <button class="button quiet" value="cancel">Cerrar</button></div></form>`,document.body.append(i),i.addEventListener("click",u=>{u.target===i&&i.close("cancel")}),i.addEventListener("close",()=>{const u=i.returnValue;i.remove(),o?.focus?.(),u==="review"?W("review"):u&&u!=="cancel"&&it(e,!1,Number(u))},{once:!0}),i.showModal()}function zs(){return!v.pdfBase||!v.pdfTopics?.length?"":`<section class="panel pdf-shelf" aria-label="Temarios en PDF">
     <div class="form-grid">
-      <label class="field">Programa<select id="pdf-program">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>
+      <label class="field">Programa<select id="pdf-program">${Be().map(e=>D(e.id,e.name)).join("")}</select></label>
       <label class="field">Buscar tema<input id="pdf-search" type="search" placeholder="Ej. normalización o redes"></label>
     </div>
     <nav id="pdf-blocks" class="block-picker" aria-label="Bloques del temario"></nav>
     <div id="pdf-topics"></div>
-  </section>`;
-}
-
-function priorityView() {
-  getProgram();
-  const topics = (directory.pdfTopics ?? []).filter(topic => topic.priority && topic.review);
-  const since = topics[0]?.priority.since;
-  const changes = {
-    "b1-t07": "Reglamento europeo de inteligencia artificial",
-    "b1-t08": "Guías CCN-STIC de la serie 800",
-    "b2-t02": "Videoconferencia",
-    "b2-t06": "Inteligencia artificial, riesgos, inteligencia de negocio, OLTP y OLAP",
-    "b3-t09": "Enfoques clásicos y ágiles e integración continua",
-    "b4-t03": "Computación en la nube y servicios en la nube",
-  };
-  setMain("priorities", heading("Qué estudiar") + `<div class="of-extras">
+  </section>`}function Hs(){Me();const e=(v.pdfTopics??[]).filter(l=>l.priority&&l.review),a=e[0]?.priority.since,t={"b1-t07":"Reglamento europeo de inteligencia artificial","b1-t08":"Guías CCN-STIC de la serie 800","b2-t02":"Videoconferencia","b2-t06":"Inteligencia artificial, riesgos, inteligencia de negocio, OLTP y OLAP","b3-t09":"Enfoques clásicos y ágiles e integración continua","b4-t03":"Computación en la nube y servicios en la nube"};ne("priorities",le("Qué estudiar")+`<div class="of-extras">
     <section class="panel exam-roadmap" id="tai-roadmap">
       <h2>TAI 2026 · Ingreso libre</h2>
       <p>Hasta 80 preguntas de temario y 20 del supuesto elegido. Cada parte vale 50 puntos y exige 25.
@@ -2060,1425 +314,288 @@ function priorityView() {
         <button type="button" class="button primary" data-roadmap-topic="b2-t06">Practicar inteligencia artificial e inteligencia de negocio</button>
         <button type="button" class="button" data-roadmap-track="desarrollo">Supuestos II + III</button>
         <button type="button" class="button" data-roadmap-track="sistemas">Supuestos II + IV</button>
-        ${external("https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-24839", "Convocatoria oficial")}
+        ${ie("https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-24839","Convocatoria oficial")}
       </div>
     </section>
     <section class="panel priority-filters">
       <div class="form-grid">
-        <label class="field">Programa<select id="priority-program">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>
-        <label class="field">Orden<select id="priority-sort">${option("exams", "Más presencia en exámenes")}
-          ${option("recent", `Más presencia desde ${since ?? "el corte reciente"}`)}
-          ${option("changes", "Cambios en la convocatoria")}${option("mine", "Mis fallos y repasos")}</select></label>
+        <label class="field">Programa<select id="priority-program">${Be().map(l=>D(l.id,l.name)).join("")}</select></label>
+        <label class="field">Orden<select id="priority-sort">${D("exams","Más presencia en exámenes")}
+          ${D("recent",`Más presencia desde ${a??"el corte reciente"}`)}
+          ${D("changes","Cambios en la convocatoria")}${D("mine","Mis fallos y repasos")}</select></label>
         <label class="field">Buscar tema<input id="priority-query" type="search" placeholder="Ej. SQL o seguridad"></label>
       </div>
       <details class="priority-method"><summary>Cómo se calculan estas prioridades</summary>
         <p>La prioridad refleja la frecuencia de cada tema en exámenes oficiales recientes. El orden personal prioriza los temas donde acumulas más fallos o repasos pendientes.</p>
       </details>
-    </section><div id="priority-list"></div></div>`);
-  get("tai-roadmap").onclick = event => {
-    const topic = event.target.closest("[data-roadmap-topic]");
-    if (topic) chooseTopicPractice(pdfTopicFor(topic.dataset.roadmapTopic)).catch(error => notify(error.message));
-    const track = event.target.closest("[data-roadmap-track]");
-    if (track) {
-      lastCaseTrack = track.dataset.roadmapTrack;
-      lastCaseWritten = false;
-      lastCaseStatus = "pending";
-      go("cases");
-    }
-  };
-  const list = get("priority-list"), program = get("priority-program"), sort = get("priority-sort"), query = get("priority-query");
-  program.value = libraryChoice.program;
-  const personal = { counts: new Map(), ready: !cards.size };
-  let limit = 12;
-  const histories = (t, group) => t.priority[group].series;
-  function render() {
-    const term = searchKey(query.value);
-    get("tai-roadmap").hidden = program.value !== "tai-2026";
-    sort.querySelector('[value="changes"]').disabled = program.value !== "tai-2026";
-    if (sort.value === "changes" && program.value !== "tai-2026") sort.value = "exams";
-    const selected = topics.filter(t => t.program === program.value &&
-      (sort.value !== "changes" || changes[t.id]) &&
-      searchKey(`${t.label} ${t.scope} ${t.review.summary} ${t.review.example}`).includes(term));
-    const current = t => personal.counts.get(t.id);
-    selected.sort((a, b) => {
-      const av = current(a), bv = current(b);
-      return (sort.value === "mine" ? (bv?.wrong ?? 0) - (av?.wrong ?? 0) || (bv?.due ?? 0) - (av?.due ?? 0) : 0) ||
-        (sort.value === "recent" ? histories(b, "recent") - histories(a, "recent") : 0) ||
-        histories(b, "own") - histories(a, "own") || histories(b, "recent") - histories(a, "recent") ||
-        b.priority.own.preguntas - a.priority.own.preguntas || a.id.localeCompare(b.id);
-    });
-    if (!selected.length) {
-      const hayPrograma = topics.some(t => t.program === program.value);
-      if (term) {
-        list.innerHTML = '<section class="panel">No hay temas con esa búsqueda.</section>';
-      } else if (hayPrograma) {
-        list.innerHTML = '<section class="panel">No hay temas con prioridad para este programa con ese orden.</section>';
-      } else {
-        list.innerHTML = `<section class="panel"><p>Aún no hay estadísticas de frecuencia por tema para ${esc(programName(program.value))}. Puedes estudiar sus temas desde Temas o practicar exámenes oficiales en Simulacros.</p>
-          <div class="actions"><button type="button" class="button primary" id="priority-go-guided">Ir a Temas</button><button type="button" class="button" id="priority-go-exam">Ir a Simulacros</button></div></section>`;
-        get("priority-go-guided").onclick = () => go("guided");
-        get("priority-go-exam").onclick = () => go("exam");
-      }
-      return;
-    }
-    const maximum = Math.max(1, ...selected.map(t => histories(t, "own")));
-    const personalMessage = sort.value !== "mine" || personal.counts.size ? "" :
-      `<p class="priority-empty">${personal.ready ? "Cuando respondas preguntas, aquí verás tus fallos y repasos por tema." : "Cargando tu historial…"}</p>`;
-    list.innerHTML = personalMessage + selected.slice(0, limit).map(t => {
-      const { own, recent, extra, concepts } = t.priority;
-      const study = current(t);
-      return `<article class="panel priority-card">
-        <div class="priority-heading"><div><small>${esc(t.label)}</small><h2>${esc(t.title)}</h2></div>
-          <div class="exam-signal"><strong>${own.series}</strong> <span>exámenes oficiales</span>
-            <progress max="${maximum}" value="${own.series}" aria-label="${esc(t.label)} en ${own.series} exámenes oficiales"></progress>
+    </section><div id="priority-list"></div></div>`),c("tai-roadmap").onclick=l=>{const b=l.target.closest("[data-roadmap-topic]");b&&ja(ee(b.dataset.roadmapTopic)).catch(I=>B(I.message));const $=l.target.closest("[data-roadmap-track]");$&&(Ht=$.dataset.roadmapTrack,zt=!1,Vt="pending",W("cases"))};const s=c("priority-list"),r=c("priority-program"),n=c("priority-sort"),i=c("priority-query");r.value=pe.program;const o={counts:new Map,ready:!_.size};let u=12;const d=(l,b)=>l.priority[b].series;function p(){const l=ye(i.value);c("tai-roadmap").hidden=r.value!=="tai-2026",n.querySelector('[value="changes"]').disabled=r.value!=="tai-2026",n.value==="changes"&&r.value!=="tai-2026"&&(n.value="exams");const b=e.filter(C=>C.program===r.value&&(n.value!=="changes"||t[C.id])&&ye(`${C.label} ${C.scope} ${C.review.summary} ${C.review.example}`).includes(l)),$=C=>o.counts.get(C.id);if(b.sort((C,w)=>{const A=$(C),j=$(w);return(n.value==="mine"?(j?.wrong??0)-(A?.wrong??0)||(j?.due??0)-(A?.due??0):0)||(n.value==="recent"?d(w,"recent")-d(C,"recent"):0)||d(w,"own")-d(C,"own")||d(w,"recent")-d(C,"recent")||w.priority.own.preguntas-C.priority.own.preguntas||C.id.localeCompare(w.id)}),!b.length){const C=e.some(w=>w.program===r.value);l?s.innerHTML='<section class="panel">No hay temas con esa búsqueda.</section>':C?s.innerHTML='<section class="panel">No hay temas con prioridad para este programa con ese orden.</section>':(s.innerHTML=`<section class="panel"><p>Aún no hay estadísticas de frecuencia por tema para ${m(gs(r.value))}. Puedes estudiar sus temas desde Temas o practicar exámenes oficiales en Simulacros.</p>
+          <div class="actions"><button type="button" class="button primary" id="priority-go-guided">Ir a Temas</button><button type="button" class="button" id="priority-go-exam">Ir a Simulacros</button></div></section>`,c("priority-go-guided").onclick=()=>W("guided"),c("priority-go-exam").onclick=()=>W("exam"));return}const I=Math.max(1,...b.map(C=>d(C,"own"))),E=n.value!=="mine"||o.counts.size?"":`<p class="priority-empty">${o.ready?"Cuando respondas preguntas, aquí verás tus fallos y repasos por tema.":"Cargando tu historial…"}</p>`;s.innerHTML=E+b.slice(0,u).map(C=>{const{own:w,recent:A,extra:j,concepts:x}=C.priority,S=$(C);return`<article class="panel priority-card">
+        <div class="priority-heading"><div><small>${m(C.label)}</small><h2>${m(C.title)}</h2></div>
+          <div class="exam-signal"><strong>${w.series}</strong> <span>exámenes oficiales</span>
+            <progress max="${I}" value="${w.series}" aria-label="${m(C.label)} en ${w.series} exámenes oficiales"></progress>
           </div></div>
-        ${changes[t.id] ? `<p class="program-change"><strong>Programa 2026.</strong> ${esc(changes[t.id])}</p>` : ""}
-        <p>${esc(t.review.summary)}</p>
-        <ul class="priority-evidence"><li>${own.preguntas} preguntas distintas</li>
-          <li>${recent.series} exámenes desde ${t.priority.since}</li><li>${extra.series} exámenes de referencia</li></ul>
-        ${study ? `<p class="personal-signal">${study.seen} practicadas · ${study.wrong} con último intento fallado · ${study.due} pendientes</p>` : ""}
+        ${t[C.id]?`<p class="program-change"><strong>Programa 2026.</strong> ${m(t[C.id])}</p>`:""}
+        <p>${m(C.review.summary)}</p>
+        <ul class="priority-evidence"><li>${w.preguntas} preguntas distintas</li>
+          <li>${A.series} exámenes desde ${C.priority.since}</li><li>${j.series} exámenes de referencia</li></ul>
+        ${S?`<p class="personal-signal">${S.seen} practicadas · ${S.wrong} con último intento fallado · ${S.due} pendientes</p>`:""}
         <div class="actions">
-          <button type="button" class="button primary" data-priority-test="${esc(t.id)}">Practicar tema</button>
-          ${directory.pdfBase ? `<button type="button" class="button" data-priority-pdf="${esc(t.id)}">Ver repaso en PDF</button>` : ""}
+          <button type="button" class="button primary" data-priority-test="${m(C.id)}">Practicar tema</button>
+          ${v.pdfBase?`<button type="button" class="button" data-priority-pdf="${m(C.id)}">Ver repaso en PDF</button>`:""}
         </div>
         <details class="topic-details"><summary>Conceptos y frecuencia</summary><ul class="concept-evidence">
-          ${concepts.map(c => `<li><strong>${esc(c.name)}</strong><span>${c.own.series ?
-            `${c.own.series} exámenes oficiales · ${c.own.preguntas} preguntas` :
-            c.extra.series ? `${c.extra.series} exámenes de referencia` : "Incluido en el programa"}</span></li>`).join("")}
-        </ul></details></article>`;
-    }).join("") + (selected.length > limit ? `<div class="actions">${button(`Ver más temas (${selected.length - limit})`, "priority-more")}</div>` : "");
-  }
-  
-  // solo se pide al ordenar por «Mis fallos y repasos», que es lo único
-  // que necesita el historial personal por tema.
-  const ensurePersonal = () => {
-    if (personal.cargando || personal.ready) return;
-    personal.cargando = true;
-    if (!cards.size) { personal.ready = true; return; }
-    // Pack mínimo: solo los bloques con tarjetas tuyas; el fichero de casos
-    // entero solo si quedan tarjetas sin resolver en esos bloques.
-    const cardBlocks = [...new Set([...cards.values()].map(card => card.block)
-      .filter(block => directory.blocks.some(entry => entry.id === block)))];
-    questions(cardBlocks.length ? cardBlocks : undefined).then(async items => {
-      let extra = [];
-      if ([...cards.keys()].some(id => !items.some(question => question.id === id))) {
-        const cases = await json(directory.caseFile);
-        extra = cases.flatMap(c => c.questions).filter(question => cards.has(question.id));
-      }
-      return [...items, ...extra];
-    }).then(items => {
-      if (!list.isConnected) return;
-      personal.counts = topicProgress(topics, items, cards, progress.isDue);
-      personal.ready = true;
-      if (sort.value === "mine") render();
-    }).catch(error => { personal.cargando = false; if (list.isConnected) notify(error.message); });
-  };
-  const update = () => { limit = 12; if (sort.value === "mine") ensurePersonal(); render(); };
-  program.onchange = () => { setProgram(program.value); update(); };
-  sort.onchange = query.oninput = update;
-  list.onclick = event => {
-    const target = event.target.closest("button");
-    if (target?.id === "priority-more") {
-      const start = limit;
-      limit += 12;
-      render();
-      list.querySelectorAll("[data-priority-test]")[start]?.focus();
-    }
-    if (target?.dataset.priorityPdf) {
-      const topic = pdfTopicFor(target.dataset.priorityPdf);
-      openPdf(topic, topic.quickPage || topic.overviewPage || 1);
-    }
-    if (target?.dataset.priorityTest) startTopicPractice(pdfTopicFor(target.dataset.priorityTest), false);
-  };
-  if (sort.value === "mine") ensurePersonal();
-  render();
-}
-
-function bindPdfShelf() {
-  const shelf = get("pdf-topics");
-  if (!shelf) return;
-  const program = get("pdf-program"), search = get("pdf-search"), blocks = get("pdf-blocks");
-  const packs = new Map((directory.downloads ?? []).filter(pack => pack.kind === "tema").map(pack => [pack.id, pack]));
-  program.value = getProgram();
-  const fold = s => s.normalize("NFD").replace(/\p{Mark}/gu, "").toLowerCase();
-  function render() {
-    const terms = fold(search.value.trim()).split(/\s+/).filter(Boolean);
-    const groups = new Map();
-    const topics = directory.pdfTopics.filter(t => t.program === program.value);
-    for (const topic of topics) {
-      if (!groups.has(topic.block)) groups.set(topic.block, []);
-      groups.get(topic.block).push(topic);
-    }
-    const activeBlock = libraryChoice.blocks[program.value] || groups.keys().next().value;
-    blocks.hidden = Boolean(terms.length);
-    blocks.innerHTML = [...groups.keys()].map((name, index) => {
-      const short = name.match(/bloque\s+(?:[IVX]+|\d+)/i)?.[0] || name;
-      return `<button type="button" class="button quiet" data-pdf-block="${index}" aria-pressed="${name === activeBlock}">${esc(short)} <small>${groups.get(name).length}</small></button>`;
-    }).join("");
-    const selected = (terms.length ? topics : groups.get(activeBlock) ?? []).filter(t => {
-      const content = fold(`${t.label} ${t.title} ${t.scope}`);
-      return terms.every(word => content.includes(word) || (word.length >= 5 && word.endsWith("s") && content.includes(word.slice(0, -1))));
-    });
-    // Temas oficiales del programa sin PDF: se muestran como «En preparación»,
-    // sin ningún botón que abra material (evita botones rotos).
-    const pendingShown = (directory.pendingTopics ?? []).filter(t => {
-      if (t.program !== program.value) return false;
-      const content = fold(`${t.label} ${t.title}`);
-      return terms.every(word => content.includes(word) || (word.length >= 5 && word.endsWith("s") && content.includes(word.slice(0, -1))));
-    });
-    blocks.onclick = event => {
-      const button = event.target.closest("[data-pdf-block]");
-      if (!button) return;
-      libraryChoice.blocks[program.value] = [...groups.keys()][Number(button.dataset.pdfBlock)];
-      render();
-      blocks.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
-    };
-    shelf.innerHTML = selected.length ? `
-        ${terms.length ? "" : `<h2 class="pdf-block-heading">${esc(activeBlock)}</h2>`}
-        <div class="pdf-rows">${selected.map(t => `<article class="pdf-topic">
-          <small>${esc(t.label)} · ${t.pages} pág.${packs.has(`tema-${t.id}`) ? ` · ${number.format(packs.get(`tema-${t.id}`).count)} preguntas` : ""}</small>
-          <h3>${esc(t.title)}</h3>
+          ${x.map(k=>`<li><strong>${m(k.name)}</strong><span>${k.own.series?`${k.own.series} exámenes oficiales · ${k.own.preguntas} preguntas`:k.extra.series?`${k.extra.series} exámenes de referencia`:"Incluido en el programa"}</span></li>`).join("")}
+        </ul></details></article>`}).join("")+(b.length>u?`<div class="actions">${L(`Ver más temas (${b.length-u})`,"priority-more")}</div>`:"")}const f=()=>{if(o.cargando||o.ready)return;if(o.cargando=!0,!_.size){o.ready=!0;return}const l=[...new Set([..._.values()].map(b=>b.block).filter(b=>v.blocks.some($=>$.id===b)))];de(l.length?l:void 0).then(async b=>{let $=[];return[..._.keys()].some(I=>!b.some(E=>E.id===I))&&($=(await se(v.caseFile)).flatMap(E=>E.questions).filter(E=>_.has(E.id))),[...b,...$]}).then(b=>{s.isConnected&&(o.counts=as(e,b,_,R.isDue),o.ready=!0,n.value==="mine"&&p())}).catch(b=>{o.cargando=!1,s.isConnected&&B(b.message)})},g=()=>{u=12,n.value==="mine"&&f(),p()};r.onchange=()=>{et(r.value),g()},n.onchange=i.oninput=g,s.onclick=l=>{const b=l.target.closest("button");if(b?.id==="priority-more"){const $=u;u+=12,p(),s.querySelectorAll("[data-priority-test]")[$]?.focus()}if(b?.dataset.priorityPdf){const $=ee(b.dataset.priorityPdf);Te($,$.quickPage||$.overviewPage||1)}b?.dataset.priorityTest&&it(ee(b.dataset.priorityTest),!1)},n.value==="mine"&&f(),p()}function Vs(){const e=c("pdf-topics");if(!e)return;const a=c("pdf-program"),t=c("pdf-search"),s=c("pdf-blocks"),r=new Map((v.downloads??[]).filter(o=>o.kind==="tema").map(o=>[o.id,o]));a.value=Me();const n=o=>o.normalize("NFD").replace(/\p{Mark}/gu,"").toLowerCase();function i(){const o=n(t.value.trim()).split(/\s+/).filter(Boolean),u=new Map,d=v.pdfTopics.filter(l=>l.program===a.value);for(const l of d)u.has(l.block)||u.set(l.block,[]),u.get(l.block).push(l);const p=pe.blocks[a.value]||u.keys().next().value;s.hidden=!!o.length,s.innerHTML=[...u.keys()].map((l,b)=>{const $=l.match(/bloque\s+(?:[IVX]+|\d+)/i)?.[0]||l;return`<button type="button" class="button quiet" data-pdf-block="${b}" aria-pressed="${l===p}">${m($)} <small>${u.get(l).length}</small></button>`}).join("");const f=(o.length?d:u.get(p)??[]).filter(l=>{const b=n(`${l.label} ${l.title} ${l.scope}`);return o.every($=>b.includes($)||$.length>=5&&$.endsWith("s")&&b.includes($.slice(0,-1)))}),g=(v.pendingTopics??[]).filter(l=>{if(l.program!==a.value)return!1;const b=n(`${l.label} ${l.title}`);return o.every($=>b.includes($)||$.length>=5&&$.endsWith("s")&&b.includes($.slice(0,-1)))});s.onclick=l=>{const b=l.target.closest("[data-pdf-block]");b&&(pe.blocks[a.value]=[...u.keys()][Number(b.dataset.pdfBlock)],i(),s.querySelector('[aria-pressed="true"]')?.focus({preventScroll:!0}))},e.innerHTML=f.length?`
+        ${o.length?"":`<h2 class="pdf-block-heading">${m(p)}</h2>`}
+        <div class="pdf-rows">${f.map(l=>`<article class="pdf-topic">
+          <small>${m(l.label)} · ${l.pages} pág.${r.has(`tema-${l.id}`)?` · ${G.format(r.get(`tema-${l.id}`).count)} preguntas`:""}</small>
+          <h3>${m(l.title)}</h3>
           <div class="topic-actions">
-            ${t.guided ? `<button class="button primary" type="button" data-guided-topic="${esc(t.id)}">Estudiar</button>` : ""}
-            ${t.summary ? `<button class="button ${t.guided ? "" : "primary"}" type="button" data-pdf="${esc(t.id)}" data-summary="true" title="${t.summary.pages} páginas">Resumen · ${t.summary.pages} pág.</button>` : ""}
-            <button class="button ${t.guided || t.summary ? "" : "primary"}" type="button" data-pdf="${esc(t.id)}" title="${t.pages} páginas">${t.summary ? `Completo · ${t.pages} pág.` : "Temario PDF"}</button>
+            ${l.guided?`<button class="button primary" type="button" data-guided-topic="${m(l.id)}">Estudiar</button>`:""}
+            ${l.summary?`<button class="button ${l.guided?"":"primary"}" type="button" data-pdf="${m(l.id)}" data-summary="true" title="${l.summary.pages} páginas">Resumen · ${l.summary.pages} pág.</button>`:""}
+            <button class="button ${l.guided||l.summary?"":"primary"}" type="button" data-pdf="${m(l.id)}" title="${l.pages} páginas">${l.summary?`Completo · ${l.pages} pág.`:"Temario PDF"}</button>
           </div>
           <details class="topic-more"><summary>Más</summary>
             <div class="topic-actions">
-              <button class="button quiet" type="button" data-practice="${esc(t.id)}">Practicar tema</button>
-              ${t.reading ? `<button class="button quiet" type="button" data-pdf="${esc(t.id)}" data-reading="true" title="${t.reading.pages} páginas">Resumen y esquema</button>` : ""}
-              ${android ? "" : `<button class="button quiet" type="button" data-pack-go="tema-${esc(t.id)}">Descargar tema</button>`}
+              <button class="button quiet" type="button" data-practice="${m(l.id)}">Practicar tema</button>
+              ${l.reading?`<button class="button quiet" type="button" data-pdf="${m(l.id)}" data-reading="true" title="${l.reading.pages} páginas">Resumen y esquema</button>`:""}
+              ${Ae?"":`<button class="button quiet" type="button" data-pack-go="tema-${m(l.id)}">Descargar tema</button>`}
             </div>
           </details>
-          ${t.directed ? `<details class="topic-details"><summary>PDF de referencia</summary><div class="actions">
-            ${t.related.map(id => pdfTopicFor(id)).filter(Boolean).map(source =>
-              `<button type="button" class="quiet" data-pdf="${esc(source.id)}">${esc(source.label)} · ${esc(source.title)}</button>`).join("")}
-            </div></details>` : ""}</article>`).join("")}</div>` : '<p class="muted">No hay temas con esa búsqueda.</p>';
-    if (!terms.length && pendingShown.length) {
-      shelf.innerHTML += `<h2 class="pdf-block-heading">En preparación (${pendingShown.length})</h2>
+          ${l.directed?`<details class="topic-details"><summary>PDF de referencia</summary><div class="actions">
+            ${l.related.map(b=>ee(b)).filter(Boolean).map(b=>`<button type="button" class="quiet" data-pdf="${m(b.id)}">${m(b.label)} · ${m(b.title)}</button>`).join("")}
+            </div></details>`:""}</article>`).join("")}</div>`:'<p class="muted">No hay temas con esa búsqueda.</p>',!o.length&&g.length&&(e.innerHTML+=`<h2 class="pdf-block-heading">En preparación (${g.length})</h2>
         <p class="muted">Estos temas del programa aún no tienen PDF ni práctica.</p>
-        <div class="pdf-rows">${pendingShown.map(t => `<article class="pdf-topic">
-          <small>${esc(t.label)}</small>
-          <h3>${esc(t.title)}</h3>
-        </article>`).join("")}</div>`;
-    }
-  }
-  program.onchange = () => { setProgram(program.value); render(); };
-  search.oninput = render;
-  shelf.onclick = event => {
-    const btn = event.target.closest("[data-pdf], [data-practice], [data-guided-topic]");
-    if (!btn) return;
-    if (btn.dataset.guidedTopic) return abrirGuiado(btn.dataset.guidedTopic);
-    const topic = pdfTopicFor(btn.dataset.pdf || btn.dataset.practice);
-    if (!topic) return;
-    if (btn.dataset.summary && topic.summary) openPdf({ ...topic, ...topic.summary, title: `${topic.title} · Resumen breve` });
-    else if (btn.dataset.reading && topic.reading) openPdf({ ...topic, ...topic.reading, title: `${topic.title} · Lectura de estudio` });
-    else if (btn.dataset.pdf) openPdf(topic, (btn.dataset.quick ? topic.quickPage || topic.overviewPage : topic.overviewPage || topic.quickPage) || 1);
-    else chooseTopicPractice(topic).catch(error => notify(error.message));
-  };
-  render();
-}
-
-function library() {
-  const blocks = directory.blocks.filter(b => directory.topics.some(t => t.id.startsWith(b.id + "-")));
-  const topicLinks = prefix => directory.topics.filter(t => t.id.startsWith(prefix))
-    .map(t => `<button type="button" data-topic="${esc(t.id)}">${esc(t.title)}</button>`).join("");
-  const list = prefix => `<div class="question-list">${topicLinks(prefix)}</div>`;
-  const cylProgram = (directory.cylPrograms ?? []).map(program =>
-    `<details><summary>${esc(program.title)}</summary>
-      <a class="source" href="${esc(program.url)}" target="_blank" rel="noopener">Programa oficial</a>
-      <details><summary>Materias comunes</summary>${list(program.id + "-comun-")}</details>
-      <details><summary>Materias específicas</summary>${list(program.id + "-especifico-")}</details></details>`).join("");
-  setMain("library", heading("Temario") + `<div class="of-extras">` + pdfShelf() + `<details class="panel complementary" ${directory.pdfBase ? "" : "open"}>
+        <div class="pdf-rows">${g.map(l=>`<article class="pdf-topic">
+          <small>${m(l.label)}</small>
+          <h3>${m(l.title)}</h3>
+        </article>`).join("")}</div>`)}a.onchange=()=>{et(a.value),i()},t.oninput=i,e.onclick=o=>{const u=o.target.closest("[data-pdf], [data-practice], [data-guided-topic]");if(!u)return;if(u.dataset.guidedTopic)return sa(u.dataset.guidedTopic);const d=ee(u.dataset.pdf||u.dataset.practice);d&&(u.dataset.summary&&d.summary?Te({...d,...d.summary,title:`${d.title} · Resumen breve`}):u.dataset.reading&&d.reading?Te({...d,...d.reading,title:`${d.title} · Lectura de estudio`}):u.dataset.pdf?Te(d,(u.dataset.quick?d.quickPage||d.overviewPage:d.overviewPage||d.quickPage)||1):ja(d).catch(p=>B(p.message)))},i()}function Us(){const e=v.blocks.filter(n=>v.topics.some(i=>i.id.startsWith(n.id+"-"))),a=n=>v.topics.filter(i=>i.id.startsWith(n)).map(i=>`<button type="button" data-topic="${m(i.id)}">${m(i.title)}</button>`).join(""),t=n=>`<div class="question-list">${a(n)}</div>`,s=(v.cylPrograms??[]).map(n=>`<details><summary>${m(n.title)}</summary>
+      <a class="source" href="${m(n.url)}" target="_blank" rel="noopener">Programa oficial</a>
+      <details><summary>Materias comunes</summary>${t(n.id+"-comun-")}</details>
+      <details><summary>Materias específicas</summary>${t(n.id+"-especifico-")}</details></details>`).join("");ne("library",le("Temario")+'<div class="of-extras">'+zs()+`<details class="panel complementary" ${v.pdfBase?"":"open"}>
     <summary>Lectura web y material complementario</summary>
-    ${blocks.map(b => `<details><summary>${esc(b.name)}</summary>${
-      b.id === "cyl" ? `${cylProgram}<details><summary>Técnico Superior · programa de 2025</summary>
-      <details><summary>Materias comunes</summary>${list("cyl-comun-")}</details>
-      <details><summary>Materias específicas</summary>${list("cyl-especifico-")}</details></details>` :
-      `${list(b.id + "-")}${directory.materialCounts?.[b.id]?.annexes ? `<button type="button" class="quiet" data-topic="${esc(b.id)}">
-      Recursos generales del bloque</button>` : ""}`
-    }</details>`).join("")}
+    ${e.map(n=>`<details><summary>${m(n.name)}</summary>${n.id==="cyl"?`${s}<details><summary>Técnico Superior · programa de 2025</summary>
+      <details><summary>Materias comunes</summary>${t("cyl-comun-")}</details>
+      <details><summary>Materias específicas</summary>${t("cyl-especifico-")}</details></details>`:`${t(n.id+"-")}${v.materialCounts?.[n.id]?.annexes?`<button type="button" class="quiet" data-topic="${m(n.id)}">
+      Recursos generales del bloque</button>`:""}`}</details>`).join("")}
     <section id="reading"></section>
-  </details></div>`);
-  bindPdfShelf();
-  let selection = 0;
-  main.querySelectorAll("[data-topic]").forEach(btn => {
-    btn.onclick = async () => {
-      const version = ++selection;
-      try {
-        const id = btn.dataset.topic;
-        const file = directory.materialFiles?.[id.split("-", 1)[0]];
-        const [table, materials] = await Promise.all([json(directory.theoryFile), file ? json(file) : {}]);
-        if (activeView !== "library" || version !== selection || !get("reading")) return;
-        const entry = table[id] ?? { title: "Recursos generales del bloque",
-          source: directory.blocks.find(block => block.id === id)?.name ?? "" };
-        const scoped = materials[id] ?? {};
-        const info = directory.topics.find(topic => topic.id === id);
-        get("reading").innerHTML = topicSheet(entry, scoped, table, info, id);
-        hydrateTopicSheet(entry, scoped, table, info, id);
-        get("reading").scrollIntoView({ block: "nearest" });
-      } catch (error) { notify(error.message); }
-    };
-  });
-}
-
- 
-const copiaKey = "opofuente-ultima-copia-v1";
-const avisoCopiaKey = "opofuente-aviso-copia-v1";
-const leerFechaCopia = key => {
-  try {
-    const fecha = Number(localStorage.getItem(key));
-    return Number.isFinite(fecha) && fecha > 0 ? fecha : 0;
-  } catch { return 0; }
-};
-function avisoCopia() {
-  const ultima = leerFechaCopia(copiaKey);
-  if ((Date.now() - ultima) / 86400000 <= 7 || (Date.now() - leerFechaCopia(avisoCopiaKey)) / 86400000 <= 7) return "";
-  const texto = ultima ? `Última copia: hace ${Math.floor((Date.now() - ultima) / 86400000)} días` : "Aún no has guardado una copia de seguridad.";
-  return `<p class="backup-nudge" id="backup-nudge">${texto} <button type="button" class="quiet" id="backup-now">Exportar ahora</button>
-    <button type="button" class="quiet" id="backup-later" aria-label="Descartar el recordatorio">Descartar</button></p>`;
-}
-
-async function progressView() {
-  setMain("progress", heading("Mi progreso") + '<p role="status">Cargando historial…</p>');
-  try {
-    const [exams, completions, estudios] = await Promise.all([
-      progress.allExams(), progress.allCaseCompletions(),
-      progress.allGuidedStudies().catch(() => []),
-    ]);
-    if (activeView !== "progress") return;
-    const all = [...cards.values()];
-    const attempts = all.reduce((total, card) => total + card.attempts, 0);
-    const hits = all.reduce((total, card) => total + card.hits, 0);
-    const assisted = all.reduce((total, card) => total + (card.assisted ?? 0), 0);
-    const resolved = [...directory.cases, ...directory.openCases].filter(item => completions[item.id] > 0).length;
-    const rows = exams.sort((a, b) => b.date - a.date).slice(0, 12);
-    const programa = getProgram();
-    const programaLabel = programShort(programa);
-    const temas = (directory.pdfTopics ?? []).filter(t => t.program === programa && t.guided);
-    const porId = new Map(temas.map(t => [t.id, t]));
-    const filas = (estudios ?? []).filter(row => porId.has(row?.id));
-    const leidos = filas.reduce((total, row) =>
-      total + Math.min(row.read?.length ?? 0, porId.get(row.id).guided?.sections ?? 0), 0);
-    const controles = filas.reduce((total, row) =>
-      total + new Set((row.history ?? []).filter(h => h.kind === "checkpoint").map(h => h.section)).size, 0);
-    const bloques = new Set(temas.map(t => t.id.split("-")[0]));
-    const fallos = all.filter(c => progress.needsRetry(c) && (!bloques.size || bloques.has(c.block))).length;
-    const hasDetail = attempts > 0 || assisted > 0 || resolved > 0 || rows.length > 0 || leidos > 0 || controles > 0 || fallos > 0;
-    
-    // bloquear la vista con los 30,9 MB. La casilla se rellena al llegar.
-    const etiquetaPendientes = studyOnline() || nativeLibrary.complete ? "Pendientes del banco" : "Pendientes en las descargas";
-    const detalle = hasDetail ? `
+  </details></div>`),Vs();let r=0;Q.querySelectorAll("[data-topic]").forEach(n=>{n.onclick=async()=>{const i=++r;try{const o=n.dataset.topic,u=v.materialFiles?.[o.split("-",1)[0]],[d,p]=await Promise.all([se(v.theoryFile),u?se(u):{}]);if(J!=="library"||i!==r||!c("reading"))return;const f=d[o]??{title:"Recursos generales del bloque",source:v.blocks.find(b=>b.id===o)?.name??""},g=p[o]??{},l=v.topics.find(b=>b.id===o);c("reading").innerHTML=Bs(f,g,d,l,o),Rs(f,g,d,l,o),c("reading").scrollIntoView({block:"nearest"})}catch(o){B(o.message)}}})}const ea="opofuente-ultima-copia-v1",La="opofuente-aviso-copia-v1",Da=e=>{try{const a=Number(localStorage.getItem(e));return Number.isFinite(a)&&a>0?a:0}catch{return 0}};function Gs(){const e=Da(ea);return(Date.now()-e)/864e5<=7||(Date.now()-Da(La))/864e5<=7?"":`<p class="backup-nudge" id="backup-nudge">${e?`Última copia: hace ${Math.floor((Date.now()-e)/864e5)} días`:"Aún no has guardado una copia de seguridad."} <button type="button" class="quiet" id="backup-now">Exportar ahora</button>
+    <button type="button" class="quiet" id="backup-later" aria-label="Descartar el recordatorio">Descartar</button></p>`}async function ta(){ne("progress",le("Mi progreso")+'<p role="status">Cargando historial…</p>');try{const[e,a,t]=await Promise.all([R.allExams(),R.allCaseCompletions(),R.allGuidedStudies().catch(()=>[])]);if(J!=="progress")return;const s=[..._.values()],r=s.reduce((h,q)=>h+q.attempts,0),n=s.reduce((h,q)=>h+q.hits,0),i=s.reduce((h,q)=>h+(q.assisted??0),0),o=[...v.cases,...v.openCases].filter(h=>a[h.id]>0).length,u=e.sort((h,q)=>q.date-h.date).slice(0,12),d=Me(),p=fs(d),f=(v.pdfTopics??[]).filter(h=>h.program===d&&h.guided),g=new Map(f.map(h=>[h.id,h])),l=(t??[]).filter(h=>g.has(h?.id)),b=l.reduce((h,q)=>h+Math.min(q.read?.length??0,g.get(q.id).guided?.sections??0),0),$=l.reduce((h,q)=>h+new Set((q.history??[]).filter(F=>F.kind==="checkpoint").map(F=>F.section)).size,0),I=new Set(f.map(h=>h.id.split("-")[0])),E=s.filter(h=>R.needsRetry(h)&&(!I.size||I.has(h.block))).length,C=r>0||i>0||o>0||u.length>0||b>0||$>0||E>0,w=Ie()||je.complete?"Pendientes del banco":"Pendientes en las descargas",A=C?`
       <details class="panel" open>
         <summary>Detalle</summary>
-        ${metrics([["Preguntas practicadas", number.format(all.filter(c => c.attempts).length)],
-          ["Respuestas registradas", number.format(attempts)], ["Aciertos", attempts ? `${score.format(hits / attempts * 100)} %` : "—"]])}
-        <dl class="metrics"><div><dt>${etiquetaPendientes}</dt><dd id="progress-pending" aria-live="polite">…</dd></div></dl>
-        ${metrics([
-          ["Consultas de apuntes", number.format(assisted)], ["Supuestos resueltos", `${resolved} de ${directory.cases.length + directory.openCases.length}`]])}
-        ${rows.length ? `<section class="panel progress-exams"><h2>Últimos simulacros</h2>
-          <ul>${rows.map(row => `<li>${esc(row.title)} · ${new Date(row.date).toLocaleDateString("es-ES")} ·
-          ${score.format(row.score)} de ${number.format(row.correct + row.wrong + row.blank)} puntos netos</li>`).join("")}</ul></section>` : ""}
-      </details>` : "";
-    setMain("progress", heading("Mi progreso") + `<div class="of-extras">
+        ${ht([["Preguntas practicadas",G.format(s.filter(h=>h.attempts).length)],["Respuestas registradas",G.format(r)],["Aciertos",r?`${pt.format(n/r*100)} %`:"—"]])}
+        <dl class="metrics"><div><dt>${w}</dt><dd id="progress-pending" aria-live="polite">…</dd></div></dl>
+        ${ht([["Consultas de apuntes",G.format(i)],["Supuestos resueltos",`${o} de ${v.cases.length+v.openCases.length}`]])}
+        ${u.length?`<section class="panel progress-exams"><h2>Últimos simulacros</h2>
+          <ul>${u.map(h=>`<li>${m(h.title)} · ${new Date(h.date).toLocaleDateString("es-ES")} ·
+          ${pt.format(h.score)} de ${G.format(h.correct+h.wrong+h.blank)} puntos netos</li>`).join("")}</ul></section>`:""}
+      </details>`:"";ne("progress",le("Mi progreso")+`<div class="of-extras">
       <section class="panel">
-        <label class="field">Oposición activa<select id="progress-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>
-        <h2>${esc(programaLabel)}</h2>
-        ${metrics([["Apartados leídos", number.format(leidos)],
-          ["Controles completados", number.format(controles)], ["Fallos por revisar", number.format(fallos)]])}
+        <label class="field">Oposición activa<select id="progress-program" aria-label="Oposición activa">${Be().map(h=>D(h.id,h.name)).join("")}</select></label>
+        <h2>${m(p)}</h2>
+        ${ht([["Apartados leídos",G.format(b)],["Controles completados",G.format($)],["Fallos por revisar",G.format(E)]])}
       </section>
-      ${weekPanel(filas.map(row => row.updated))}${detalle}
+      ${Is(l.map(h=>h.updated))}${A}
       <section class="panel">
         <h2>Copia de seguridad</h2>
-        ${hasDetail ? avisoCopia() : ""}
+        ${C?Gs():""}
         <p>Exporta tu progreso para llevarlo a otro navegador o dispositivo.</p>
-        <div class="actions">${button("Exportar progreso", "export")} ${button("Importar progreso", "import")}
+        <div class="actions">${L("Exportar progreso","export")} ${L("Importar progreso","import")}
           <input type="file" accept=".json,application/json" id="import-file" hidden></div>
       </section>
-      </div>`, false);
-    const selectorPrograma = get("progress-program");
-    if (selectorPrograma) {
-      selectorPrograma.value = programa;
-      selectorPrograma.onchange = () => { setProgram(selectorPrograma.value); progressView(); };
-    }
-    // Pendientes acotados al programa visible (las métricas de arriba ya lo
-    // son); si un tema del programa no cae en un bloque claro, banco entero.
-    const programPrefixes = temas.flatMap(t => [t.id.split("-")[0], t.studyTopic?.split("-")[0]]);
-    const programBlocks = [...new Set(programPrefixes.filter(block =>
-      directory.blocks.some(entry => entry.id === block)))];
-    const programComplete = temas.every(t => [t.id.split("-")[0], t.studyTopic?.split("-")[0]]
-      .some(block => directory.blocks.some(entry => entry.id === block)));
-    if (hasDetail) questions(programBlocks.length && programComplete ? programBlocks : undefined).then(bank => {
-      if (activeView !== "progress") return;
-      const eligible = bank?.filter(inStudyBank) ?? [];
-      const pending = new Set(pendingQuestions(eligible, bank, cards).map(questionKey)).size;
-      const distinct = new Set(eligible.map(questionKey)).size;
-      const slot = get("progress-pending");
-      if (slot) slot.textContent = `${number.format(pending)} de ${number.format(distinct)}`;
-    }).catch(() => {
-      const slot = get("progress-pending");
-      if (slot) slot.textContent = "sin conexión";
-    });
-    const exportarCopia = async () => {
-      try {
-        const data = await progress.exportProgress();
-        const text = JSON.stringify(data);
-        const name = `testario-progreso-${madridDay.format(new Date())}.json`;
-        // En móvil, compartir el fichero (Drive, correo…) en vez de descargar;
-        // si el usuario cancela, no se marca como guardada. Sin compartir
-        // disponible, descarga como hasta ahora.
-        try {
-          const file = new File([text], name, { type: "application/json" });
-          if (navigator.canShare?.({ files: [file] })) {
-            await navigator.share({ files: [file], title: "Copia de seguridad de Testario" });
-            try { localStorage.setItem(copiaKey, String(Date.now())); } catch {}
-            get("backup-nudge")?.remove();
-            return;
-          }
-        } catch (error) {
-          if (error?.name === "AbortError") return;
-          // Compartir no disponible o fallido: se sigue con la descarga.
-        }
-        const href = URL.createObjectURL(new Blob([text], { type: "application/json" }));
-        const a = document.createElement("a");
-        a.href = href;
-        a.download = name;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(href), 1000);
-        try { localStorage.setItem(copiaKey, String(Date.now())); } catch {}
-        get("backup-nudge")?.remove();
-      } catch (error) { notify(error.message); }
-    };
-    get("export").onclick = exportarCopia;
-    if (get("backup-now")) get("backup-now").onclick = exportarCopia;
-    if (get("backup-later")) get("backup-later").onclick = () => {
-      try { localStorage.setItem(avisoCopiaKey, String(Date.now())); } catch {}
-      get("backup-nudge")?.remove();
-    };
-    get("import").onclick = () => get("import-file").click();
-    get("import-file").onchange = async e => {
-      const file = e.target.files[0];
-      if (!file) return;
-      let data;
-      try {
-        data = JSON.parse(await file.text());
-      } catch {
-        e.target.value = "";
-        notify("El archivo está dañado o incompleto; no se ha cambiado nada.");
-        return;
-      }
-      try {
-        await progress.importProgress(data);
-        await refreshCards();
-        if (activeView === "progress") await progressView();
-        notify("Progreso importado.");
-      } catch (error) { notify(error.message); }
-      finally { e.target.value = ""; }
-    };
-  } catch (error) { notify(error.message); }
-}
-
-async function refreshCards() {
-  cards = new Map((await progress.allCards()).map(c => [c.id, c]));
-}
-
-const guidedPack = topic => savedDownloads.get(`tema-${topic.id}`) ??
-  directory.downloads?.find(item => item.id === `tema-${topic.id}`);
-let guided = null, guidedPromise = null;
-function loadGuided() {
-  if (guided) return Promise.resolve(guided);
-  guidedPromise ??= import("./estudio-tema-vista.mjs").then(({ createGuidedView }) => {
-    guided = createGuidedView({
-  main, directory: () => directory, render: html => setMain("guided", html),
-  loadPack: async topic => {
-    try { await ensureLazy(["downloads", "glossary", "exams"]); } catch { /* Sin conexión: manda la copia guardada. */ }
-    const id = `tema-${topic.id}`;
-    const online = studyOnline() || nativeLibrary.complete;
-    const saved = savedDownloads.get(id);
-    const pack = online ? directory.downloads?.find(item => item.id === id) ?? saved : guidedPack(topic);
-    if (!pack) throw Error("Descarga este tema para estudiarlo sin conexión.");
-    try {
-      return await json(pack.file);
-    } catch (error) {
-      if (!online) throw error;
-      const updated = (await json("indice.json", false)).downloads?.find(item => item.id === id);
-      if (updated && updated.file !== pack.file) return json(updated.file);
-      throw error;
-    }
-  },
-  packAvailable: topic => Boolean(guidedPack(topic) &&
-    (studyOnline() || nativeLibrary.complete || savedDownloads.has(`tema-${topic.id}`))),
-  esc, inline: readingInline, reading: readingText, questionPrompt, questionOptions, whyNot, questionCode,
-  questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf,
-  getProgram, setProgram, practiceTopic: topic => startTopicPractice(topic, false, 10), goView: go,
-});
-    return guided;
-  }).finally(() => { guidedPromise = null; });
-  return guidedPromise;
-}
-const abrirGuiado = (...args) => loadGuided().then(g => g.open(...args)).catch(error => notify(error.message));
-
-const pages = { home, guided: () => guided.catalog(), study: studySetup, exam: examSetup, agenda, review: reviewSetup,
-  cases: caseSetup, library, priorities: priorityView, progress: progressView, downloads: downloadsView };
-
-async function go(view) {
-  if (session?.mode === "exam") return leaveExam(view);
-  const version = ++launchVersion;
-  session = null;
-  result = null;
-  setSesion(null);
-  const needs = lazyForView[view];
-  if (needs?.length) {
-    const aviso = setTimeout(() => {
-      if (version === launchVersion) setMain(view, '<p role="status" class="of-home">Cargando…</p>');
-    }, 150);
-    try { await ensureLazy(needs); } catch { /* Sin el perezoso, la vista pinta lo que haya en el índice. */ }
-    finally { clearTimeout(aviso); }
-    if (version !== launchVersion) return;
-  }
-  if (view === "guided" && !guided) {
-    const aviso = setTimeout(() => { if (version === launchVersion) setMain("guided", '<p role="status" class="of-home">Cargando temas.</p>'); }, 150);
-    try { await loadGuided(); } catch { /* La vista mostrará el error de carga. */ }
-    finally { clearTimeout(aviso); }
-    if (version !== launchVersion) return;
-  }
-  getProgram();
-  const guidedProgram = activeView === "guided" ? document.querySelector("#guided-program")?.value : "";
-  studyScopePreselect = view === "study" && (activeView === "home" || activeView === "guided") ? studyScopeForProgram(guidedProgram || libraryChoice.program) : "";
-  pages[view]();
-}
-
-async function exitSession() {
-  const s = session;
-  if (!s || busy) return;
-  if (s.mode === "review" && Number.isInteger(s.answers[s.index]) && !s.ratings[s.index] &&
-      gradable(s.questions[s.index])) {
-    await rate(s.answers[s.index] === s.questions[s.index].c ? progress.Rating.Good : progress.Rating.Again, false);
-    if (session !== s) return;
-  }
-  savePractice(s);
-  go("home");
-}
-
-async function leaveExam(view) {
-  if (busy) return;
-  busy = true;
-  try {
-    pausedExam = await progress.storeExam({ ...session, paused: true });
-    clearInterval(countdown);
-    session = null;
-    go(view);
-    notify("Simulacro guardado. El tiempo sigue corriendo.");
-  } catch (error) { notify(error.message); }
-  finally { busy = false; }
-}
-
-async function resumeExam() {
-  if (busy) return;
-  busy = true;
-  try {
-    session = await progress.storeExam({ ...pausedExam, paused: false });
-    pausedExam = null;
-    renderSession();
-  } catch (error) { notify(error.message); }
-  finally { busy = false; }
-  if (session?.mode === "exam") startClock();
-}
-
-async function loadSession(mode, load) {
-  if (mode === "exam" && pausedExam) {
-    go("home");
-    notify("Continúa el simulacro guardado desde Inicio.");
-    return;
-  }
-  const stamp = ++launchVersion;
-  const view = activeView;
-  const restore = view === "results" ? showResult : pages[view];
-  try {
-    setMain(view, '<p role="status">Preparando preguntas…</p>');
-    // La sesión usa glosario (definiciones) y exámenes (etiqueta de clave):
-    // se piden aquí, una vez por sesión de app, sin bloquear el índice.
-    try { await ensureLazy(["glossary", "exams", "downloads"]); } catch { /* Offline sin copia: la sesión sigue sin glosario. */ }
-    const data = await load();
-    if (launchVersion !== stamp) return;
-    if (!data.rows.length) {
-      restore();
-      notify(data.newOnly ? "Has respondido todas las preguntas de esta selección. Tienes los repasos en Repaso." :
-        "No hay preguntas disponibles para esta selección.");
-      return;
-    }
-    let next = { mode, title: data.title, questions: data.rows, index: 0, answers: {}, ratings: {},
-      continuous: Boolean(data.continuous), completed: 0,
-      context: data.context, guide: data.guide, caseId: data.caseId, caseReturn: data.caseReturn, compact: Boolean(data.compact),
-      recall: Boolean(data.recall), recallShown: false, mix: Boolean(data.mix),
-      correctionReplay: Boolean(data.correctionReplay),
-      newOnly: Boolean(data.newOnly), rememberIds: Boolean(data.rememberIds), topicPractice: data.topicPractice,
-      packId: data.pack?.id, packFile: data.pack?.file, material: data.material, packShort: data.short, packRetry: data.retry,
-      denom: data.denom, timed: Boolean(data.timed), deadline: data.deadline,
-      id: globalThis.crypto?.randomUUID?.() ?? `exam-${Date.now()}-${Math.random()}` };
-    if (mode === "exam") {
-      next.deadline = Date.now() + data.duration * 60_000;
-      next = await progress.storeExam(next, true);
-      if (launchVersion !== stamp) {
-        session = next;
-        renderSession();
-        startClock();
-        return;
-      }
-    } else if (next.timed && !next.deadline) {
-      next.deadline = Date.now() + (Number(data.minutes) || 45) * 60_000;
-      savePractice(next);
-    }
-    session = next;
-    renderSession();
-    if (mode === "exam" || next.timed) startClock();
-  } catch (error) {
-    if (launchVersion !== stamp) return;
-    restore();
-    notify(error.message);
-  }
-}
-
-function startClock() {
-  clearInterval(countdown);
-  const tick = () => {
-    if (!session || (session.mode !== "exam" && !session.timed)) {
-      clearInterval(countdown);
-      return;
-    }
-    const remaining = Math.max(0, Math.ceil((session.deadline - Date.now()) / 1000));
-    const clock = get("clock");
-    if (clock) {
-      clock.textContent = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
-      clock.classList.toggle("urgent", remaining < 60);
-    }
-    if (remaining === 0 && !busy) { clearInterval(countdown); finishSession(); return; }
-    clearInterval(countdown);
-    countdown = setInterval(tick, remaining <= 60 ? 250 : 1000);
-  };
-  countdown = setInterval(tick, 1000);
-  tick();
-}
-
-function questionOptions(q, chosen, reveal) {
-  return q.o.map((text, i) => {
-    const selected = i === chosen;
-    const correct = reveal && gradable(q) && i === q.c;
-    const wrong = reveal && gradable(q) && selected && !correct;
-    const status = correct ? "Respuesta correcta" : wrong ? "Tu respuesta" : selected && reveal ? "Tu elección" : "";
-    return `<button type="button" class="option ${correct ? "correct" : wrong ? "wrong" : selected ? "selected" : ""}"
-      data-choice="${i}" aria-pressed="${selected}" ${reveal ? "disabled" : ""}>
-      <span class="letter">${letter(i)}</span><span>${readingInline(text)}${status ? `<small class="option-status">${status}</small>` : ""}</span></button>`;
-  }).join("");
-}
-
-function whyNot(q, chosen) {
-  if (!Array.isArray(q.w) || !gradable(q)) return "";
-  const rows = q.o.map((text, i) => q.w[i] ? `<li class="${i === chosen ? "chosen" : ""}"><span class="letter">${letter(i)}</span>
-    <div><strong>${readingInline(text)}</strong>${i === chosen ? '<small class="option-status">Tu respuesta</small>' : ""}
-    <p>${readingInline(q.w[i])}</p></div></li>` : "").join("");
-  return rows ? `<div class="answer-why-not"><h3>Por qué las otras no</h3><ul>${rows}</ul></div>` : "";
-}
-
-function correctedQuestion(q, chosen) {
-  const rule = gradable(q) ? q.c : chosen;
-  const caption = q.keyState === "propuesta" ? "Respuesta propuesta" : gradable(q) ? "Respuesta correcta" : "Tu respuesta";
-  const missed = Number.isInteger(chosen) && chosen !== rule;
-  const state = missed ? "incorrect" : chosen === rule ? "accepted" : "";
-  const long = q.e.trim().length > 315 || q.e.split("\n").length > 5;
-  const preview = long ? shortContext(q.e, 315) : q.e;
-  return `<h1 class="question-title">${questionPrompt(preview)}</h1>
-    ${long ? `<details class="question-extra">
-      <summary>Leer enunciado completo</summary><p>${questionPrompt(q.e)}</p></details>` : ""}
-    ${Number.isInteger(rule) ? `<div class="corrected-option ${state}">
-      <p><small>${caption}</small><strong><span class="answer-letter">${letter(rule)}.</span> ${readingInline(q.o[rule])}</strong></p>
-      ${missed ? `<p class="chosen-answer"><small>Marcaste ${letter(chosen)}</small> ${readingInline(shortContext(q.o[chosen], 110))}</p>` :
-        !Number.isInteger(chosen) ? '<p class="chosen-answer">La dejaste en blanco.</p>' : ""}
-    </div>` : ""}
-    `;
-}
-
-function questionPdfAction(q, beforeAnswer = false) {
-  // Sin PDFs en esta edición (pdfBase null) nunca se promete un PDF: ni el
-  // lector ni un pack «sin descargar» que jamás contendría el documento.
-  if (!directory.pdfBase) return "";
-  const topic = questionPdfTopic(q);
-  if (!pdfAvailable(topic)) {
-    const pack = topic && directory.downloads?.find(item => item.id === `tema-${topic.id}`);
-    return pack?.pdfs?.length ? `<button type="button" class="button quiet" data-pack-go="${esc(pack.id)}">PDF sin descargar</button>` : "";
-  }
-  const section = sectionForQuestion(q, topic);
-  const label = beforeAnswer ? "Consultar apuntes" : "PDF";
-  const page = section ? `p. ${section.page}` : "";
-  return `<button type="button" class="button quiet answer-pdf" id="answer-pdf" aria-controls="question-pdf"
-    aria-keyshortcuts="P" title="${esc(beforeAnswer ? topic.title : section?.label || section?.heading || topic.title)}">${page ? `${label} · ${page}` : label}</button>`;
-}
-
-function questionCode(q, open = false) {
-  return q.code ? `<details class="question-extra" ${open ? "open" : ""}><summary>Código del ejercicio</summary>
-    <pre class="reading-code" tabindex="0"><code>${esc(q.code)}</code></pre></details>` : "";
-}
-
-function answerBody(q, choice, compact = false, context) {
-  if (!gradable(q)) return '<section><h2>Plantilla pendiente</h2></section>';
-  const labels = { definitiva: "Plantilla oficial", oficial: "Plantilla oficial",
-    cotejada_fuente: "Plantilla oficial", fuente: "Plantilla oficial",
-    provisional: "Plantilla provisional",
-    propuesta: "Respuesta orientativa", oficial_sin_etiqueta: "Respuesta orientativa",
-    "sin verificar": "Respuesta orientativa", practica: "Respuesta orientativa",
-    ampliacion: "Respuesta orientativa" };
-  const editorial = q.exam && (directory.exams ?? []).some(exam => exam.id === q.exam && exam.keyOrigin === "editorial");
-  const proof = q.collectionAuthor === "haddouche" || editorial ? "Respuesta orientativa" :
-    labels[q.keyState] ?? labels[q.keyStatus] ?? labels[q.proof] ?? "Respuesta orientativa";
-  const { main: explanation, rest } = explanationBlocks(q.x, compact);
-  const topic = questionPdfTopic(q);
-  const section = sectionForQuestion(q, topic);
-  const reason = explanation || section?.reason;
-  const topicId = topic?.id || q.t;
-  const glossary = definitions([q.e, q.o[q.c], q.o[choice], q.x, section?.reason, section?.contrast, section?.lesson, ...q.o, q.context, context]
-    .filter(Boolean).join(" "), topicId);
-  const [term, , meaning] = definitions(q.o[q.c], topicId).find(([term, name, meaning]) =>
-    /^[A-Z][A-Z0-9-]{1,10}$/.test(term) && !searchKey(reason || "").includes(searchKey(name)) && meaning.length <= 205) ?? [];
-  const motivoElegido = gradable(q) && Number.isInteger(choice) && choice !== q.c && q.w?.[choice]
-    ? `<div class="answer-chosen-reason"><p><strong>Por qué ${letter(choice)} no es correcta:</strong> ${readingInline(q.w[choice])}</p></div>` : "";
-  return `<section><h2 id="feedback-title" tabindex="-1">Explicación</h2>
-    ${reason ? `<div class="answer-reading answer-key-idea">${readingText(reason)}</div>` :
-      `<p>${q.collectionAuthor ? (directory.pdfBase ? "Consulta Temario PDF para repasar este concepto." : "Consulta el apartado del tema en Temas para repasar este concepto.") : "Explicación pendiente."}</p>`}
-    ${term ? `<p class="answer-term"><strong>${esc(term)}</strong> ${esc(meaning)}</p>` : ""}
-    ${motivoElegido}
+      </div>`,!1);const j=c("progress-program");j&&(j.value=d,j.onchange=()=>{et(j.value),ta()});const x=f.flatMap(h=>[h.id.split("-")[0],h.studyTopic?.split("-")[0]]),S=[...new Set(x.filter(h=>v.blocks.some(q=>q.id===h)))],k=f.every(h=>[h.id.split("-")[0],h.studyTopic?.split("-")[0]].some(q=>v.blocks.some(F=>F.id===q)));C&&de(S.length&&k?S:void 0).then(h=>{if(J!=="progress")return;const q=h?.filter(ft)??[],F=new Set(Ze(q,h,_).map(De)).size,U=new Set(q.map(De)).size,y=c("progress-pending");y&&(y.textContent=`${G.format(F)} de ${G.format(U)}`)}).catch(()=>{const h=c("progress-pending");h&&(h.textContent="sin conexión")});const T=async()=>{try{const h=await R.exportProgress(),q=JSON.stringify(h),F=`testario-progreso-${Ue.format(new Date)}.json`;try{const P=new File([q],F,{type:"application/json"});if(navigator.canShare?.({files:[P]})){await navigator.share({files:[P],title:"Copia de seguridad de Testario"});try{localStorage.setItem(ea,String(Date.now()))}catch{}c("backup-nudge")?.remove();return}}catch(P){if(P?.name==="AbortError")return}const U=URL.createObjectURL(new Blob([q],{type:"application/json"})),y=document.createElement("a");y.href=U,y.download=F,y.click(),setTimeout(()=>URL.revokeObjectURL(U),1e3);try{localStorage.setItem(ea,String(Date.now()))}catch{}c("backup-nudge")?.remove()}catch(h){B(h.message)}};c("export").onclick=T,c("backup-now")&&(c("backup-now").onclick=T),c("backup-later")&&(c("backup-later").onclick=()=>{try{localStorage.setItem(La,String(Date.now()))}catch{}c("backup-nudge")?.remove()}),c("import").onclick=()=>c("import-file").click(),c("import-file").onchange=async h=>{const q=h.target.files[0];if(!q)return;let F;try{F=JSON.parse(await q.text())}catch{h.target.value="",B("El archivo está dañado o incompleto; no se ha cambiado nada.");return}try{await R.importProgress(F),await xt(),J==="progress"&&await ta(),B("Progreso importado.")}catch(U){B(U.message)}finally{h.target.value=""}}}catch(e){B(e.message)}}async function xt(){_=new Map((await R.allCards()).map(e=>[e.id,e]))}const Ba=e=>X.get(`tema-${e.id}`)??v.downloads?.find(a=>a.id===`tema-${e.id}`);let Re=null,aa=null;function Ra(){return Re?Promise.resolve(Re):(aa??=import("./estudio-tema-vista.mjs").then(({createGuidedView:e})=>(Re=e({main:Q,directory:()=>v,render:a=>ne("guided",a),loadPack:async a=>{try{await qe(["downloads","glossary","exams","pdfTopics"])}catch{}const t=`tema-${a.id}`,s=Ie()||je.complete,r=X.get(t),n=s?v.downloads?.find(i=>i.id===t)??r:Ba(a);if(!n)throw Error("Descarga este tema para estudiarlo sin conexión.");try{return await se(n.file)}catch(i){if(!s)throw i;const o=(await se("indice.json",!1)).downloads?.find(u=>u.id===t);if(o&&o.file!==n.file)return se(o.file);throw i}},packAvailable:a=>!!(Ba(a)&&(Ie()||je.complete||X.has(`tema-${a.id}`))),esc:m,inline:ue,reading:re,questionPrompt:$t,questionOptions:oa,whyNot:za,questionCode:na,questionSource:Ka,figureMarkup:Ta,openPdf:Te,pdfAvailable:nt,notify:B,refreshCards:xt,summaryOf:Os,getProgram:Me,setProgram:et,practiceTopic:a=>it(a,!1,10),goView:W}),Re)).finally(()=>{aa=null}),aa)}const sa=(...e)=>qe(["pdfTopics"]).catch(()=>{}).then(()=>Ra()).then(a=>a.open(...e)).catch(a=>B(a.message)),Na={home:Ve,guided:()=>Re.catalog(),study:xa,exam:Ot,agenda:Ts,review:js,cases:Ls,library:Us,priorities:Hs,progress:ta,downloads:so};async function W(e){if(M?.mode==="exam")return Fa(e);const a=++Z;M=null,K=null,Oe(null);const t=ws[e];if(t?.length){const r=setTimeout(()=>{a===Z&&ne(e,'<p role="status" class="of-home">Cargando…</p>')},150);try{await qe(t)}catch{}finally{clearTimeout(r)}if(a!==Z)return}if(e==="guided"&&!Re){const r=setTimeout(()=>{a===Z&&ne("guided",'<p role="status" class="of-home">Cargando temas.</p>')},150);try{await Ra()}catch{}finally{clearTimeout(r)}if(a!==Z)return}Me();const s=J==="guided"?document.querySelector("#guided-program")?.value:"";Xe=e==="study"&&(J==="home"||J==="guided")?Ms(s||pe.program):"",Na[e]()}async function _s(){const e=M;!e||te||e.mode==="review"&&Number.isInteger(e.answers[e.index])&&!e.ratings[e.index]&&ae(e.questions[e.index])&&(await ia(e.answers[e.index]===e.questions[e.index].c?R.Rating.Good:R.Rating.Again,!1),M!==e)||(He(e),W("home"))}async function Fa(e){if(!te){te=!0;try{me=await R.storeExam({...M,paused:!0}),clearInterval(ke),M=null,W(e),B("Simulacro guardado. El tiempo sigue corriendo.")}catch(a){B(a.message)}finally{te=!1}}}async function Oa(){if(!te){te=!0;try{M=await R.storeExam({...me,paused:!1}),me=null,we()}catch(e){B(e.message)}finally{te=!1}M?.mode==="exam"&&Ne()}}async function $e(e,a){if(e==="exam"&&me){W("home"),B("Continúa el simulacro guardado desde Inicio.");return}const t=++Z,s=J,r=s==="results"?Ct:Na[s];try{ne(s,'<p role="status">Preparando preguntas…</p>');try{await qe(["glossary","exams","downloads","pdfTopics"])}catch{}const n=await a();if(Z!==t)return;if(!n.rows.length){r(),B(n.newOnly?"Has respondido todas las preguntas de esta selección. Tienes los repasos en Repaso.":"No hay preguntas disponibles para esta selección.");return}let i={mode:e,title:n.title,questions:n.rows,index:0,answers:{},ratings:{},continuous:!!n.continuous,completed:0,context:n.context,guide:n.guide,caseId:n.caseId,caseReturn:n.caseReturn,compact:!!n.compact,recall:!!n.recall,recallShown:!1,mix:!!n.mix,correctionReplay:!!n.correctionReplay,newOnly:!!n.newOnly,rememberIds:!!n.rememberIds,topicPractice:n.topicPractice,packId:n.pack?.id,packFile:n.pack?.file,material:n.material,packShort:n.short,packRetry:n.retry,denom:n.denom,timed:!!n.timed,deadline:n.deadline,id:globalThis.crypto?.randomUUID?.()??`exam-${Date.now()}-${Math.random()}`};if(e==="exam"){if(i.deadline=Date.now()+n.duration*6e4,i=await R.storeExam(i,!0),Z!==t){M=i,we(),Ne();return}}else i.timed&&!i.deadline&&(i.deadline=Date.now()+(Number(n.minutes)||45)*6e4,He(i));M=i,we(),(e==="exam"||i.timed)&&Ne()}catch(n){if(Z!==t)return;r(),B(n.message)}}function Ne(){clearInterval(ke);const e=()=>{if(!M||M.mode!=="exam"&&!M.timed){clearInterval(ke);return}const a=Math.max(0,Math.ceil((M.deadline-Date.now())/1e3)),t=c("clock");if(t&&(t.textContent=`${Math.floor(a/60)}:${String(a%60).padStart(2,"0")}`,t.classList.toggle("urgent",a<60)),a===0&&!te){clearInterval(ke),Qe();return}clearInterval(ke),ke=setInterval(e,a<=60?250:1e3)};ke=setInterval(e,1e3),e()}function oa(e,a,t){return e.o.map((s,r)=>{const n=r===a,i=t&&ae(e)&&r===e.c,o=t&&ae(e)&&n&&!i,u=i?"Respuesta correcta":o?"Tu respuesta":n&&t?"Tu elección":"";return`<button type="button" class="option ${i?"correct":o?"wrong":n?"selected":""}"
+      data-choice="${r}" aria-pressed="${n}" ${t?"disabled":""}>
+      <span class="letter">${tt(r)}</span><span>${ue(s)}${u?`<small class="option-status">${u}</small>`:""}</span></button>`}).join("")}function za(e,a){if(!Array.isArray(e.w)||!ae(e))return"";const t=e.o.map((s,r)=>e.w[r]?`<li class="${r===a?"chosen":""}"><span class="letter">${tt(r)}</span>
+    <div><strong>${ue(s)}</strong>${r===a?'<small class="option-status">Tu respuesta</small>':""}
+    <p>${ue(e.w[r])}</p></div></li>`:"").join("");return t?`<div class="answer-why-not"><h3>Por qué las otras no</h3><ul>${t}</ul></div>`:""}function Ha(e,a){const t=ae(e)?e.c:a,s=e.keyState==="propuesta"?"Respuesta propuesta":ae(e)?"Respuesta correcta":"Tu respuesta",r=Number.isInteger(a)&&a!==t,n=r?"incorrect":a===t?"accepted":"",i=e.e.trim().length>315||e.e.split(`
+`).length>5,o=i?wt(e.e,315):e.e;return`<h1 class="question-title">${$t(o)}</h1>
+    ${i?`<details class="question-extra">
+      <summary>Leer enunciado completo</summary><p>${$t(e.e)}</p></details>`:""}
+    ${Number.isInteger(t)?`<div class="corrected-option ${n}">
+      <p><small>${s}</small><strong><span class="answer-letter">${tt(t)}.</span> ${ue(e.o[t])}</strong></p>
+      ${r?`<p class="chosen-answer"><small>Marcaste ${tt(a)}</small> ${ue(wt(e.o[a],110))}</p>`:Number.isInteger(a)?"":'<p class="chosen-answer">La dejaste en blanco.</p>'}
+    </div>`:""}
+    `}function St(e,a=!1){if(!v.pdfBase)return"";const t=be(e);if(!nt(t)){const i=t&&v.downloads?.find(o=>o.id===`tema-${t.id}`);return i?.pdfs?.length?`<button type="button" class="button quiet" data-pack-go="${m(i.id)}">PDF sin descargar</button>`:""}const s=_e(e,t),r=a?"Consultar apuntes":"PDF",n=s?`p. ${s.page}`:"";return`<button type="button" class="button quiet answer-pdf" id="answer-pdf" aria-controls="question-pdf"
+    aria-keyshortcuts="P" title="${m(a?t.title:s?.label||s?.heading||t.title)}">${n?`${r} · ${n}`:r}</button>`}function na(e,a=!1){return e.code?`<details class="question-extra" ${a?"open":""}><summary>Código del ejercicio</summary>
+    <pre class="reading-code" tabindex="0"><code>${m(e.code)}</code></pre></details>`:""}function Va(e,a,t=!1,s){if(!ae(e))return"<section><h2>Plantilla pendiente</h2></section>";const r={definitiva:"Plantilla oficial",oficial:"Plantilla oficial",cotejada_fuente:"Plantilla oficial",fuente:"Plantilla oficial",provisional:"Plantilla provisional",propuesta:"Respuesta orientativa",oficial_sin_etiqueta:"Respuesta orientativa","sin verificar":"Respuesta orientativa",practica:"Respuesta orientativa",ampliacion:"Respuesta orientativa"},n=e.exam&&(v.exams??[]).some(E=>E.id===e.exam&&E.keyOrigin==="editorial"),i=e.collectionAuthor==="haddouche"||n?"Respuesta orientativa":r[e.keyState]??r[e.keyStatus]??r[e.proof]??"Respuesta orientativa",{main:o,rest:u}=ts(e.x,t),d=be(e),p=_e(e,d),f=o||p?.reason,g=d?.id||e.t,l=Se([e.e,e.o[e.c],e.o[a],e.x,p?.reason,p?.contrast,p?.lesson,...e.o,e.context,s].filter(Boolean).join(" "),g),[b,,$]=Se(e.o[e.c],g).find(([E,C,w])=>/^[A-Z][A-Z0-9-]{1,10}$/.test(E)&&!ye(f||"").includes(ye(C))&&w.length<=205)??[],I=ae(e)&&Number.isInteger(a)&&a!==e.c&&e.w?.[a]?`<div class="answer-chosen-reason"><p><strong>Por qué ${tt(a)} no es correcta:</strong> ${ue(e.w[a])}</p></div>`:"";return`<section><h2 id="feedback-title" tabindex="-1">Explicación</h2>
+    ${f?`<div class="answer-reading answer-key-idea">${re(f)}</div>`:`<p>${e.collectionAuthor?v.pdfBase?"Consulta Temario PDF para repasar este concepto.":"Consulta el apartado del tema en Temas para repasar este concepto.":"Explicación pendiente."}</p>`}
+    ${b?`<p class="answer-term"><strong>${m(b)}</strong> ${m($)}</p>`:""}
+    ${I}
     <div class="answer-links">
     <details class="answer-detail-group" name="correction-detail"><summary>Detalle de la corrección</summary>
-      ${whyNot(q, choice)}
-      <h3>Opciones</h3><div class="options">${questionOptions(q, choice, true)}</div>
-    ${rest || section?.lesson || section?.contrast || section?.example ? `<h3>Profundizar</h3>
-      ${section?.contrast ? `<p>${readingInline(section.contrast)}</p>` : ""}
-      ${section?.example ? `<p><strong>Ejemplo.</strong> ${readingInline(section.example)}</p>` : ""}
-      ${rest ? `<div class="answer-reading">${readingText(rest)}</div>` : ""}
-      ${section?.flow?.length ? `<ol class="learning-flow">${section.flow.map(([label, detail]) =>
-        `<li><strong>${esc(label)}</strong><span>${esc(detail)}</span></li>`).join("")}</ol>` : ""}
-      ${section?.lesson ? `<div class="answer-reading">${readingText(section.lesson)}</div>` : ""}` : ""}
-    ${glossaryDetails(glossary, "answer-more")}
+      ${za(e,a)}
+      <h3>Opciones</h3><div class="options">${oa(e,a,!0)}</div>
+    ${u||p?.lesson||p?.contrast||p?.example?`<h3>Profundizar</h3>
+      ${p?.contrast?`<p>${ue(p.contrast)}</p>`:""}
+      ${p?.example?`<p><strong>Ejemplo.</strong> ${ue(p.example)}</p>`:""}
+      ${u?`<div class="answer-reading">${re(u)}</div>`:""}
+      ${p?.flow?.length?`<ol class="learning-flow">${p.flow.map(([E,C])=>`<li><strong>${m(E)}</strong><span>${m(C)}</span></li>`).join("")}</ol>`:""}
+      ${p?.lesson?`<div class="answer-reading">${re(p.lesson)}</div>`:""}`:""}
+    ${Ke(l,"answer-more")}
       <h3>Fuentes</h3>
-      <p class="muted">${esc(proof)}</p>
-      ${questionSource(q)}
-      ${collectionQuestionLinks(q)}
-      ${external(section?.reference?.url, section?.reference?.label || "Referencia")}
-      ${q.keyUrl !== section?.reference?.url ? external(q.keyUrl, editorial ? "Referencia de las respuestas" : "Plantilla") : ""}
-      ${q.reference !== section?.reference?.url ? external(q.reference, "Referencia de la explicación") : ""}
+      <p class="muted">${m(i)}</p>
+      ${Ka(e)}
+      ${Fs(e)}
+      ${ie(p?.reference?.url,p?.reference?.label||"Referencia")}
+      ${e.keyUrl!==p?.reference?.url?ie(e.keyUrl,n?"Referencia de las respuestas":"Plantilla"):""}
+      ${e.reference!==p?.reference?.url?ie(e.reference,"Referencia de la explicación"):""}
     </details></div></section>
-    ${q.theory && !topic && !compact ? '<section id="theory" hidden></section>' : ""}`;
-}
+    ${e.theory&&!d&&!t?'<section id="theory" hidden></section>':""}`}async function Ua(e){const a=c("theory");if(!(!a||!e.theory))try{const t=(M??K)?.material,s=t?.theoryFile??v.theoryFile,r=t?.theory?.[e.theory]??(s?(await se(s))[e.theory]:void 0);if(!a.isConnected)return;if(!r)return a.remove();const n=(Array.isArray(r.outline)?r.outline:[]).filter(i=>typeof i=="string").slice(0,3);a.innerHTML=`<details><summary>Temario web · ${m(r.title)}</summary>
+      ${r.focus||r.summary?`<p>${m(wt(r.focus||r.summary))}</p>`:""}
+      ${n.length?`<ul>${n.map(i=>`<li>${m(wt(i,135))}</li>`).join("")}</ul>`:""}
+      <div class="actions">${L("Leer por apartados","read-theory")}</div></details>`,a.hidden=!1,c("read-theory").onclick=()=>Jt(r)}catch{a.isConnected&&a.replaceChildren()}}function Ga(e,a){const t=_.get(e.id),s=be(e);return`<div class="question-meta"><span>${m(s?.label||mt[e.b]||"Supuesto práctico")}</span>
+    ${a?`<details class="mark-menu"><summary>Marcar${t?.doubt||t?.errata?" · con aviso":""}</summary><div class="marking">
+      <button type="button" class="quiet ${t?.doubt?"marked":""}" id="doubt" aria-label="Marcar como duda" aria-pressed="${!!t?.doubt}">Duda</button>
+      <button type="button" class="quiet ${t?.errata?"marked":""}" id="report" aria-label="Marcar como errata" aria-pressed="${!!t?.errata}">Errata</button></div></details>`:""}</div>`}function _a(e,a,t,s="",r=!1){return`<div class="session-head${r?" case-session-head":""}"><strong title="${m(e)}">${m(e)}</strong>
+    <span class="session-position">${a} / ${t}${s}</span></div>`}function Ka(e){if(!e.f)return"";const a=/^https?:\/\//i.test(e.f),t=a?`${cs(e.f)||"Fuente"} ↗`:e.f,s=a?` title="${m(e.f)}"`:"";return e.sourceUrl?.startsWith("https://")?`<a class="source" href="${m(e.sourceUrl)}"${s} target="_blank" rel="noopener" aria-label="Fuente del enunciado · ${m(e.f)} (abre en otra pestaña)">Fuente del enunciado · ${m(t)}</a>`:`<small class="source">Fuente · <span${s}>${m(t)}</span></small>`}function Qa(e){async function a(t,s,r){s.disabled=!0;try{const n=await R.flag(e,t);_.set(e.id,n),s.classList.toggle("marked",n[t]),s.setAttribute("aria-pressed",n[t]);const i=s.closest(".mark-menu");i&&(i.querySelector("summary").textContent=n.doubt||n.errata?"Marcar · con aviso":"Marcar");const o=c("mark-label");o&&(o.textContent=n.doubt||n.errata?"Marcar · con aviso":"Marcar"),B(n[t]?`${r} guardada.`:`${r} retirada.`)}catch(n){B(n.message)}finally{s.disabled=!1}}c("doubt")&&(c("doubt").onclick=t=>a("doubt",t.currentTarget,"Duda")),c("report")&&(c("report").onclick=t=>a("errata",t.currentTarget,"Errata"))}function Wa({title:e,message:a,confirmLabel:t="Aceptar",cancelLabel:s="Cancelar"}){return new Promise(r=>{const n=document.createElement("dialog");n.className="topic-practice-dialog",n.setAttribute("aria-labelledby","confirm-title"),n.setAttribute("aria-describedby","confirm-message"),n.innerHTML=`<form method="dialog"><h2 id="confirm-title">${m(e)}</h2>
+      <p id="confirm-message">${m(a)}</p>
+      <div class="actions"><button class="button primary" value="confirm">${m(t)}</button>
+      <button class="button quiet" value="cancel" autofocus>${m(s)}</button></div></form>`,document.body.append(n),n.addEventListener("close",()=>{const i=n.returnValue==="confirm";n.remove(),r(i)},{once:!0}),n.addEventListener("click",i=>{i.target===n&&n.close("cancel")}),n.showModal(),n.querySelector('[value="cancel"]')?.focus()})}function we(e=!0,a=!1){const t=M;Oe(t.mode==="exam"?"examen":"practica"),He(t);const s=t.questions[t.index],r=t.answers[t.index],n=Number.isInteger(r),i=t.mode==="exam",o=!i&&n,u=t.mode==="review",d=t.ratings[t.index],p=t.index+1===t.questions.length,f=Object.keys(t.answers).length,g=t.recall&&!t.recallShown&&!n,l=!t.context&&Kt(s.context),b=!o&&!l&&matchMedia("(min-width: 760px)").matches,$=!i&&t.mode==="cases"&&[t.context,s.context===t.context?"":s.context].filter(Boolean).join(`
 
-async function attachTheory(q) {
-  const target = get("theory");
-  if (!target || !q.theory) return;
-  try {
-    const material = (session ?? result)?.material;
-    const theoryFile = material?.theoryFile ?? directory.theoryFile;
-    const entry = material?.theory?.[q.theory] ?? (theoryFile ? (await json(theoryFile))[q.theory] : undefined);
-    if (!target.isConnected) return;
-    if (!entry) return target.remove();
-    const hints = (Array.isArray(entry.outline) ? entry.outline : []).filter(x => typeof x === "string").slice(0, 3);
-    target.innerHTML = `<details><summary>Temario web · ${esc(entry.title)}</summary>
-      ${entry.focus || entry.summary ? `<p>${esc(shortContext(entry.focus || entry.summary))}</p>` : ""}
-      ${hints.length ? `<ul>${hints.map(item => `<li>${esc(shortContext(item, 135))}</li>`).join("")}</ul>` : ""}
-      <div class="actions">${button("Leer por apartados", "read-theory")}</div></details>`;
-    target.hidden = false;
-    get("read-theory").onclick = () => openReader(entry);
-  } catch {
-    if (target.isConnected) target.replaceChildren();
-  }
-}
-
-function questionMeta(q, allowMarks) {
-  const card = cards.get(q.id);
-  const topic = questionPdfTopic(q);
-  return `<div class="question-meta"><span>${esc(topic?.label || blockNames[q.b] || "Supuesto práctico")}</span>
-    ${allowMarks ? `<details class="mark-menu"><summary>Marcar${card?.doubt || card?.errata ? " · con aviso" : ""}</summary><div class="marking">
-      <button type="button" class="quiet ${card?.doubt ? "marked" : ""}" id="doubt" aria-label="Marcar como duda" aria-pressed="${Boolean(card?.doubt)}">Duda</button>
-      <button type="button" class="quiet ${card?.errata ? "marked" : ""}" id="report" aria-label="Marcar como errata" aria-pressed="${Boolean(card?.errata)}">Errata</button></div></details>` : ""}</div>`;
-}
-
-function questionPosition(title, current, total, trailing = "", wrapTitle = false) {
-  return `<div class="session-head${wrapTitle ? " case-session-head" : ""}"><strong title="${esc(title)}">${esc(title)}</strong>
-    <span class="session-position">${current} / ${total}${trailing}</span></div>`;
-}
-
-function questionSource(q) {
-  if (!q.f) return "";
-  
-  // legible («BOE ↗») y la dirección completa queda en title.
-  const esUrl = /^https?:\/\//i.test(q.f);
-  const etiqueta = esUrl ? `${dominioFuente(q.f) || "Fuente"} ↗` : q.f;
-  const titulo = esUrl ? ` title="${esc(q.f)}"` : "";
-  return q.sourceUrl?.startsWith("https://")
-    ? `<a class="source" href="${esc(q.sourceUrl)}"${titulo} target="_blank" rel="noopener" aria-label="Fuente del enunciado · ${esc(q.f)} (abre en otra pestaña)">Fuente del enunciado · ${esc(etiqueta)}</a>`
-    : `<small class="source">Fuente · <span${titulo}>${esc(etiqueta)}</span></small>`;
-}
-
-function bindMarkers(q) {
-  async function toggle(field, btn, label) {
-    btn.disabled = true;
-    try {
-      const card = await progress.flag(q, field);
-      cards.set(q.id, card);
-      btn.classList.toggle("marked", card[field]);
-      btn.setAttribute("aria-pressed", card[field]);
-      const markMenu = btn.closest(".mark-menu");
-      if (markMenu) markMenu.querySelector("summary").textContent = card.doubt || card.errata ? "Marcar · con aviso" : "Marcar";
-      const markLabel = get("mark-label");
-      if (markLabel) markLabel.textContent = card.doubt || card.errata ? "Marcar · con aviso" : "Marcar";
-      notify(card[field] ? `${label} guardada.` : `${label} retirada.`);
-    } catch (error) { notify(error.message); }
-    finally { btn.disabled = false; }
-  }
-  if (get("doubt")) get("doubt").onclick = e => toggle("doubt", e.currentTarget, "Duda");
-  if (get("report")) get("report").onclick = e => toggle("errata", e.currentTarget, "Errata");
-}
-
-function askConfirm({ title, message, confirmLabel = "Aceptar", cancelLabel = "Cancelar" }) {
-  return new Promise(resolve => {
-    const dialog = document.createElement("dialog");
-    dialog.className = "topic-practice-dialog";
-    dialog.setAttribute("aria-labelledby", "confirm-title");
-    dialog.setAttribute("aria-describedby", "confirm-message");
-    dialog.innerHTML = `<form method="dialog"><h2 id="confirm-title">${esc(title)}</h2>
-      <p id="confirm-message">${esc(message)}</p>
-      <div class="actions"><button class="button primary" value="confirm">${esc(confirmLabel)}</button>
-      <button class="button quiet" value="cancel" autofocus>${esc(cancelLabel)}</button></div></form>`;
-    document.body.append(dialog);
-    dialog.addEventListener("close", () => {
-      const ok = dialog.returnValue === "confirm";
-      dialog.remove();
-      resolve(ok);
-    }, { once: true });
-    dialog.addEventListener("click", event => {
-      if (event.target === dialog) dialog.close("cancel");
-    });
-    dialog.showModal();
-    dialog.querySelector('[value="cancel"]')?.focus();
-  });
-}
-
-function renderSession(focus = true, afterAnswer = false) {
-  const s = session;
-  setSesion(s.mode === "exam" ? "examen" : "practica");
-  savePractice(s);
-  const q = s.questions[s.index];
-  const chosen = s.answers[s.index];
-  const answered = Number.isInteger(chosen);
-  const exam = s.mode === "exam";
-  const reveal = !exam && answered;
-  const review = s.mode === "review";
-  const rated = s.ratings[s.index];
-  const last = s.index + 1 === s.questions.length;
-  const answeredCount = Object.keys(s.answers).length;
-  const hideChoices = s.recall && !s.recallShown && !answered;
-  const inlineFigure = !s.context && figureOnly(q.context);
-  const abrirContexto = !reveal && !inlineFigure && matchMedia("(min-width: 760px)").matches;
-  const caseText = !exam && s.mode === "cases" && [s.context, q.context === s.context ? "" : q.context].filter(Boolean).join("\n\n");
-  const aidQuestion = reveal ? q : { ...q, o: undefined, c: undefined };
-  const aidTopic = exam ? undefined : questionPdfTopic(q);
-  const section = reveal && !s.context && !q.context && !s.compact && sectionForQuestion(q, questionPdfTopic(q));
-  const title = section?.label || section?.heading || s.title;
-  const timed = exam || Boolean(s.timed);
-  const position = s.continuous
-    ? `<div class="session-head"><strong>${esc(title)}</strong><span class="session-position">${number.format(s.completed + answeredCount)} respondidas</span></div>`
-    : questionPosition(title, s.index + 1, s.questions.length,
-        timed ? ' · <span id="clock" class="elapsed" role="timer" aria-label="Tiempo restante"></span>' : "",
-        s.mode === "cases");
-  const markCard = cards.get(q.id);
-  const aidLabel = s.guide ? "Cómo plantear el supuesto" : "Qué repasar antes de responder";
-  const hasAid = !exam && !reveal && Boolean(s.guide || aidTopic);
-  const questionMore = !exam && !reveal ? `<details class="session-more question-more" id="question-more">
+`),I=o?s:{...s,o:void 0,c:void 0},E=i?void 0:be(s),C=o&&!t.context&&!s.context&&!t.compact&&_e(s,be(s)),w=C?.label||C?.heading||t.title,A=i||!!t.timed,j=t.continuous?`<div class="session-head"><strong>${m(w)}</strong><span class="session-position">${G.format(t.completed+f)} respondidas</span></div>`:_a(w,t.index+1,t.questions.length,A?' · <span id="clock" class="elapsed" role="timer" aria-label="Tiempo restante"></span>':"",t.mode==="cases"),x=_.get(s.id),S=t.guide?"Cómo plantear el supuesto":"Qué repasar antes de responder",k=!i&&!o&&!!(t.guide||E),T=!i&&!o?`<details class="session-more question-more" id="question-more">
       <summary aria-label="Más acciones de la pregunta"><span aria-hidden="true">⋯</span><span class="sr-only">Más acciones de la pregunta</span></summary>
       <div class="session-more-list">
-        <span class="session-more-label" id="mark-label">Marcar${markCard?.doubt || markCard?.errata ? " · con aviso" : ""}</span>
+        <span class="session-more-label" id="mark-label">Marcar${x?.doubt||x?.errata?" · con aviso":""}</span>
         <div class="marking session-more-marking">
-          <button type="button" class="button quiet ${markCard?.doubt ? "marked" : ""}" id="doubt" aria-label="Marcar como duda" aria-pressed="${Boolean(markCard?.doubt)}">Duda</button>
-          <button type="button" class="button quiet ${markCard?.errata ? "marked" : ""}" id="report" aria-label="Marcar como errata" aria-pressed="${Boolean(markCard?.errata)}">Errata</button>
+          <button type="button" class="button quiet ${x?.doubt?"marked":""}" id="doubt" aria-label="Marcar como duda" aria-pressed="${!!x?.doubt}">Duda</button>
+          <button type="button" class="button quiet ${x?.errata?"marked":""}" id="report" aria-label="Marcar como errata" aria-pressed="${!!x?.errata}">Errata</button>
         </div>
-        ${hasAid ? `<button type="button" class="button" id="repasar-question">${aidLabel}</button>` : ""}
-        ${questionPdfAction(aidQuestion, true)}
-        ${button("Saltar", "skip-question", "secondary")}
+        ${k?`<button type="button" class="button" id="repasar-question">${S}</button>`:""}
+        ${St(I,!0)}
+        ${L("Saltar","skip-question","secondary")}
       </div>
-    </details>` : "";
-  const examMore = exam ? `<details class="session-more exam-more" id="exam-more">
+    </details>`:"",h=i?`<details class="session-more exam-more" id="exam-more">
       <summary>Más acciones</summary>
       <div class="session-more-list">
-        ${answered ? button("Dejar en blanco", "clear") : ""}
-        ${!last ? button("Entregar", "submit-exam") : ""}
-        ${button("Salir sin entregar", "exit-exam", "quiet")}
+        ${n?L("Dejar en blanco","clear"):""}
+        ${p?"":L("Entregar","submit-exam")}
+        ${L("Salir sin entregar","exit-exam","quiet")}
       </div>
-    </details>` : "";
-  const examPrimary = exam ? (last ? button("Entregar", "submit-exam", "primary") :
-    `<button type="button" class="button primary" id="next">Siguiente</button>`) : "";
-  const salirEstudio = s.mode === "cases" ? button("Salir del supuesto", "exit-case", "quiet")
-    : `<button type="button" class="session-exit" id="exit-session">Salir</button>`;
-  const correctionMore = !exam && reveal ? `<details class="session-more correction-more" id="correction-more">
+    </details>`:"",q=i?p?L("Entregar","submit-exam","primary"):'<button type="button" class="button primary" id="next">Siguiente</button>':"",F=t.mode==="cases"?L("Salir del supuesto","exit-case","quiet"):'<button type="button" class="session-exit" id="exit-session">Salir</button>',U=!i&&o?`<details class="session-more correction-more" id="correction-more">
       <summary aria-label="Más acciones de la corrección"><span aria-hidden="true">⋯</span><span class="sr-only">Más acciones de la corrección</span></summary>
       <div class="session-more-list">
-        ${s.index ? salirEstudio : ""}
-        ${s.continuous ? button("Cerrar práctica", "end-practice", "quiet") : ""}
-        ${s.mode === "study" && !s.newOnly && !s.correctionReplay && q.t && q.x ? button("Pregunta similar", "variant-next", "quiet") : ""}
-        ${button("Copiar incidencia", "copy-incident", "quiet")}
-        ${caseContextAction(s, q)}
+        ${t.index?F:""}
+        ${t.continuous?L("Cerrar práctica","end-practice","quiet"):""}
+        ${t.mode==="study"&&!t.newOnly&&!t.correctionReplay&&s.t&&s.x?L("Pregunta similar","variant-next","quiet"):""}
+        ${L("Copiar incidencia","copy-incident","quiet")}
+        ${Qt(t,s)}
       </div>
-    </details>` : "";
-  setQuestionMain("session", `
-    ${position}
-    ${s.questions.length > 1 ? `<progress class="session-track" aria-label="Preguntas respondidas"
-      max="${s.questions.length}" value="${answeredCount}"></progress>` : ""}
-    ${!exam && s.questions.length > 1 ? studyNavigation(s, answeredCount) : ""}
-    ${caseText ? `<details class="context study-aid" id="case-inline" ${s.caseExpanded ? "open" : ""}><summary>Enunciado del supuesto</summary>
-      <div class="reading">${readingText(caseText)}</div></details>` : ""}
-    ${!caseText && !s.context && q.context && !(inlineFigure && reveal) ? `<details class="panel context question-context${inlineFigure ? " question-figure" : ""}" ${abrirContexto ? "open" : ""}>
-      <summary>${inlineFigure ? "Figura del enunciado" : "Contexto"}</summary><div class="reading">${readingText(q.context)}</div></details>` : ""}
-    <div class="session-grid ${s.compact ? "compact-session" : ""} ${!exam ? "pr-session" : ""}">
+    </details>`:"";if(Yt("session",`
+    ${j}
+    ${t.questions.length>1?`<progress class="session-track" aria-label="Preguntas respondidas"
+      max="${t.questions.length}" value="${f}"></progress>`:""}
+    ${!i&&t.questions.length>1?Qs(t,f):""}
+    ${$?`<details class="context study-aid" id="case-inline" ${t.caseExpanded?"open":""}><summary>Enunciado del supuesto</summary>
+      <div class="reading">${re($)}</div></details>`:""}
+    ${!$&&!t.context&&s.context&&!(l&&o)?`<details class="panel context question-context${l?" question-figure":""}" ${b?"open":""}>
+      <summary>${l?"Figura del enunciado":"Contexto"}</summary><div class="reading">${re(s.context)}</div></details>`:""}
+    <div class="session-grid ${t.compact?"compact-session":""} ${i?"":"pr-session"}">
       <article class="question-panel">
-        ${questionMeta(q, !exam && reveal)}
-        ${reveal ? correctedQuestion(q, chosen) + questionCode(q) : `<h1 class="question-title">${questionPrompt(q.e)}</h1>
-          ${questionCode(q, true)}
-          ${hideChoices ? `<div class="recall-prompt"><p>Intenta decir la respuesta y su motivo.</p>
-            ${button("Mostrar opciones", "show-choices", "primary")} <small><kbd>Espacio</kbd></small></div>`
-            : `<div class="options">${questionOptions(q, chosen, false)}</div>`}`}
+        ${Ga(s,!i&&o)}
+        ${o?Ha(s,r)+na(s):`<h1 class="question-title">${$t(s.e)}</h1>
+          ${na(s,!0)}
+          ${g?`<div class="recall-prompt"><p>Intenta decir la respuesta y su motivo.</p>
+            ${L("Mostrar opciones","show-choices","primary")} <small><kbd>Espacio</kbd></small></div>`:`<div class="options">${oa(s,r,!1)}</div>`}`}
       </article>
-      ${!exam && !reveal && (s.guide || aidTopic) ? `<details class="study-aid" id="study-aid" hidden><summary>${s.guide ? "Cómo plantear el supuesto" : "Qué repasar antes de responder"}</summary>
-        ${s.guide ? caseGuide(s.guide) : `<p>${esc(aidTopic.scope || aidTopic.title)}</p>`}
-        ${glossaryDetails(definitions(q.e, aidTopic?.id || q.t), "study-terms", "Términos de la pregunta")}</details>` : ""}
-      <aside class="insight" aria-label="${exam ? "Navegación del simulacro" : "Explicación"}" ${!exam && !reveal ? "hidden" : ""}>
-        ${exam ? examNavigation(s, answeredCount) : reveal ? answerBody(q, chosen, s.compact, s.context) : ""}
-        ${review && reveal && gradable(q) ? `<section><h3>¿Cuánto te costó?</h3><div class="actions" id="ratings">
-          ${[["Repetir", progress.Rating.Again], ["Difícil", progress.Rating.Hard], ["Bien", progress.Rating.Good], ["Fácil", progress.Rating.Easy]]
-            .filter(([, grade]) => chosen === q.c || grade === progress.Rating.Again)
-            .map(([label, grade]) => `<button type="button" class="button ${rated === grade ? "primary" : ""}" data-rating="${grade}" ${rated ? "disabled" : ""}>${label}</button>`).join("")}</div></section>` : ""}
+      ${!i&&!o&&(t.guide||E)?`<details class="study-aid" id="study-aid" hidden><summary>${t.guide?"Cómo plantear el supuesto":"Qué repasar antes de responder"}</summary>
+        ${t.guide?_t(t.guide):`<p>${m(E.scope||E.title)}</p>`}
+        ${Ke(Se(s.e,E?.id||s.t),"study-terms","Términos de la pregunta")}</details>`:""}
+      <aside class="insight" aria-label="${i?"Navegación del simulacro":"Explicación"}" ${!i&&!o?"hidden":""}>
+        ${i?Ks(t,f):o?Va(s,r,t.compact,t.context):""}
+        ${u&&o&&ae(s)?`<section><h3>¿Cuánto te costó?</h3><div class="actions" id="ratings">
+          ${[["Repetir",R.Rating.Again],["Difícil",R.Rating.Hard],["Bien",R.Rating.Good],["Fácil",R.Rating.Easy]].filter(([,y])=>r===s.c||y===R.Rating.Again).map(([y,P])=>`<button type="button" class="button ${d===P?"primary":""}" data-rating="${P}" ${d?"disabled":""}>${y}</button>`).join("")}</div></section>`:""}
       </aside>
     </div>
-    <div class="session-actions${!exam && reveal ? " session-actions-compact" : ""}">
-      <span class="muted session-hints">${hideChoices ? "<kbd>Espacio</kbd> opciones" : !exam && reveal ? "<kbd>Intro</kbd> avanzar · <kbd>←</kbd> <kbd>→</kbd> preguntas · <kbd>H</kbd> hoja" :
-        `<kbd>1</kbd>-<kbd>${q.o.length}</kbd> opciones ${!exam ? "· <kbd>M</kbd> duda" : ""}`}</span>
-      ${exam ? `${examMore}${s.index ? button("Anterior", "previous") : ""}${examPrimary}` : reveal ? `
-        ${s.index ? button("‹ Anterior", "previous") : salirEstudio}
-        ${correctionMore}
-        ${questionPdfAction(aidQuestion, false)}
-        <button type="button" class="button primary" id="next">${last && !s.continuous ? "Terminar" : "Siguiente"}</button>` : `
-        ${s.mode !== "cases" && !s.continuous ? `<button type="button" class="session-exit" id="exit-session">Salir</button>` : ""}
-        ${s.mode === "cases" ? button("Salir del supuesto", "exit-case", "quiet") : ""}
-        ${s.continuous ? button("Cerrar práctica", "end-practice") : ""}
-        ${s.index ? button("‹ Anterior", "previous") : ""}
-        ${caseContextAction(s, q)}
-        ${questionMore}`}
-    </div>`, focus);
-  bindCaseContext(s, q);
-  if (timed) startClock();
-  if (exam) {
-    const seconds = Math.max(0, Math.ceil((s.deadline - Date.now()) / 1000));
-    const clock = get("clock");
-    if (clock) clock.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-    const submitExam = async () => {
-      const blank = s.questions.length - Object.keys(s.answers).length;
-      if (!blank || await askConfirm({ title: "Entregar simulacro",
-        message: `Quedan ${blank} preguntas en blanco. ¿Entregar el simulacro?`,
-        confirmLabel: "Entregar", cancelLabel: "Cancelar" })) {
-        if (session === s) finishSession();
-      }
-    };
-    if (get("submit-exam")) get("submit-exam").onclick = submitExam;
-    if (get("submit-exam-sheet")) get("submit-exam-sheet").onclick = submitExam;
-    get("exit-exam").onclick = () => leaveExam("home");
-  } else {
-    const sheet = get("study-sheet");
-    if (sheet) sheet.ontoggle = () => { s.sheetOpen = sheet.open; if (sheet.open) requestAnimationFrame(fitExamSheet); };
-    if (sheet?.open) requestAnimationFrame(fitExamSheet);
-    if (get("exit-session")) get("exit-session").onclick = exitSession;
-    if (get("repasar-question")) get("repasar-question").onclick = () => {
-      const aid = get("study-aid");
-      const menu = get("question-more");
-      if (menu) menu.open = false;
-      if (!aid) return;
-      aid.hidden = false;
-      aid.open = true;
-      aid.scrollIntoView({ block: "nearest" });
-      aid.querySelector("summary")?.focus({ preventScroll: true });
-    };
-    bindMarkers(q);
-    if (reveal) {
-      attachTheory(q);
-      revealCorrectionDetails();
-    }
-    if (get("exit-case")) get("exit-case").onclick = () => {
-      if (busy) return;
-      savePractice(s);
-      go(s.caseReturn || (s.packId ? "downloads" : "cases"));
-      notify("Supuesto guardado. Puedes continuar donde lo dejaste.");
-    };
-    bindQuestionPdf(aidQuestion, (s.pdfPinned && (!s.newOnly || reveal || s.consulted?.[s.index])) ||
-      afterAnswer && !s.newOnly && !s.compact && !s.pdfClosed && (!s.packId || chosen !== q.c));
-  }
-  main.querySelectorAll("[data-index]").forEach(btn => { btn.onclick = () => move(Number(btn.dataset.index)); });
-  main.querySelectorAll("[data-sheet-filter]").forEach(btn => {
-    btn.onclick = () => { s.sheetFilter = btn.dataset.sheetFilter; applyStudySheetFilter(s); };
-  });
-  main.querySelectorAll("[data-choice]").forEach(btn => { btn.onclick = () => choose(Number(btn.dataset.choice)); });
-  main.querySelectorAll("[data-rating]").forEach(btn => { btn.onclick = () => rate(Number(btn.dataset.rating)); });
-  if (get("clear")) get("clear").onclick = () => choose(null);
-  if (get("previous")) get("previous").onclick = () => move(s.index - 1);
-  if (get("next")) get("next").onclick = () => move(s.index + 1, { skipAnswered: true });
-  if (get("show-choices")) get("show-choices").onclick = () => {
-    s.recallShown = true;
-    renderSession(false);
-    main.querySelector("[data-choice]")?.focus();
-  };
-  if (get("copy-incident")) get("copy-incident").onclick = () => incidentDialog(q);
-  if (get("skip-question")) get("skip-question").onclick = () => move(s.index + 1, { skipAnswered: true });
-  if (get("variant-next")) get("variant-next").onclick = async () => {
-    const index = s.index;
-    const trigger = get("variant-next");
-    trigger.disabled = true;
-    try {
-      const pool = s.packId ? s.questions : await questions(undefined, q.t ? [q.t] : undefined);
-      if (session !== s || s.index !== index) return;
-      const used = s.questions.slice(0, index + 1);
-      const [next] = variants(pool, [q], used, 1);
-      if (!next) {
-        notify("No queda otra pregunta explicada de este tema.");
-        return;
-      }
-      const key = next.studyKey || next.id;
-      const position = s.questions.findIndex((item, i) => i > index && (item.studyKey || item.id) === key);
-      if (position >= 0) s.questions.splice(position, 1);
-      s.questions.splice(index + 1, 0, next);
-      await move(index + 1);
-    } catch (error) { notify(error.message); }
-    finally { trigger.disabled = false; }
-  };
-  if (get("end-practice")) get("end-practice").onclick = () => {
-    if (busy) return;
-    const visited = s.index + Number(answered);
-    if (!visited) {
-      clearSavedPractice(s);
-      go("study");
-      return;
-    }
-    s.questions = s.questions.slice(0, visited);
-    finishSession();
-  };
-}
-
- 
-function fitExamSheet() {
-  const sheet = get("exam-sheet") ?? get("study-sheet");
-  const grid = sheet?.querySelector(".number-grid");
-  if (!sheet?.open || !grid) return;
-  const cells = [...grid.querySelectorAll("button")].filter(cell => !cell.hidden);
-  const active = cells.find(cell => cell.getAttribute("aria-current") === "true") ?? cells[0];
-  if (!cells.length || !active) return;
-  const styles = getComputedStyle(grid);
-  const gap = parseFloat(styles.rowGap) || 8;
-  const padTop = parseFloat(styles.paddingTop) || 0;
-  const padBottom = parseFloat(styles.paddingBottom) || 0;
-  const cellHeight = cells[0].offsetHeight;
-  if (!cellHeight) return;
-  const rows = new Set(cells.map(cell => cell.offsetTop)).size;
-  
-  // El tope sube de 0,36 a 0,48 del alto de ventana para que quepan todas;
-  // si aun así sobran filas, el envoltorio muestra un degradado discreto de
-  // «hay más» arriba/abajo (clases has-more-*, en estudio-extras.css).
-  const cap = Math.floor(innerHeight * 0.48);
-  const fitting = Math.max(1, Math.floor((cap - padTop - padBottom + gap) / (cellHeight + gap)));
-  const shown = Math.min(rows, fitting);
-  grid.style.height = `${padTop + padBottom + shown * cellHeight + (shown - 1) * gap}px`;
-  const gridRect = grid.getBoundingClientRect();
-  const activeRect = active.getBoundingClientRect();
-  const outline = 5;
-  if (activeRect.top < gridRect.top + padTop + outline) {
-    grid.scrollTop += activeRect.top - (gridRect.top + padTop + outline);
-  } else if (activeRect.bottom > gridRect.bottom - padBottom - outline) {
-    grid.scrollTop += activeRect.bottom - (gridRect.bottom - padBottom - outline);
-  }
-  const wrap = grid.parentElement;
-  const pistasMas = () => {
-    if (!wrap?.classList?.contains("number-grid-wrap")) return;
-    wrap.classList.toggle("has-more-below", grid.scrollTop + grid.clientHeight < grid.scrollHeight - 4);
-    wrap.classList.toggle("has-more-above", grid.scrollTop > 4);
-  };
-  grid.onscroll = pistasMas;
-  pistasMas();
-}
-
-function examNavigation(s, answeredCount) {
-  return `<details class="exam-sheet" id="exam-sheet" ${s.sheetOpen ? "open" : ""}>
-    <summary>Hoja de respuestas · ${answeredCount} respondidas · ${s.questions.length - answeredCount} en blanco</summary>
+    <div class="session-actions${!i&&o?" session-actions-compact":""}">
+      <span class="muted session-hints">${g?"<kbd>Espacio</kbd> opciones":!i&&o?"<kbd>Intro</kbd> avanzar · <kbd>←</kbd> <kbd>→</kbd> preguntas · <kbd>H</kbd> hoja":`<kbd>1</kbd>-<kbd>${s.o.length}</kbd> opciones ${i?"":"· <kbd>M</kbd> duda"}`}</span>
+      ${i?`${h}${t.index?L("Anterior","previous"):""}${q}`:o?`
+        ${t.index?L("‹ Anterior","previous"):F}
+        ${U}
+        ${St(I,!1)}
+        <button type="button" class="button primary" id="next">${p&&!t.continuous?"Terminar":"Siguiente"}</button>`:`
+        ${t.mode!=="cases"&&!t.continuous?'<button type="button" class="session-exit" id="exit-session">Salir</button>':""}
+        ${t.mode==="cases"?L("Salir del supuesto","exit-case","quiet"):""}
+        ${t.continuous?L("Cerrar práctica","end-practice"):""}
+        ${t.index?L("‹ Anterior","previous"):""}
+        ${Qt(t,s)}
+        ${T}`}
+    </div>`,e),Ia(t,s),A&&Ne(),i){const y=Math.max(0,Math.ceil((t.deadline-Date.now())/1e3)),P=c("clock");P&&(P.textContent=`${Math.floor(y/60)}:${String(y%60).padStart(2,"0")}`);const z=async()=>{const O=t.questions.length-Object.keys(t.answers).length;(!O||await Wa({title:"Entregar simulacro",message:`Quedan ${O} preguntas en blanco. ¿Entregar el simulacro?`,confirmLabel:"Entregar",cancelLabel:"Cancelar"}))&&M===t&&Qe()};c("submit-exam")&&(c("submit-exam").onclick=z),c("submit-exam-sheet")&&(c("submit-exam-sheet").onclick=z),c("exit-exam").onclick=()=>Fa("home")}else{const y=c("study-sheet");y&&(y.ontoggle=()=>{t.sheetOpen=y.open,y.open&&requestAnimationFrame(rt)}),y?.open&&requestAnimationFrame(rt),c("exit-session")&&(c("exit-session").onclick=_s),c("repasar-question")&&(c("repasar-question").onclick=()=>{const P=c("study-aid"),z=c("question-more");z&&(z.open=!1),P&&(P.hidden=!1,P.open=!0,P.scrollIntoView({block:"nearest"}),P.querySelector("summary")?.focus({preventScroll:!0}))}),Qa(s),o&&(Ua(s),Aa()),c("exit-case")&&(c("exit-case").onclick=()=>{te||(He(t),W(t.caseReturn||(t.packId?"downloads":"cases")),B("Supuesto guardado. Puedes continuar donde lo dejaste."))}),kt(I,t.pdfPinned&&(!t.newOnly||o||t.consulted?.[t.index])||a&&!t.newOnly&&!t.compact&&!t.pdfClosed&&(!t.packId||r!==s.c))}Q.querySelectorAll("[data-index]").forEach(y=>{y.onclick=()=>ct(Number(y.dataset.index))}),Q.querySelectorAll("[data-sheet-filter]").forEach(y=>{y.onclick=()=>{t.sheetFilter=y.dataset.sheetFilter,Ws(t)}}),Q.querySelectorAll("[data-choice]").forEach(y=>{y.onclick=()=>Ja(Number(y.dataset.choice))}),Q.querySelectorAll("[data-rating]").forEach(y=>{y.onclick=()=>ia(Number(y.dataset.rating))}),c("clear")&&(c("clear").onclick=()=>Ja(null)),c("previous")&&(c("previous").onclick=()=>ct(t.index-1)),c("next")&&(c("next").onclick=()=>ct(t.index+1,{skipAnswered:!0})),c("show-choices")&&(c("show-choices").onclick=()=>{t.recallShown=!0,we(!1),Q.querySelector("[data-choice]")?.focus()}),c("copy-incident")&&(c("copy-incident").onclick=()=>Ya(s)),c("skip-question")&&(c("skip-question").onclick=()=>ct(t.index+1,{skipAnswered:!0})),c("variant-next")&&(c("variant-next").onclick=async()=>{const y=t.index,P=c("variant-next");P.disabled=!0;try{const z=t.packId?t.questions:await de(void 0,s.t?[s.t]:void 0);if(M!==t||t.index!==y)return;const O=t.questions.slice(0,y+1),[V]=ss(z,[s],O,1);if(!V){B("No queda otra pregunta explicada de este tema.");return}const H=V.studyKey||V.id,oe=t.questions.findIndex((he,N)=>N>y&&(he.studyKey||he.id)===H);oe>=0&&t.questions.splice(oe,1),t.questions.splice(y+1,0,V),await ct(y+1)}catch(z){B(z.message)}finally{P.disabled=!1}}),c("end-practice")&&(c("end-practice").onclick=()=>{if(te)return;const y=t.index+Number(n);if(!y){yt(t),W("study");return}t.questions=t.questions.slice(0,y),Qe()})}function rt(){const e=c("exam-sheet")??c("study-sheet"),a=e?.querySelector(".number-grid");if(!e?.open||!a)return;const t=[...a.querySelectorAll("button")].filter(C=>!C.hidden),s=t.find(C=>C.getAttribute("aria-current")==="true")??t[0];if(!t.length||!s)return;const r=getComputedStyle(a),n=parseFloat(r.rowGap)||8,i=parseFloat(r.paddingTop)||0,o=parseFloat(r.paddingBottom)||0,u=t[0].offsetHeight;if(!u)return;const d=new Set(t.map(C=>C.offsetTop)).size,p=Math.floor(innerHeight*.48),f=Math.max(1,Math.floor((p-i-o+n)/(u+n))),g=Math.min(d,f);a.style.height=`${i+o+g*u+(g-1)*n}px`;const l=a.getBoundingClientRect(),b=s.getBoundingClientRect(),$=5;b.top<l.top+i+$?a.scrollTop+=b.top-(l.top+i+$):b.bottom>l.bottom-o-$&&(a.scrollTop+=b.bottom-(l.bottom-o-$));const I=a.parentElement,E=()=>{I?.classList?.contains("number-grid-wrap")&&(I.classList.toggle("has-more-below",a.scrollTop+a.clientHeight<a.scrollHeight-4),I.classList.toggle("has-more-above",a.scrollTop>4))};a.onscroll=E,E()}function Ks(e,a){return`<details class="exam-sheet" id="exam-sheet" ${e.sheetOpen?"open":""}>
+    <summary>Hoja de respuestas · ${a} respondidas · ${e.questions.length-a} en blanco</summary>
     <div class="number-grid-wrap">
     <div class="number-grid" aria-label="Ir a la pregunta">
-      ${s.questions.map((_, i) => `<button type="button" data-index="${i}" aria-label="Pregunta ${i + 1}${Number.isInteger(s.answers[i]) ? ", respondida" : ", en blanco"}"
-        data-answered="${Number.isInteger(s.answers[i])}" ${i === s.index ? 'aria-current="true"' : ""}>${i + 1}</button>`).join("")}
+      ${e.questions.map((t,s)=>`<button type="button" data-index="${s}" aria-label="Pregunta ${s+1}${Number.isInteger(e.answers[s])?", respondida":", en blanco"}"
+        data-answered="${Number.isInteger(e.answers[s])}" ${s===e.index?'aria-current="true"':""}>${s+1}</button>`).join("")}
     </div>
     </div>
-    <div class="exam-sheet-actions">${button("Entregar simulacro", "submit-exam-sheet", "primary")}</div>
-  </details>`;
-}
-
-// Hoja de respuestas de practica: mismo navegador numerado que el simulacro
-// y, al corregir cada pregunta, marca acierto/fallo en la casilla.
-function studyNavigation(s, answeredCount) {
-  const state = i => {
-    if (!Number.isInteger(s.answers[i])) return "blank";
-    const q = s.questions[i];
-    return gradable(q) ? (s.answers[i] === q.c ? "ok" : "bad") : "done";
-  };
-  const states = s.questions.map((_, i) => state(i));
-  const ok = states.filter(st => st === "ok").length;
-  const bad = states.filter(st => st === "bad").length;
-  const blank = s.questions.length - ok - bad - states.filter(st => st === "done").length;
-  const filtro = s.sheetFilter || "all";
-  const visible = st => filtro === "all" || (filtro === "bad" && st === "bad") || (filtro === "blank" && st === "blank");
-  const icon = { ok: " ✓", bad: " ✗" };
-  return `<details class="exam-sheet study-sheet" id="study-sheet" ${s.sheetOpen ? "open" : ""}>
-    <summary>Hoja de respuestas · ✓ ${ok} aciertos · ✗ ${bad} fallos · ${blank} en blanco</summary>
+    <div class="exam-sheet-actions">${L("Entregar simulacro","submit-exam-sheet","primary")}</div>
+  </details>`}function Qs(e,a){const t=p=>{if(!Number.isInteger(e.answers[p]))return"blank";const f=e.questions[p];return ae(f)?e.answers[p]===f.c?"ok":"bad":"done"},s=e.questions.map((p,f)=>t(f)),r=s.filter(p=>p==="ok").length,n=s.filter(p=>p==="bad").length,i=e.questions.length-r-n-s.filter(p=>p==="done").length,o=e.sheetFilter||"all",u=p=>o==="all"||o==="bad"&&p==="bad"||o==="blank"&&p==="blank",d={ok:" ✓",bad:" ✗"};return`<details class="exam-sheet study-sheet" id="study-sheet" ${e.sheetOpen?"open":""}>
+    <summary>Hoja de respuestas · ✓ ${r} aciertos · ✗ ${n} fallos · ${i} en blanco</summary>
     <div class="sheet-filters" role="group" aria-label="Filtrar preguntas de la hoja">
-      ${[["all", "Todas"], ["bad", "Falladas"], ["blank", "En blanco"]].map(([id, label]) =>
-        `<button type="button" data-sheet-filter="${id}" aria-pressed="${String(filtro === id)}">${label}</button>`).join("")}
+      ${[["all","Todas"],["bad","Falladas"],["blank","En blanco"]].map(([p,f])=>`<button type="button" data-sheet-filter="${p}" aria-pressed="${String(o===p)}">${f}</button>`).join("")}
     </div>
     <div class="number-grid-wrap">
     <div class="number-grid" aria-label="Ir a la pregunta">
-      ${s.questions.map((_, i) => {
-        const st = states[i];
-        const q = s.questions[i];
-        const doubt = Boolean(cards.get(q.id)?.doubt);
-        const extra = icon[st] ? `<span aria-hidden="true">${icon[st]}</span>` : "";
-        const label = st === "ok" ? ", correcta" : st === "bad" ? ", incorrecta" : st === "blank" ? ", en blanco" : ", respondida";
-        return `<button type="button" data-index="${i}" data-state="${st}" data-doubt="${String(doubt)}"
-          aria-label="Pregunta ${i + 1}${label}${doubt ? ", marcada como duda" : ""}"
-          data-answered="${st !== "blank"}" ${visible(st) ? "" : "hidden"} ${i === s.index ? 'aria-current="true"' : ""}>${i + 1}${extra}</button>`;
-      }).join("")}
+      ${e.questions.map((p,f)=>{const g=s[f],l=e.questions[f],b=!!_.get(l.id)?.doubt,$=d[g]?`<span aria-hidden="true">${d[g]}</span>`:"",I=g==="ok"?", correcta":g==="bad"?", incorrecta":g==="blank"?", en blanco":", respondida";return`<button type="button" data-index="${f}" data-state="${g}" data-doubt="${String(b)}"
+          aria-label="Pregunta ${f+1}${I}${b?", marcada como duda":""}"
+          data-answered="${g!=="blank"}" ${u(g)?"":"hidden"} ${f===e.index?'aria-current="true"':""}>${f+1}${$}</button>`}).join("")}
     </div>
     </div>
-  </details>`;
-}
-
-function applyStudySheetFilter(s) {
-  const sheet = get("study-sheet");
-  if (!sheet) return;
-  const filtro = s.sheetFilter || "all";
-  sheet.querySelectorAll("[data-sheet-filter]").forEach(btn =>
-    btn.setAttribute("aria-pressed", String(btn.dataset.sheetFilter === filtro)));
-  sheet.querySelectorAll(".number-grid button").forEach(cell => {
-    const st = cell.dataset.state;
-    cell.hidden = !(filtro === "all" || (filtro === "bad" && st === "bad") || (filtro === "blank" && st === "blank"));
-  });
-  fitExamSheet();
-}
-
-async function choose(choice) {
-  if (!session || busy) return;
-  const s = session;
-  const exam = s.mode === "exam";
-  if (exam && Date.now() >= s.deadline) return finishSession();
-  if (!exam && Number.isInteger(s.answers[s.index])) return;
-  busy = true;
-  try {
-    const answers = { ...s.answers };
-    if (choice === null) delete answers[s.index];
-    else answers[s.index] = choice;
-    if (exam) s.revision = (await progress.storeExam({ ...s, answers })).revision;
-    else {
-      const q = s.questions[s.index];
-      if (gradable(q) && s.mode !== "review" && !s.correctionReplay) {
-        const correct = choice === q.c;
-        const assisted = Boolean(s.consulted?.[s.index]) || !get("question-pdf")?.hidden;
-        cards.set(q.id, await progress.answer(q, correct, correct ? progress.Rating.Good : progress.Rating.Again, false, assisted));
-      }
-    }
-    s.answers = answers;
-    if (session === s) {
-      renderSession(false, !exam);
-      const feedback = get("feedback-title");
-      if (!exam && feedback) {
-        feedback.focus({ preventScroll: true });
-        if (feedback.getBoundingClientRect().bottom > innerHeight * .75) feedback.scrollIntoView({ block: "center" });
-      }
-    }
-  } catch (error) { notify(error.message); }
-  finally { busy = false; }
-}
-
-async function rate(grade, repaint = true) {
-  const s = session;
-  const q = s.questions[s.index];
-  const i = s.index;
-  if (busy || s.ratings[i] || !gradable(q)) return false;
-  busy = true;
-  try {
-    cards.set(q.id, await progress.answer(q, s.answers[i] === q.c, grade, true));
-    s.ratings[i] = grade;
-    if (repaint && session === s) renderSession(false);
-    return true;
-  } catch (error) {
-    notify(error.message);
-    return false;
-  } finally { busy = false; }
-}
-
-async function move(index, { skipAnswered = false } = {}) {
-  if (!session || busy) return;
-  const s = session;
-  if (s.mode === "exam" && Date.now() >= s.deadline) return finishSession();
-  if (s.mode === "review" && Number.isInteger(s.answers[s.index]) && !s.ratings[s.index]) {
-    const ok = s.answers[s.index] === s.questions[s.index].c;
-    if (!await rate(ok ? progress.Rating.Good : progress.Rating.Again, false)) return;
-  }
-  if (session !== s) return;
-  if (skipAnswered && s.caseId && index > s.index) {
-    while (index < s.questions.length && Number.isInteger(s.answers[index])) index++;
-  }
-  if (index >= s.questions.length) {
-    if (!s.continuous) return finishSession();
-    s.completed += Object.keys(s.answers).length;
-    const previous = s.questions.at(-1);
-    s.questions = s.mix ? mixTopics(shuffle(s.questions), s.questions.length) : shuffle(s.questions);
-    if (s.questions.length > 1 && s.questions[0].id === previous.id) s.questions.push(s.questions.shift());
-    s.answers = {};
-    s.consulted = {};
-    index = 0;
-  }
-  busy = true;
-  try {
-    if (s.mode === "exam") s.revision = (await progress.storeExam({ ...s, index })).revision;
-    s.index = index;
-    s.recallShown = false;
-    clearQuestionPdf(s);
-    renderSession();
-    window.scrollTo(0, 0);
-  } catch (error) { notify(error.message); }
-  finally { busy = false; }
-}
-
-async function finishSession() {
-  if (!session || busy) return;
-  const s = session;
-  busy = true;
-  let correct = 0, wrong = 0, blank = 0;
-  s.questions.forEach((q, i) => {
-    if (!gradable(q)) return;
-    const response = s.answers[i];
-    if (!Number.isInteger(response)) blank++;
-    else if (response === q.c) correct++;
-    else wrong++;
-  });
-  const summary = { id: s.id, title: s.title, date: Date.now(), correct, wrong, blank,
-    denom: s.denom, score: correct - (s.denom ? wrong / s.denom : 0) };
-  try {
-    if (s.mode === "exam") {
-      await progress.finishExam(s, summary);
-      clearInterval(countdown);
-      await refreshCards();
-    }
-    if (s.timed) clearInterval(countdown);
-    if (s.caseId && !s.packRetry && correct + wrong > 0 && !blank) await progress.completeCase(s.caseId);
-    result = { ...s, summary };
-    if (s.caseId && !s.packRetry && blank) {
-      savePractice({ ...s, index: s.questions.findIndex((q, i) => gradable(q) && !Number.isInteger(s.answers[i])) });
-    } else clearSavedPractice(s);
-    session = null;
-    showResult();
-    window.scrollTo(0, 0);
-  } catch (error) {
-    if (s.mode === "exam" && Date.now() >= s.deadline) clearInterval(countdown);
-    notify(error.message);
-  }
-  finally { busy = false; }
-}
-
-function resultGroups(result) {
-  const groups = new Map();
-  if (!result?.questions) return [];
-  result.questions.forEach((q, i) => {
-    if (!gradable(q)) return;
-    const topic = (q.pdfTopic && pdfTopicFor(q.pdfTopic)) || pdfTopicFor(q.t) || pdfTopicFor(q.theory);
-    const key = topic?.id || q.t || q.b || "otros";
-    const label = topic ? `${topic.label} · ${topic.title}` : (blockNames?.[q.b] || q.t || "Otros");
-    if (!groups.has(key)) groups.set(key, { key, label, total: 0, ok: 0, topic });
-    const group = groups.get(key);
-    group.total++;
-    if (result.answers[i] === q.c) group.ok++;
-  });
-  return [...groups.values()].filter(group => group.total)
-    .sort((a, b) => (a.ok / a.total) - (b.ok / b.total) || b.total - a.total);
-}
-
-function resultSheet(result) {
-  if (result.questions.length < 2) return "";
-  const state = i => {
-    if (!Number.isInteger(result.answers[i])) return "blank";
-    const q = result.questions[i];
-    return gradable(q) ? (result.answers[i] === q.c ? "ok" : "bad") : "done";
-  };
-  const states = result.questions.map((_, i) => state(i));
-  const ok = states.filter(st => st === "ok").length;
-  const bad = states.filter(st => st === "bad").length;
-  const blank = states.filter(st => st === "blank").length;
-  const icon = { ok: " ✓", bad: " ✗" };
-  return `<details class="exam-sheet result-sheet">
-    <summary>Hoja de resultados · ✓ ${ok} aciertos · ✗ ${bad} fallos · ${blank} en blanco</summary>
+  </details>`}function Ws(e){const a=c("study-sheet");if(!a)return;const t=e.sheetFilter||"all";a.querySelectorAll("[data-sheet-filter]").forEach(s=>s.setAttribute("aria-pressed",String(s.dataset.sheetFilter===t))),a.querySelectorAll(".number-grid button").forEach(s=>{const r=s.dataset.state;s.hidden=!(t==="all"||t==="bad"&&r==="bad"||t==="blank"&&r==="blank")}),rt()}async function Ja(e){if(!M||te)return;const a=M,t=a.mode==="exam";if(t&&Date.now()>=a.deadline)return Qe();if(!(!t&&Number.isInteger(a.answers[a.index]))){te=!0;try{const s={...a.answers};if(e===null?delete s[a.index]:s[a.index]=e,t)a.revision=(await R.storeExam({...a,answers:s})).revision;else{const r=a.questions[a.index];if(ae(r)&&a.mode!=="review"&&!a.correctionReplay){const n=e===r.c,i=!!a.consulted?.[a.index]||!c("question-pdf")?.hidden;_.set(r.id,await R.answer(r,n,n?R.Rating.Good:R.Rating.Again,!1,i))}}if(a.answers=s,M===a){we(!1,!t);const r=c("feedback-title");!t&&r&&(r.focus({preventScroll:!0}),r.getBoundingClientRect().bottom>innerHeight*.75&&r.scrollIntoView({block:"center"}))}}catch(s){B(s.message)}finally{te=!1}}}async function ia(e,a=!0){const t=M,s=t.questions[t.index],r=t.index;if(te||t.ratings[r]||!ae(s))return!1;te=!0;try{return _.set(s.id,await R.answer(s,t.answers[r]===s.c,e,!0)),t.ratings[r]=e,a&&M===t&&we(!1),!0}catch(n){return B(n.message),!1}finally{te=!1}}async function ct(e,{skipAnswered:a=!1}={}){if(!M||te)return;const t=M;if(t.mode==="exam"&&Date.now()>=t.deadline)return Qe();if(t.mode==="review"&&Number.isInteger(t.answers[t.index])&&!t.ratings[t.index]){const s=t.answers[t.index]===t.questions[t.index].c;if(!await ia(s?R.Rating.Good:R.Rating.Again,!1))return}if(M===t){if(a&&t.caseId&&e>t.index)for(;e<t.questions.length&&Number.isInteger(t.answers[e]);)e++;if(e>=t.questions.length){if(!t.continuous)return Qe();t.completed+=Object.keys(t.answers).length;const s=t.questions.at(-1);t.questions=t.mix?qt(Bt(t.questions),t.questions.length):Bt(t.questions),t.questions.length>1&&t.questions[0].id===s.id&&t.questions.push(t.questions.shift()),t.answers={},t.consulted={},e=0}te=!0;try{t.mode==="exam"&&(t.revision=(await R.storeExam({...t,index:e})).revision),t.index=e,t.recallShown=!1,Xt(t),we(),window.scrollTo(0,0)}catch(s){B(s.message)}finally{te=!1}}}async function Qe(){if(!M||te)return;const e=M;te=!0;let a=0,t=0,s=0;e.questions.forEach((n,i)=>{if(!ae(n))return;const o=e.answers[i];Number.isInteger(o)?o===n.c?a++:t++:s++});const r={id:e.id,title:e.title,date:Date.now(),correct:a,wrong:t,blank:s,denom:e.denom,score:a-(e.denom?t/e.denom:0)};try{e.mode==="exam"&&(await R.finishExam(e,r),clearInterval(ke),await xt()),e.timed&&clearInterval(ke),e.caseId&&!e.packRetry&&a+t>0&&!s&&await R.completeCase(e.caseId),K={...e,summary:r},e.caseId&&!e.packRetry&&s?He({...e,index:e.questions.findIndex((n,i)=>ae(n)&&!Number.isInteger(e.answers[i]))}):yt(e),M=null,Ct(),window.scrollTo(0,0)}catch(n){e.mode==="exam"&&Date.now()>=e.deadline&&clearInterval(ke),B(n.message)}finally{te=!1}}function Js(e){const a=new Map;return e?.questions?(e.questions.forEach((t,s)=>{if(!ae(t))return;const r=t.pdfTopic&&ee(t.pdfTopic)||ee(t.t)||ee(t.theory),n=r?.id||t.t||t.b||"otros",i=r?`${r.label} · ${r.title}`:mt?.[t.b]||t.t||"Otros";a.has(n)||a.set(n,{key:n,label:i,total:0,ok:0,topic:r});const o=a.get(n);o.total++,e.answers[s]===t.c&&o.ok++}),[...a.values()].filter(t=>t.total).sort((t,s)=>t.ok/t.total-s.ok/s.total||s.total-t.total)):[]}function Zs(e){if(e.questions.length<2)return"";const a=o=>{if(!Number.isInteger(e.answers[o]))return"blank";const u=e.questions[o];return ae(u)?e.answers[o]===u.c?"ok":"bad":"done"},t=e.questions.map((o,u)=>a(u)),s=t.filter(o=>o==="ok").length,r=t.filter(o=>o==="bad").length,n=t.filter(o=>o==="blank").length,i={ok:" ✓",bad:" ✗"};return`<details class="exam-sheet result-sheet">
+    <summary>Hoja de resultados · ✓ ${s} aciertos · ✗ ${r} fallos · ${n} en blanco</summary>
     <div class="number-grid-wrap"><div class="number-grid" aria-label="Ir a una pregunta del resultado">
-      ${states.map((st, i) => {
-        const extra = icon[st] ? `<span aria-hidden="true">${icon[st]}</span>` : "";
-        const label = st === "ok" ? ", correcta" : st === "bad" ? ", incorrecta" : st === "blank" ? ", en blanco" : ", respondida";
-        return `<button type="button" data-result-index="${i}" data-state="${st}" aria-label="Pregunta ${i + 1}${label}"
-          data-answered="${st !== "blank"}">${i + 1}${extra}</button>`;
-      }).join("")}
+      ${t.map((o,u)=>{const d=i[o]?`<span aria-hidden="true">${i[o]}</span>`:"",p=o==="ok"?", correcta":o==="bad"?", incorrecta":o==="blank"?", en blanco":", respondida";return`<button type="button" data-result-index="${u}" data-state="${o}" aria-label="Pregunta ${u+1}${p}"
+          data-answered="${o!=="blank"}">${u+1}${d}</button>`}).join("")}
     </div></div>
-  </details>`;
-}
-
-function showResult() {
-  setSesion(null);
-  const { title, summary: r, mode } = result;
-  const exam = mode === "exam";
-  const answered = r.correct + r.wrong;
-  const missed = result.questions.filter((q, i) => gradable(q) && Number.isInteger(result.answers[i]) && result.answers[i] !== q.c);
-  const blanks = result.questions.map((q, i) => gradable(q) && !Number.isInteger(result.answers[i]) ? i : -1).filter(i => i >= 0);
-  const assisted = Object.keys(result.consulted ?? {}).filter(i => Number.isInteger(result.answers[i])).length;
-  const more = result.topicPractice;
-  const groups = resultGroups(result);
-  const weak = groups.length > 1 ? groups[0] : null;
-  const primary = missed.length ? button(`Repasar fallos (${missed.length})`, "first-miss", "primary")
-    : blanks.length ? button(`Revisar omitidas (${blanks.length})`, "first-blank", "primary")
-    : more ? button("Siguiente tanda nueva", "more-topic", "primary")
-    : mode === "cases" ? button("Volver a supuestos", "more-cases", "primary")
-    : button("Volver al inicio", "home-result", "primary");
-  const secondary = [
-    missed.length ? button(`Rehacer falladas (${missed.length})`, "retry-result") : "",
-    mode === "cases" && missed.length ? button("Volver a supuestos", "more-cases") : "",
-    more && missed.length ? button("Siguiente tanda nueva", "more-topic") : "",
-    button("Revisar preguntas", "review-result"),
-    missed.length || blanks.length || more || mode === "cases" ? button("Volver al inicio", "home-result") : "",
-  ].filter(Boolean).slice(0, 2);
-  setMain("results", heading(exam ? "Resultado del simulacro" : "Sesión terminada", esc(title)) + `
-    <section class="panel result-panel ${mode === "study" || mode === "review" ? "pr-result" : ""}">
-      ${metrics([["Aciertos", r.correct], ["Fallos", r.wrong], ["En blanco", r.blank]])}
-      ${answered ? `<p class="result-rate"><strong>${score.format(100 * r.correct / answered)} %</strong> de aciertos entre las respondidas</p>` : ""}
-      ${!missed.length && blanks.length ? `<p>Sin fallos. Dejaste ${blanks.length} ${blanks.length === 1 ? "pregunta" : "preguntas"} en blanco.</p>` : ""}
-      ${!missed.length && !blanks.length && answered ? `<p>Sin fallos: tanda completa.</p>` : ""}
-      ${assisted ? `<p>${assisted} con consulta de apuntes. Volverán en Repaso.</p>` : ""}
-      ${result.completed ? `<p>Resumen de esta vuelta. En las vueltas anteriores respondiste ${number.format(result.completed)} preguntas.</p>` : ""}
-      ${exam ? `<p><strong>${score.format(r.score)} puntos netos</strong> de ${r.correct + r.wrong + r.blank} · ${r.denom ? `-1/${r.denom} por fallo` : "sin penalización por fallo"}.</p>` : ""}
-      ${groups.length > 1 ? `<section class="result-breakdown" aria-label="Desglose por tema">
+  </details>`}function Ct(){Oe(null);const{title:e,summary:a,mode:t}=K,s=t==="exam",r=a.correct+a.wrong,n=K.questions.filter((l,b)=>ae(l)&&Number.isInteger(K.answers[b])&&K.answers[b]!==l.c),i=K.questions.map((l,b)=>ae(l)&&!Number.isInteger(K.answers[b])?b:-1).filter(l=>l>=0),o=Object.keys(K.consulted??{}).filter(l=>Number.isInteger(K.answers[l])).length,u=K.topicPractice,d=Js(K),p=d.length>1?d[0]:null,f=n.length?L(`Repasar fallos (${n.length})`,"first-miss","primary"):i.length?L(`Revisar omitidas (${i.length})`,"first-blank","primary"):u?L("Siguiente tanda nueva","more-topic","primary"):t==="cases"?L("Volver a supuestos","more-cases","primary"):L("Volver al inicio","home-result","primary"),g=[n.length?L(`Rehacer falladas (${n.length})`,"retry-result"):"",t==="cases"&&n.length?L("Volver a supuestos","more-cases"):"",u&&n.length?L("Siguiente tanda nueva","more-topic"):"",L("Revisar preguntas","review-result"),n.length||i.length||u||t==="cases"?L("Volver al inicio","home-result"):""].filter(Boolean).slice(0,2);ne("results",le(s?"Resultado del simulacro":"Sesión terminada",m(e))+`
+    <section class="panel result-panel ${t==="study"||t==="review"?"pr-result":""}">
+      ${ht([["Aciertos",a.correct],["Fallos",a.wrong],["En blanco",a.blank]])}
+      ${r?`<p class="result-rate"><strong>${pt.format(100*a.correct/r)} %</strong> de aciertos entre las respondidas</p>`:""}
+      ${!n.length&&i.length?`<p>Sin fallos. Dejaste ${i.length} ${i.length===1?"pregunta":"preguntas"} en blanco.</p>`:""}
+      ${!n.length&&!i.length&&r?"<p>Sin fallos: tanda completa.</p>":""}
+      ${o?`<p>${o} con consulta de apuntes. Volverán en Repaso.</p>`:""}
+      ${K.completed?`<p>Resumen de esta vuelta. En las vueltas anteriores respondiste ${G.format(K.completed)} preguntas.</p>`:""}
+      ${s?`<p><strong>${pt.format(a.score)} puntos netos</strong> de ${a.correct+a.wrong+a.blank} · ${a.denom?`-1/${a.denom} por fallo`:"sin penalización por fallo"}.</p>`:""}
+      ${d.length>1?`<section class="result-breakdown" aria-label="Desglose por tema">
         <h2>Desglose por tema</h2>
-        ${groups.map(group => {
-          const pct = Math.round(100 * group.ok / group.total);
-          return `<div class="result-breakdown-row"><span class="result-breakdown-label">${esc(group.label)}</span>
-            <progress max="${group.total}" value="${group.ok}" aria-label="${esc(group.label)}: ${group.ok} de ${group.total}"></progress>
-            <small>${group.ok} / ${group.total} · ${pct} %</small></div>`;
-        }).join("")}
-        ${weak?.topic ? `<div class="actions">${button(`Practicar ${esc(weak.label)}`, "weak-topic", "quiet")}</div>` : ""}
-      </section>` : ""}
-      ${resultSheet(result)}
-      <div class="actions">${primary}${secondary.join("")}</div>
-    </section>`);
-  if (get("review-result")) get("review-result").onclick = () => resultQuestion(0);
-  if (get("home-result")) get("home-result").onclick = () => go("home");
-  if (more && get("more-topic")) get("more-topic").onclick = () => startTopicPractice(pdfTopicFor(more.id), false, more.size || 15);
-  if (weak?.topic && get("weak-topic")) get("weak-topic").onclick = () => startTopicPractice(pdfTopicFor(weak.topic.id), false, 15);
-  main.querySelectorAll("[data-result-index]").forEach(btn => {
-    btn.onclick = () => resultQuestion(Number(btn.dataset.resultIndex));
-  });
-  if (mode === "cases" && get("more-cases")) get("more-cases").onclick = () => go(result.caseReturn || "cases");
-  if (get("first-miss")) get("first-miss").onclick = () => resultQuestion(result.questions.indexOf(missed[0]));
-  if (get("first-blank")) get("first-blank").onclick = () => resultQuestion(blanks[0]);
-  if (get("retry-result")) get("retry-result").onclick = () => {
-    const { context, guide, compact } = result;
-    loadSession("study", async () => ({ title: "Volver a intentar las falladas", rows: missed, context, guide, compact, correctionReplay: true }));
-  };
-}
-
-function resultQuestion(index) {
-  if (index < 0 || index >= result.questions.length) return;
-  setSesion(result.mode === "exam" ? "examen" : "practica");
-  const q = result.questions[index];
-  const choice = result.answers[index];
-  clearQuestionPdf(result);
-  setQuestionMain("results", `
-    ${questionPosition("Corrección", index + 1, result.questions.length)}
+        ${d.map(l=>{const b=Math.round(100*l.ok/l.total);return`<div class="result-breakdown-row"><span class="result-breakdown-label">${m(l.label)}</span>
+            <progress max="${l.total}" value="${l.ok}" aria-label="${m(l.label)}: ${l.ok} de ${l.total}"></progress>
+            <small>${l.ok} / ${l.total} · ${b} %</small></div>`}).join("")}
+        ${p?.topic?`<div class="actions">${L(`Practicar ${m(p.label)}`,"weak-topic","quiet")}</div>`:""}
+      </section>`:""}
+      ${Zs(K)}
+      <div class="actions">${f}${g.join("")}</div>
+    </section>`),c("review-result")&&(c("review-result").onclick=()=>We(0)),c("home-result")&&(c("home-result").onclick=()=>W("home")),u&&c("more-topic")&&(c("more-topic").onclick=()=>it(ee(u.id),!1,u.size||15)),p?.topic&&c("weak-topic")&&(c("weak-topic").onclick=()=>it(ee(p.topic.id),!1,15)),Q.querySelectorAll("[data-result-index]").forEach(l=>{l.onclick=()=>We(Number(l.dataset.resultIndex))}),t==="cases"&&c("more-cases")&&(c("more-cases").onclick=()=>W(K.caseReturn||"cases")),c("first-miss")&&(c("first-miss").onclick=()=>We(K.questions.indexOf(n[0]))),c("first-blank")&&(c("first-blank").onclick=()=>We(i[0])),c("retry-result")&&(c("retry-result").onclick=()=>{const{context:l,guide:b,compact:$}=K;$e("study",async()=>({title:"Volver a intentar las falladas",rows:n,context:l,guide:b,compact:$,correctionReplay:!0}))})}function We(e){if(e<0||e>=K.questions.length)return;Oe(K.mode==="exam"?"examen":"practica");const a=K.questions[e],t=K.answers[e];Xt(K),Yt("results",`
+    ${_a("Corrección",e+1,K.questions.length)}
     <div class="session-grid pr-session"><article class="question-panel">
-      ${questionMeta(q, true)}${correctedQuestion(q, choice)}</article>
-      <aside class="insight" aria-label="Explicación">${answerBody(q, choice, false, result.context)}</aside>
+      ${Ga(a,!0)}${Ha(a,t)}</article>
+      <aside class="insight" aria-label="Explicación">${Va(a,t,!1,K.context)}</aside>
     </div>
     <div class="session-actions session-actions-compact">
-      ${index ? button("‹ Anterior", "previous-result") : ""}
+      ${e?L("‹ Anterior","previous-result"):""}
       <details class="session-more" id="result-more"><summary aria-label="Más acciones"><span aria-hidden="true">⋯</span><span class="sr-only">Más acciones</span></summary>
       <div class="session-more-list">
         <button type="button" class="button quiet" data-result-summary>Resultado</button>
-        ${caseContextAction(result, q)}
-        ${button("Copiar incidencia", "copy-incident", "quiet")}
+        ${Qt(K,a)}
+        ${L("Copiar incidencia","copy-incident","quiet")}
       </div></details>
-      ${questionPdfAction(q)}
-      ${index + 1 < result.questions.length ? button("Siguiente", "next-result", "primary") : button("Resultado", "summary-result", "primary")}
-    </div>`);
-  attachTheory(q);
-  bindMarkers(q);
-  bindCaseContext(result, q);
-  bindQuestionPdf(q);
-  revealCorrectionDetails();
-  main.querySelectorAll("[data-result-summary]").forEach(btn => btn.onclick = showResult);
-  if (get("summary-result")) get("summary-result").onclick = showResult;
-  get("copy-incident").onclick = () => incidentDialog(q);
-  if (get("previous-result")) get("previous-result").onclick = () => resultQuestion(index - 1);
-  if (get("next-result")) get("next-result").onclick = () => resultQuestion(index + 1);
-}
-
-function printableView(rows, title, onBack) {
-  const todos = (rows ?? []).filter(q => Array.isArray(q.o) && q.o.length);
-  if (!todos.length) {
-    notify("No hay preguntas para imprimir en esta selección.");
-    return;
-  }
-  const MAX_PRINT = 100;
-  const usable = todos.slice(0, MAX_PRINT);
-  const recortado = todos.length > MAX_PRINT;
-  setSesion(null);
-  const questions = usable.map((q, i) => `<li>
-    ${q.context ? `<div class="print-context reading">${readingText(q.context)}</div>` : ""}
-    <p class="print-question">${esc(q.e)}</p>
-    ${q.code ? `<pre class="reading-code" tabindex="0"><code>${esc(q.code)}</code></pre>` : ""}
-    <ol class="print-options" type="A">${q.o.map(opt => `<li>${esc(opt)}</li>`).join("")}</ol>
-  </li>`).join("");
-  const sheet = usable.map((_, i) => `<tr><th>${i + 1}</th>${["A", "B", "C", "D"].map(letter => `<td>[ ] ${letter}</td>`).join("")}</tr>`).join("");
-  const keys = usable.map((q, i) => `<span>${i + 1}. ${Number.isInteger(q.c) ? "ABCD"[q.c] : "—"}</span>`).join(" ");
-  setMain("printable", heading(title, `Vista imprimible: ${usable.length} preguntas${recortado ? ` (de ${todos.length}; límite ${MAX_PRINT} por hoja)` : ""}, hoja de respuestas y claves en páginas separadas.`) + `<div class="of-extras"><div class="printable">
+      ${St(a)}
+      ${e+1<K.questions.length?L("Siguiente","next-result","primary"):L("Resultado","summary-result","primary")}
+    </div>`),Ua(a),Qa(a),Ia(K,a),kt(a),Aa(),Q.querySelectorAll("[data-result-summary]").forEach(s=>s.onclick=Ct),c("summary-result")&&(c("summary-result").onclick=Ct),c("copy-incident").onclick=()=>Ya(a),c("previous-result")&&(c("previous-result").onclick=()=>We(e-1)),c("next-result")&&(c("next-result").onclick=()=>We(e+1))}function Za(e,a,t){const s=(e??[]).filter(p=>Array.isArray(p.o)&&p.o.length);if(!s.length){B("No hay preguntas para imprimir en esta selección.");return}const r=100,n=s.slice(0,r),i=s.length>r;Oe(null);const o=n.map((p,f)=>`<li>
+    ${p.context?`<div class="print-context reading">${re(p.context)}</div>`:""}
+    <p class="print-question">${m(p.e)}</p>
+    ${p.code?`<pre class="reading-code" tabindex="0"><code>${m(p.code)}</code></pre>`:""}
+    <ol class="print-options" type="A">${p.o.map(g=>`<li>${m(g)}</li>`).join("")}</ol>
+  </li>`).join(""),u=n.map((p,f)=>`<tr><th>${f+1}</th>${["A","B","C","D"].map(g=>`<td>[ ] ${g}</td>`).join("")}</tr>`).join(""),d=n.map((p,f)=>`<span>${f+1}. ${Number.isInteger(p.c)?"ABCD"[p.c]:"—"}</span>`).join(" ");ne("printable",le(a,`Vista imprimible: ${n.length} preguntas${i?` (de ${s.length}; límite ${r} por hoja)`:""}, hoja de respuestas y claves en páginas separadas.`)+`<div class="of-extras"><div class="printable">
     <div class="actions print-actions"><button type="button" class="button primary" id="print-now">Imprimir</button>
       <button type="button" class="button quiet" id="print-back">Volver</button></div>
-    ${recortado ? `<p class="muted">La selección tiene ${todos.length} preguntas; se imprimen las primeras ${MAX_PRINT}. Acota el tema o el bloque para una hoja más corta.</p>` : ""}
-    <ol class="print-questions">${questions}</ol>
+    ${i?`<p class="muted">La selección tiene ${s.length} preguntas; se imprimen las primeras ${r}. Acota el tema o el bloque para una hoja más corta.</p>`:""}
+    <ol class="print-questions">${o}</ol>
     <section class="print-sheet"><h2>Hoja de respuestas</h2>
-      <table><thead><tr><th>N.º</th><th>A</th><th>B</th><th>C</th><th>D</th></tr></thead><tbody>${sheet}</tbody></table>
+      <table><thead><tr><th>N.º</th><th>A</th><th>B</th><th>C</th><th>D</th></tr></thead><tbody>${u}</tbody></table>
     </section>
-    <section class="print-keys"><h2>Claves</h2><p class="print-key-list">${keys}</p></section>
-  </div></div>`, false);
-  get("print-now").onclick = () => window.print();
-  get("print-back").onclick = () => onBack?.();
-}
-
-function incidentText(q, comment) {
-  const key = Number.isInteger(q.c) ? "ABCD"[q.c] : "—";
-  const topic = questionPdfTopic(q)?.label || blockNames[q.b] || "Supuesto práctico";
-  return ["Testario · incidencia",
-    `Fecha: ${new Date().toISOString().slice(0, 10)}`,
-    `Banco: ${directory.built || "banco local"}`,
-    `Tema: ${topic}`,
-    `Pregunta: ${q.id}`,
-    `Clave mostrada: ${key}`,
-    `Comentario: ${comment.trim() || "—"}`,
-  ].join("\n");
-}
-
-function incidentDialog(q) {
-  const focused = document.activeElement;
-  const dialog = document.createElement("dialog");
-  dialog.className = "incident-dialog";
-  dialog.setAttribute("aria-labelledby", "incident-title");
-  dialog.innerHTML = `<div class="reader-head"><div><small>Incidencia</small>
+    <section class="print-keys"><h2>Claves</h2><p class="print-key-list">${d}</p></section>
+  </div></div>`,!1),c("print-now").onclick=()=>window.print(),c("print-back").onclick=()=>t?.()}function Ys(e,a){const t=Number.isInteger(e.c)?"ABCD"[e.c]:"—",s=be(e)?.label||mt[e.b]||"Supuesto práctico";return["Testario · incidencia",`Fecha: ${new Date().toISOString().slice(0,10)}`,`Banco: ${v.built||"banco local"}`,`Tema: ${s}`,`Pregunta: ${e.id}`,`Clave mostrada: ${t}`,`Comentario: ${a.trim()||"—"}`].join(`
+`)}function Ya(e){const a=document.activeElement,t=document.createElement("dialog");t.className="incident-dialog",t.setAttribute("aria-labelledby","incident-title"),t.innerHTML=`<div class="reader-head"><div><small>Incidencia</small>
     <h2 id="incident-title">Copiar incidencia</h2></div>
     <form method="dialog"><button class="quiet">Cerrar</button></form></div>
     <div class="incident-body">
@@ -3487,158 +604,24 @@ function incidentDialog(q) {
     <pre id="incident-text" class="incident-preview"></pre>
     <p class="muted">Copia el texto y envíalo desde <a href="./legal.html#contacto">Contacto</a> en la información legal.</p>
     <div class="actions"><button type="button" class="button primary" id="incident-copy">Copiar</button></div>
-    </div>`;
-  document.body.append(dialog);
-  const comment = dialog.querySelector("#incident-comment");
-  const preview = dialog.querySelector("#incident-text");
-  const refresh = () => { preview.textContent = incidentText(q, comment.value); };
-  comment.oninput = refresh;
-  refresh();
-  dialog.querySelector("#incident-copy").onclick = async () => {
-    const text = preview.textContent;
-    try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(text);
-      else {
-        const scratch = document.createElement("textarea");
-        scratch.value = text;
-        document.body.append(scratch);
-        scratch.select();
-        try {
-          if (!document.execCommand("copy")) throw Error("portapapeles");
-        } finally { scratch.remove(); }
-      }
-      notify("Incidencia copiada.");
-      dialog.close();
-    } catch { notify("No se pudo copiar."); }
-  };
-  dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
-  dialog.addEventListener("close", () => { dialog.remove(); focused?.focus(); }, { once: true });
-  dialog.showModal();
-}
-
-function updateDownloads(data) {
-  savedDownloads = new Map(data.packs.map(pack => [pack.id, pack]));
-  loadedPacks = true;
-}
-
-function packRow(pack, saved = false, hasMisses = false) {
-  const full = saved ? savedDownloads.get(pack.id) : pack;
-  const state = full && packPractice(full);
-  const shortState = full && packPractice(full, true);
-  const bytes = saved ? pack.assets.reduce((sum, item) => sum + item.bytes, 0) : downloadSize(pack);
-  const pending = directory.downloads?.find(item => item.id === pack.id);
-  const print = label => `<button type="button" class="button quiet" data-pack-action="${label[0]}">${label[1]}</button>`;
-  const topic = pack.kind === "tema";
-  const test = topic || pack.kind === "bloque";
-  const shortFirst = test && pack.count > 15 && !state;
-  const label = test ? (state ? `Continuar · ${state.index + 1}` : "Test completo") : "Abrir supuesto";
-  const management = `${pack.kind !== "escrito" && hasMisses ? print(["missed", "Repasar falladas"]) : ""}
-    ${pending && pending.file !== pack.file && studyOnline() ? print(["download", "Actualizar"]) : ""}
-    ${print(["delete", "Borrar descarga"])}`;
-  return `<article class="download-row${saved ? " is-saved" : ""}" data-pack-card="${esc(pack.id)}">
-    <div><h3>${esc(pack.title)}</h3><p class="muted">${pack.count} ${pack.kind === "escrito" ? "ejercicios" : "preguntas"}
-      · ${megabytes(bytes)}${saved ? ' · <strong class="ready-pack">Listo sin conexión</strong>' : ""}</p></div>
+    </div>`,document.body.append(t);const s=t.querySelector("#incident-comment"),r=t.querySelector("#incident-text"),n=()=>{r.textContent=Ys(e,s.value)};s.oninput=n,n(),t.querySelector("#incident-copy").onclick=async()=>{const i=r.textContent;try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(i);else{const o=document.createElement("textarea");o.value=i,document.body.append(o),o.select();try{if(!document.execCommand("copy"))throw Error("portapapeles")}finally{o.remove()}}B("Incidencia copiada."),t.close()}catch{B("No se pudo copiar.")}},t.addEventListener("click",i=>{i.target===t&&t.close()}),t.addEventListener("close",()=>{t.remove(),a?.focus()},{once:!0}),t.showModal()}function ra(e){X=new Map(e.packs.map(a=>[a.id,a])),Mt=!0}function Xs(e,a=!1,t=!1){const s=a?X.get(e.id):e,r=s&&ze(s),n=s&&ze(s,!0),i=a?e.assets.reduce((b,$)=>b+$.bytes,0):os(e),o=v.downloads?.find(b=>b.id===e.id),u=b=>`<button type="button" class="button quiet" data-pack-action="${b[0]}">${b[1]}</button>`,d=e.kind==="tema",p=d||e.kind==="bloque",f=p&&e.count>15&&!r,g=p?r?`Continuar · ${r.index+1}`:"Test completo":"Abrir supuesto",l=`${e.kind!=="escrito"&&t?u(["missed","Repasar falladas"]):""}
+    ${o&&o.file!==e.file&&Ie()?u(["download","Actualizar"]):""}
+    ${u(["delete","Borrar descarga"])}`;return`<article class="download-row${a?" is-saved":""}" data-pack-card="${m(e.id)}">
+    <div><h3>${m(e.title)}</h3><p class="muted">${e.count} ${e.kind==="escrito"?"ejercicios":"preguntas"}
+      · ${dt(i)}${a?' · <strong class="ready-pack">Listo sin conexión</strong>':""}</p></div>
     <div class="actions">
-      ${saved ? `${topic && pack.withPdfs ? print(["read", "Resumen y esquema"]) : ""}
-        ${topic && pack.withPdfs ? print(["pdf", "Temario PDF"]) : ""}
-        ${test && pack.count > 15 ? `<button type="button" class="button ${shortFirst ? "primary" : "quiet"}" data-pack-action="short">${shortState ? `Continuar tanda · ${shortState.index + 1}` : "15 preguntas"}</button>` : ""}
-        <button type="button" class="button ${shortFirst ? "" : "primary"}" data-pack-action="open">${label}</button>
-        <details class="download-manage"><summary>Gestionar</summary><div>${management}</div></details>`
-      : `<button type="button" class="button primary" data-pack-action="download"${studyOnline() ? "" : " disabled"}>${topic && pack.pdfs.length ? "Descargar tema" : "Descargar"}</button>`}
+      ${a?`${d&&e.withPdfs?u(["read","Resumen y esquema"]):""}
+        ${d&&e.withPdfs?u(["pdf","Temario PDF"]):""}
+        ${p&&e.count>15?`<button type="button" class="button ${f?"primary":"quiet"}" data-pack-action="short">${n?`Continuar tanda · ${n.index+1}`:"15 preguntas"}</button>`:""}
+        <button type="button" class="button ${f?"":"primary"}" data-pack-action="open">${g}</button>
+        <details class="download-manage"><summary>Gestionar</summary><div>${l}</div></details>`:`<button type="button" class="button primary" data-pack-action="download"${Ie()?"":" disabled"}>${d&&e.pdfs.length?"Descargar tema":"Descargar"}</button>`}
     </div><p class="pack-feedback muted" role="status" hidden></p>
-  </article>`;
-}
-
-async function startDownloadTest(pack, short = false, previous = packPractice(pack, short)) {
-  if (!previous) return loadSession("study", async () => {
-    const data = await json(pack.file);
-    return { title: pack.title, pack, material: data, short,
-      rows: short ? studySample(packRows(data), 15, true) : packRows(data) };
-  });
-  const stamp = ++launchVersion;
-  try {
-    const material = await json(pack.file);
-    if (launchVersion !== stamp) return;
-    const source = packSourceRows(material);
-    const byId = new Map(source.map(q => [q.id, q]));
-    const questions = previous.questionIds.map(id => byId.get(id));
-    if (questions.some(q => !q)) {
-      clearSavedPractice(previous);
-      notify("El conjunto de preguntas ha cambiado. Empieza una nueva tanda para esta edición.");
-      return;
-    }
-    session = { ...previous, packFile: pack.file, questions, material };
-    renderSession(true, Number.isInteger(session.answers[session.index]));
-  } catch (error) {
-    if (launchVersion === stamp) notify(error.message);
-  }
-}
-
-async function openDownload(pack, action) {
-  if (action === "missed") {
-    const version = launchVersion;
-    const material = await json(pack.file);
-    if (version !== launchVersion) return;
-    const rows = packSourceRows(material).filter(q => progress.needsRetry(cards.get(q.id)));
-    if (!rows.length) return notify("No hay preguntas falladas pendientes en esta descarga.");
-    return loadSession(material.case ? "cases" : "study", async () => ({
-      title: `Falladas · ${pack.title}`, rows, pack, material, retry: true,
-      context: material.case?.context, guide: material.case?.guide,
-    }));
-  }
-  if (action === "open" && pack.kind === "caso") {
-    activeView = "cases";
-    return prepareCase(pack.id.slice(5), pack);
-  }
-  if (action === "open" && pack.kind === "escrito") {
-    activeView = "cases";
-    return openPractice(pack.id.slice(8), pack);
-  }
-  if (action === "read" || action === "pdf") {
-    const data = await json(pack.file);
-    const topic = data.topic;
-    if (topic) openPdf(action === "read" && topic.reading ?
-      { ...topic, ...topic.reading, title: `${topic.title} · Lectura de estudio` } : topic);
-    return;
-  }
-  return startDownloadTest(pack, action === "short");
-}
-
-const downloadPreferences = { tab: "tema", modes: {}, groups: {}, blocks: {} };
-const downloadGroups = { "tai-2026": "TAI 2026", "cyl-soporte-2026": "Soporte CyL", "gsi-2026": "GSI 2026", "otros-c1": "Otros exámenes C1",
-  "II + III": "Bloques II + III · Desarrollo", "II + IV": "Bloques II + IV · Sistemas",
-  III: "Bloque III · Desarrollo", IV: "Bloque IV · Sistemas", "other-cases": "Otros supuestos" };
-const downloadGroupName = id => downloadGroups[id] ?? id;
-let refreshDownloadConnection;
-
-function downloadsView() {
-  if (android) {
-    refreshDownloadConnection = null;
-    setMain("downloads", heading("Biblioteca sin conexión") + `<div class="of-extras"><section class="panel"><p id="library-status" role="status"></p>
+  </article>`}async function Xa(e,a=!1,t=ze(e,a)){if(!t)return $e("study",async()=>{const r=await se(e.file);return{title:e.title,pack:e,material:r,short:a,rows:a?xe(st(r),15,!0):st(r)}});const s=++Z;try{const r=await se(e.file);if(Z!==s)return;const n=ha(r),i=new Map(n.map(u=>[u.id,u])),o=t.questionIds.map(u=>i.get(u));if(o.some(u=>!u)){yt(t),B("El conjunto de preguntas ha cambiado. Empieza una nueva tanda para esta edición.");return}M={...t,packFile:e.file,questions:o,material:r},we(!0,Number.isInteger(M.answers[M.index]))}catch(r){Z===s&&B(r.message)}}async function eo(e,a){if(a==="missed"){const t=Z,s=await se(e.file);if(t!==Z)return;const r=ha(s).filter(n=>R.needsRetry(_.get(n.id)));return r.length?$e(s.case?"cases":"study",async()=>({title:`Falladas · ${e.title}`,rows:r,pack:e,material:s,retry:!0,context:s.case?.context,guide:s.case?.guide})):B("No hay preguntas falladas pendientes en esta descarga.")}if(a==="open"&&e.kind==="caso")return J="cases",qa(e.id.slice(5),e);if(a==="open"&&e.kind==="escrito")return J="cases",Wt(e.id.slice(8),e);if(a==="read"||a==="pdf"){const s=(await se(e.file)).topic;s&&Te(a==="read"&&s.reading?{...s,...s.reading,title:`${s.title} · Lectura de estudio`}:s);return}return Xa(e,a==="short")}const to={tab:"tema",modes:{},groups:{},blocks:{}},ao={"tai-2026":"TAI 2026","cyl-soporte-2026":"Soporte CyL","gsi-2026":"GSI 2026","otros-c1":"Otros exámenes C1","II + III":"Bloques II + III · Desarrollo","II + IV":"Bloques II + IV · Sistemas",III:"Bloque III · Desarrollo",IV:"Bloque IV · Sistemas","other-cases":"Otros supuestos"},lt=e=>ao[e]??e;let It;function so(){if(Ae){It=null,ne("downloads",le("Biblioteca sin conexión")+`<div class="of-extras"><section class="panel"><p id="library-status" role="status"></p>
       <progress id="library-transfer" max="100" value="0" aria-label="Descarga de la biblioteca" hidden></progress>
-      <div class="actions">${button("Temario", "library-topics", "primary")}${button("Tests", "library-tests")}${button("Supuestos", "library-cases")}</div></section></div>`);
-    get("library-topics").onclick = () => go("library");
-    get("library-tests").onclick = () => go("study");
-    get("library-cases").onclick = () => go("cases");
-    renderLibraryStatus();
-    checkStudyConnection();
-    return;
-  }
-  const catalog = directory.downloads ?? [];
-  const byId = new Map(catalog.map(pack => [pack.id, pack]));
-  const direct = byId.get(packSelection);
-  const preference = downloadPreferences;
-  let tab = direct ? (["caso", "escrito"].includes(direct.kind) ? "caso" : direct.kind) : preference.tab;
-  let kind = tab === "caso" ? (direct?.kind ?? preference.modes.caso ?? "caso") : tab;
-  let scope = direct ? (savedDownloads.has(direct.id) ? "saved" : "catalog") : preference.modes.scope;
-  let query = "";
-  let limit = 12;
-  let operation = false;
-  setMain("downloads", heading("Descargas") + `<div class="of-extras">
+      <div class="actions">${L("Temario","library-topics","primary")}${L("Tests","library-tests")}${L("Supuestos","library-cases")}</div></section></div>`),c("library-topics").onclick=()=>W("library"),c("library-tests").onclick=()=>W("study"),c("library-cases").onclick=()=>W("cases"),es(),Fe();return}const e=v.downloads??[],a=new Map(e.map(y=>[y.id,y])),t=a.get(Ce),s=to;let r=t?["caso","escrito"].includes(t.kind)?"caso":t.kind:s.tab,n=r==="caso"?t?.kind??s.modes.caso??"caso":r,i=t?X.has(t.id)?"saved":"catalog":s.modes.scope,o="",u=12,d=!1;ne("downloads",le("Descargas")+`<div class="of-extras">
     <section class="panel download-panel">
       <nav class="download-tabs" id="download-tabs" aria-label="Tipo de material">
-        ${[["tema", "Temas"], ["bloque", "Tests por bloque"], ["caso", "Supuestos"]].map(([key, title]) =>
-          `<button type="button" class="button quiet" data-download-tab="${key}">${title}</button>`).join("")}
+        ${[["tema","Temas"],["bloque","Tests por bloque"],["caso","Supuestos"]].map(([y,P])=>`<button type="button" class="button quiet" data-download-tab="${y}">${P}</button>`).join("")}
       </nav>
       <div class="download-toolbar">
         <div class="download-segments" aria-label="Ubicación del material">
@@ -3650,7 +633,7 @@ function downloadsView() {
         <p id="download-connection" class="download-connection muted" role="status"></p>
       </div>
       <div class="download-filters" id="download-filters">
-        <label class="field" id="download-kind-label">Modalidad<select id="download-kind">${option("caso", "Tipo test")}${option("escrito", "Escritos")}</select></label>
+        <label class="field" id="download-kind-label">Modalidad<select id="download-kind">${D("caso","Tipo test")}${D("escrito","Escritos")}</select></label>
         <label class="field" id="download-group-label"><span id="download-group-name">Programa</span><select id="download-group"></select></label>
         <label class="field" id="download-block-label">Bloque<select id="download-block"></select></label>
       </div>
@@ -3660,320 +643,6 @@ function downloadsView() {
         <div id="download-saved"></div>
       </section>
       <p class="sr-only" id="download-selection" aria-live="polite"></p>
-    </section></div>`);
-  const area = get("download-saved"), list = get("download-results"), formKind = get("download-kind");
-  const group = get("download-group"), block = get("download-block"), search = get("download-query");
-  const catalogPanel = get("download-catalog"), devicePanel = get("download-device");
-  const showCatalog = get("show-catalog"), showSaved = get("show-saved");
-  const storage = get("download-storage"), status = get("download-connection");
-  const scopeFor = () => scope ?? (studyOnline() ? "catalog" : "saved");
-  const groupOf = pack => pack.group ?? (pack.kind === "caso" || pack.kind === "escrito" ? "other-cases" : "");
-  const sortNames = new Intl.Collator("es", { numeric: true });
-  const activeItems = () => {
-    const saved = scopeFor() === "saved";
-    return (saved ? [...savedDownloads.values()].map(item => ({ ...byId.get(item.id), ...item })) : catalog)
-      .filter(pack => pack.kind === kind);
-  };
-
-  function updateFilters(items) {
-    get("download-kind-label").hidden = tab !== "caso";
-    if (tab === "caso") formKind.value = kind;
-    get("download-group-name").textContent = kind === "caso" ? "Bloque o procedencia" : "Programa";
-    const groups = [...new Set(items.map(groupOf).filter(Boolean))].sort((a, b) => sortNames.compare(downloadGroupName(a), downloadGroupName(b)));
-    get("download-group-label").hidden = !groups.length;
-    const preferred = direct && packSelection ? groupOf(direct) : preference.groups[kind];
-    group.innerHTML = option("", "Todos") + groups.map(key => option(key, downloadGroupName(key))).join("");
-    group.value = groups.includes(preferred) ? preferred : preferred === undefined && groups.includes("tai-2026") &&
-      kind === "tema" && scopeFor() === "catalog" ? "tai-2026" : "";
-    const blocks = [...new Set(items.filter(pack => !group.value || groupOf(pack) === group.value).map(pack => pack.block).filter(Boolean))]
-      .sort((a, b) => sortNames.compare(a, b));
-    get("download-block-label").hidden = !blocks.length;
-    block.innerHTML = option("", "Todos") + blocks.map(key => option(key, key)).join("");
-    const blockKey = packSelection ? direct?.block : preference.blocks[kind];
-    block.value = blocks.includes(blockKey) ? blockKey : "";
-  }
-
-  function render() {
-    if (!area.isConnected) return;
-    const saved = scopeFor() === "saved";
-    const items = activeItems();
-    updateFilters(items);
-    catalogPanel.hidden = saved;
-    devicePanel.hidden = !saved;
-    const filtros = get("download-filters");
-    if (filtros) filtros.hidden = saved && savedDownloads.size >= 6;
-    status.textContent = navigator.onLine ? "" : "Sin conexión";
-    showCatalog.setAttribute("aria-pressed", String(!saved));
-    showSaved.setAttribute("aria-pressed", String(saved));
-    const total = [...downloadAssets([...savedDownloads.values()]).values()].reduce((sum, size) => sum + size, 0);
-    const guardado = total ? `${megabytes(total)} guardados` : "";
-    storage.hidden = !guardado;
-    storage.textContent = guardado;
-    if (navigator.storage?.estimate) {
-      navigator.storage.estimate().then(({ usage = 0, quota = 0 } = {}) => {
-        if (!storage.isConnected || !quota) return;
-        const libre = Math.max(0, quota - usage);
-        storage.textContent = [guardado, `${megabytes(libre)} libres en este dispositivo`].filter(Boolean).join(" · ");
-        storage.hidden = false;
-      }).catch(() => {});
-    }
-    get("download-tabs").querySelectorAll("[data-download-tab]").forEach(button => {
-      button.setAttribute("aria-pressed", String(button.dataset.downloadTab === tab));
-    });
-    const text = searchKey(query.trim());
-    const filtered = items.filter(pack => (!packSelection || pack.id === packSelection) &&
-      (!group.value || groupOf(pack) === group.value) && (!block.value || pack.block === block.value) &&
-      text.split(/\s+/).every(word => searchKey(`${pack.title} ${downloadGroupName(groupOf(pack))} ${pack.block ?? ""}`).includes(word)));
-    const grouped = new Map();
-    for (const pack of filtered) {
-      const groupLabel = downloadGroupName(groupOf(pack));
-      const label = kind === "tema" || kind === "escrito" ?
-        [group.value ? "" : groupLabel, pack.block].filter(Boolean).join(" · ") || groupLabel : groupLabel;
-      if (!grouped.has(label)) grouped.set(label, []);
-      grouped.get(label).push(pack);
-    }
-    const target = saved ? area : list;
-    const hasMisses = [...cards.values()].some(progress.needsRetry);
-    let remaining = limit;
-    target.innerHTML = [...grouped].map(([label, packs]) => {
-      if (!remaining) return "";
-      const visible = packs.slice(0, remaining);
-      remaining -= visible.length;
-      return `<section class="download-group">${label ? `<h3>${esc(label)}</h3>` : ""}<div class="download-grid">
-        ${visible.map(pack => packRow(savedDownloads.has(pack.id) ? { ...pack, ...savedDownloads.get(pack.id) } : pack,
-          savedDownloads.has(pack.id), hasMisses)).join("")}</div></section>`;
-    }).join("") || `<p class="muted">${saved && !loadedPacks ? "Comprobando descargas…" : saved && !savedDownloads.size ?
-      "Aún no tienes descargas." : "No hay materiales con estos filtros."}</p>`;
-    if (filtered.length > limit) target.insertAdjacentHTML("beforeend", `<div class="actions">${button("Ver más", "download-more")}</div>`);
-    if (packSelection) target.insertAdjacentHTML("beforeend", `<div class="actions">${button("Quitar filtro del material", "download-reset")}</div>`);
-    if (saved) list.replaceChildren(); else area.replaceChildren();
-    get("download-selection").textContent = `${filtered.length} ${filtered.length === 1 ? "material" : "materiales"}`;
-    if (get("download-reset")) get("download-reset").onclick = reset;
-    if (get("download-more")) get("download-more").onclick = () => {
-      const first = limit;
-      limit += 12;
-      render();
-      target.querySelectorAll("[data-pack-card]")[first]?.querySelector("button")?.focus();
-    };
-  }
-
-  function reset() { packSelection = ""; limit = 12; render(); }
-  get("download-tabs").onclick = event => {
-    const target = event.target.closest("[data-download-tab]");
-    if (!target || operation) return;
-    tab = preference.tab = target.dataset.downloadTab;
-    kind = tab === "caso" ? preference.modes.caso ?? "caso" : tab;
-    search.value = query = "";
-    reset();
-  };
-  showCatalog.onclick = () => { if (!operation) { scope = preference.modes.scope = "catalog"; reset(); } };
-  showSaved.onclick = () => { if (!operation) { scope = preference.modes.scope = "saved"; reset(); } };
-  formKind.onchange = () => { kind = preference.modes.caso = formKind.value; reset(); };
-  group.onchange = () => { preference.groups[kind] = group.value; preference.blocks[kind] = ""; reset(); };
-  block.onchange = () => { preference.blocks[kind] = block.value; reset(); };
-  search.oninput = () => { query = search.value; reset(); };
-  refreshDownloadConnection = () => { if (!operation) render(); };
-  render();
-
-  async function mutate(type, pack, card, actionButton) {
-    if (operation) return;
-    operation = true;
-    const status = card?.querySelector(".pack-feedback");
-    if (status) { status.hidden = false; status.textContent = type === "packs-save" ? "Preparando descarga…" : "Borrando archivos…"; }
-    actionButton.disabled = true;
-    try {
-      if (type === "packs-save") navigator.storage?.persist?.().catch(() => {});
-      const data = await downloadCommand(type, pack ? { id: pack.id, withPdfs: true } : {}, (bytes, total) => {
-        if (status?.isConnected) status.textContent = `Descargando · ${Math.round(bytes / total * 100)} %`;
-      });
-      if (type === "packs-delete") cached.delete(pack.file);
-      updateDownloads(data);
-      render();
-      const material = document.querySelector(`[data-pack-card="${pack?.id}"]`);
-      material?.querySelector("button")?.focus();
-      notify(type === "packs-save" ? "Descarga lista sin conexión." : "Descarga borrada. El progreso se conserva.");
-    } catch (error) {
-      if (status?.isConnected) status.textContent = error.message;
-      else notify(error.message);
-    } finally {
-      if (actionButton.isConnected) actionButton.disabled = false;
-      operation = false;
-    }
-  }
-
-  for (const section of [area, list]) section.onclick = event => {
-    const trigger = event.target.closest("[data-pack-action]");
-    if (!trigger || operation) return;
-    const card = trigger.closest("[data-pack-card]");
-    const pack = savedDownloads.get(card.dataset.packCard) ?? byId.get(card.dataset.packCard);
-    if (!pack) return;
-    const action = trigger.dataset.packAction;
-    if (action === "download") mutate("packs-save", pack, card, trigger);
-    else if (action === "delete") mutate("packs-delete", pack, card, trigger);
-    else openDownload(pack, action).catch(error => notify(error.message));
-  };
-
-  if (!enableDownloads()) {
-    loadedPacks = true;
-    area.innerHTML = '<p>Las descargas sin conexión solo están disponibles al abrir Testario mediante HTTPS.</p>';
-    list.querySelectorAll('[data-pack-action="download"]').forEach(btn => { btn.disabled = true; });
-    return;
-  }
-  downloadCommand("packs-list").then(data => {
-    updateDownloads(data);
-    render();
-  }).catch(error => {
-    if (area.isConnected) area.textContent = error.message;
-  });
-}
-
-function renderLibraryStatus() {
-  const status = get("library-status"), transfer = get("library-transfer");
-  if (!status || !transfer) return;
-  const state = nativeLibrary;
-  transfer.hidden = !state.syncing || !state.total;
-  const percent = state.total ? Math.floor(state.bytes / state.total * 100) : 0;
-  if (!transfer.hidden) transfer.value = percent;
-  status.textContent = state.syncing && state.total ? `Descargando la biblioteca · ${percent} %` :
-    state.updated ? "Biblioteca nueva descargada. Se aplica al volver a Inicio." :
-    state.error || (state.complete ? `Biblioteca completa disponible sin conexión · ${megabytes(state.size)}` :
-      state.connected ? "Comprobando actualizaciones de la biblioteca…" : "Conéctate a internet para descargar la biblioteca sin conexión.");
-}
-
-async function init() {
-  if (location.protocol === "file:") return;
-  
-  // revalida en segundo plano; sin no-cache en cada arranque.
-  directory = await json("indice.json");
-  // Sin PDFs en esta edición, «Temario en PDF» de Más no promete nada: se oculta.
-  document.querySelectorAll('[data-view="library"]').forEach(tile => { tile.hidden = !directory.pdfBase; });
-  checkStudyConnection();
-  window.addEventListener("online", checkStudyConnection);
-  window.addEventListener("offline", checkStudyConnection);
-  if (android) {
-    window.addEventListener("focus", checkStudyConnection);
-    setInterval(() => { if (!document.hidden) checkStudyConnection(); }, 6000);
-  }
-  definitions = glossaryLookup(directory.glossary ?? []);
-  // El glosario perezoso se pide tras el primer pintado; las vistas que lo
-  // necesitan lo esperan con ensureLazy (go/loadSession).
-  blockNames = Object.fromEntries(directory.blocks.map(b => [b.id, b.name.split(" · ")[0]]));
-  await progress.migrateLegacy();
-  await refreshCards();
-  const precalentarPdf = event => {
-    if (event.target.closest?.("[data-pdf],[data-case-pdf],[data-summary],[data-reading]")) loadPdfViewer().catch(() => {});
-  };
-  main.addEventListener("pointerover", precalentarPdf, { passive: true });
-  main.addEventListener("focusin", precalentarPdf);
-  main.addEventListener("click", event => {
-    const packButton = event.target.closest("[data-pack-go]");
-    if (packButton?.dataset.packGo) {
-      packSelection = packButton.dataset.packGo;
-      go("downloads");
-      document.querySelector(`[data-pack-card="${packSelection}"]`)?.querySelector("button")?.focus();
-      return;
-    }
-    const target = event.target.closest("[data-collection-pdf]");
-    if (!target) return;
-    const collection = directory.pdfCollection;
-    const doc = collection?.documents[target.dataset.collectionPdf];
-    const page = Number(target.dataset.collectionPage);
-    if (doc && Number.isInteger(page) && page >= 1 && page <= doc.pages) {
-      openPdf({ ...doc, title: target.dataset.collectionTitle, label: `${doc.title} · ${collection.author}` }, page);
-    }
-  });
-  document.addEventListener("click", event => {
-    const target = event.target.closest("[data-view], [data-go], .brand");
-    if (!target) return;
-    event.preventDefault();
-    go(target.dataset.view || target.dataset.go || "home");
-  });
-  const masSheet = get("mas-sheet");
-  get("mas-toggle")?.addEventListener("click", () => masSheet?.hidden ? openMasSheet() : closeMasSheet(true));
-  masSheet?.addEventListener("click", event => {
-    if (event.target.closest("[data-mas-close]")) closeMasSheet(true);
-  });
-  masSheet?.addEventListener("keydown", event => {
-    if (event.key !== "Tab" || masSheet.hidden) return;
-    const focusables = [...masSheet.querySelectorAll("a[href], button, input, select, [tabindex]")]
-      .filter(el => el.tabIndex >= 0 && !el.disabled && el.getClientRects().length);
-    if (!focusables.length) return;
-    const first = focusables[0], last = focusables[focusables.length - 1];
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-  });
-  document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && masSheet && !masSheet.hidden) closeMasSheet(true);
-  });
-  document.addEventListener("click", event => {
-    document.querySelectorAll(".session-more[open]").forEach(details => {
-      if (!details.contains(event.target)) details.open = false;
-    });
-  });
-  document.addEventListener("keydown", event => {
-    if (event.key !== "Escape") return;
-    const abierto = [...document.querySelectorAll(".session-more[open]")].at(-1);
-    if (!abierto) return;
-    abierto.open = false;
-    abierto.querySelector("summary")?.focus({ preventScroll: true });
-  });
-  window.addEventListener("resize", fitExamSheet);
-  masSheet?.querySelectorAll('input[name="of-theme"]').forEach(input => {
-    const theme = savedTheme();
-    input.checked = input.value === (["light", "dark"].includes(theme) ? theme : "auto");
-    input.addEventListener("change", () => applyTheme(input.value));
-  });
-  document.addEventListener("keydown", event => {
-    const key = event.key.toLowerCase();
-    const resultShortcut = activeView === "results" && ["e", "p", "arrowleft", "arrowright", "enter"].includes(key);
-    if ((activeView !== "session" && !resultShortcut) || document.querySelector("dialog[open]") || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
-        event.target.closest("input, textarea, select, [contenteditable], #question-pdf")) return;
-    if (activeView === "session" && key === "h") {
-      const sheet = get("study-sheet") ?? get("exam-sheet");
-      if (sheet) {
-        sheet.open = !sheet.open;
-        requestAnimationFrame(fitExamSheet);
-        event.preventDefault();
-      }
-      return;
-    }
-    const index = /^[1-4]$/.test(key) ? Number(key) - 1 : key.length === 1 ? "abcd".indexOf(key) : -1;
-    const target = index >= 0 ? main.querySelector(`[data-choice="${index}"]:enabled`)
-      : key === "m" ? get("doubt") : key === "!" ? get("report") : key === "s" ? get("skip-question")
-      : key === "arrowleft" ? (activeView === "results" ? get("previous-result") : get("previous"))
-      : key === "arrowright" ? (activeView === "results" ? get("next-result") : get("next"))
-      : key === " " && !event.target.closest("button, a, summary") ? get("show-choices")
-      : key === "enter" && !event.target.closest("button, a, summary")
-        ? (activeView === "results" ? get("next-result") ?? get("summary-result") : get("next"))
-      : key === "t" ? main.querySelector(".answer-theory > summary") ?? get("read-theory")
-      : key === "p" ? get("answer-pdf") : key === "e" ? get("show-case-context") : null;
-    if (target && !target.disabled) {
-      target.click();
-      event.preventDefault();
-    }
-  });
-  if (enableDownloads()) downloadCommand("packs-list").then(data => {
-    const before = [...savedDownloads.values()].map(pack => `${pack.id}:${pack.savedAt ?? ""}`).sort().join("|");
-    updateDownloads(data);
-    const after = [...savedDownloads.values()].map(pack => `${pack.id}:${pack.savedAt ?? ""}`).sort().join("|");
-    if (activeView === "home" && before !== after) home();
-  }).catch(() => {});
-  session = await progress.activeExam();
-  if (session?.paused) {
-    pausedExam = session;
-    session = null;
-    home();
-  } else if (session?.mode === "exam") {
-    renderSession();
-    startClock();
-  } else home();
-  const primaryNav = get("primary-nav");
-  if (primaryNav) primaryNav.inert = false;
-  document.querySelectorAll('[data-view="progress"]').forEach(btn => { btn.disabled = false; });
-}
-
-init().catch(error => {
-  main.innerHTML = `<section class="panel pad"><h1>El estudio no se ha podido cargar</h1><p>${esc(error.message)}</p>
-    <p><button class="button primary" id="reload">Volver a intentar</button></p></section>`;
-  get("reload").onclick = () => location.reload();
-});
+    </section></div>`);const p=c("download-saved"),f=c("download-results"),g=c("download-kind"),l=c("download-group"),b=c("download-block"),$=c("download-query"),I=c("download-catalog"),E=c("download-device"),C=c("show-catalog"),w=c("show-saved"),A=c("download-storage"),j=c("download-connection"),x=()=>i??(Ie()?"catalog":"saved"),S=y=>y.group??(y.kind==="caso"||y.kind==="escrito"?"other-cases":""),k=new Intl.Collator("es",{numeric:!0}),T=()=>(x()==="saved"?[...X.values()].map(P=>({...a.get(P.id),...P})):e).filter(P=>P.kind===n);function h(y){c("download-kind-label").hidden=r!=="caso",r==="caso"&&(g.value=n),c("download-group-name").textContent=n==="caso"?"Bloque o procedencia":"Programa";const P=[...new Set(y.map(S).filter(Boolean))].sort((H,oe)=>k.compare(lt(H),lt(oe)));c("download-group-label").hidden=!P.length;const z=t&&Ce?S(t):s.groups[n];l.innerHTML=D("","Todos")+P.map(H=>D(H,lt(H))).join(""),l.value=P.includes(z)?z:z===void 0&&P.includes("tai-2026")&&n==="tema"&&x()==="catalog"?"tai-2026":"";const O=[...new Set(y.filter(H=>!l.value||S(H)===l.value).map(H=>H.block).filter(Boolean))].sort((H,oe)=>k.compare(H,oe));c("download-block-label").hidden=!O.length,b.innerHTML=D("","Todos")+O.map(H=>D(H,H)).join("");const V=Ce?t?.block:s.blocks[n];b.value=O.includes(V)?V:""}function q(){if(!p.isConnected)return;const y=x()==="saved",P=T();h(P),I.hidden=y,E.hidden=!y;const z=c("download-filters");z&&(z.hidden=y&&X.size>=6),j.textContent=navigator.onLine?"":"Sin conexión",C.setAttribute("aria-pressed",String(!y)),w.setAttribute("aria-pressed",String(y));const O=[...ns([...X.values()]).values()].reduce((Y,fe)=>Y+fe,0),V=O?`${dt(O)} guardados`:"";A.hidden=!V,A.textContent=V,navigator.storage?.estimate&&navigator.storage.estimate().then(({usage:Y=0,quota:fe=0}={})=>{if(!A.isConnected||!fe)return;const Pe=Math.max(0,fe-Y);A.textContent=[V,`${dt(Pe)} libres en este dispositivo`].filter(Boolean).join(" · "),A.hidden=!1}).catch(()=>{}),c("download-tabs").querySelectorAll("[data-download-tab]").forEach(Y=>{Y.setAttribute("aria-pressed",String(Y.dataset.downloadTab===r))});const H=ye(o.trim()),oe=P.filter(Y=>(!Ce||Y.id===Ce)&&(!l.value||S(Y)===l.value)&&(!b.value||Y.block===b.value)&&H.split(/\s+/).every(fe=>ye(`${Y.title} ${lt(S(Y))} ${Y.block??""}`).includes(fe))),he=new Map;for(const Y of oe){const fe=lt(S(Y)),Pe=(n==="tema"||n==="escrito")&&[l.value?"":fe,Y.block].filter(Boolean).join(" · ")||fe;he.has(Pe)||he.set(Pe,[]),he.get(Pe).push(Y)}const N=y?p:f,ce=[..._.values()].some(R.needsRetry);let Le=u;N.innerHTML=[...he].map(([Y,fe])=>{if(!Le)return"";const Pe=fe.slice(0,Le);return Le-=Pe.length,`<section class="download-group">${Y?`<h3>${m(Y)}</h3>`:""}<div class="download-grid">
+        ${Pe.map(Je=>Xs(X.has(Je.id)?{...Je,...X.get(Je.id)}:Je,X.has(Je.id),ce)).join("")}</div></section>`}).join("")||`<p class="muted">${y&&!Mt?"Comprobando descargas…":y&&!X.size?"Aún no tienes descargas.":"No hay materiales con estos filtros."}</p>`,oe.length>u&&N.insertAdjacentHTML("beforeend",`<div class="actions">${L("Ver más","download-more")}</div>`),Ce&&N.insertAdjacentHTML("beforeend",`<div class="actions">${L("Quitar filtro del material","download-reset")}</div>`),y?f.replaceChildren():p.replaceChildren(),c("download-selection").textContent=`${oe.length} ${oe.length===1?"material":"materiales"}`,c("download-reset")&&(c("download-reset").onclick=F),c("download-more")&&(c("download-more").onclick=()=>{const Y=u;u+=12,q(),N.querySelectorAll("[data-pack-card]")[Y]?.querySelector("button")?.focus()})}function F(){Ce="",u=12,q()}c("download-tabs").onclick=y=>{const P=y.target.closest("[data-download-tab]");!P||d||(r=s.tab=P.dataset.downloadTab,n=r==="caso"?s.modes.caso??"caso":r,$.value=o="",F())},C.onclick=()=>{d||(i=s.modes.scope="catalog",F())},w.onclick=()=>{d||(i=s.modes.scope="saved",F())},g.onchange=()=>{n=s.modes.caso=g.value,F()},l.onchange=()=>{s.groups[n]=l.value,s.blocks[n]="",F()},b.onchange=()=>{s.blocks[n]=b.value,F()},$.oninput=()=>{o=$.value,F()},It=()=>{d||q()},q();async function U(y,P,z,O){if(d)return;d=!0;const V=z?.querySelector(".pack-feedback");V&&(V.hidden=!1,V.textContent=y==="packs-save"?"Preparando descarga…":"Borrando archivos…"),O.disabled=!0;try{y==="packs-save"&&navigator.storage?.persist?.().catch(()=>{});const H=await Tt(y,P?{id:P.id,withPdfs:!0}:{},(he,N)=>{V?.isConnected&&(V.textContent=`Descargando · ${Math.round(he/N*100)} %`)});y==="packs-delete"&&ve.delete(P.file),ra(H),q(),document.querySelector(`[data-pack-card="${P?.id}"]`)?.querySelector("button")?.focus(),B(y==="packs-save"?"Descarga lista sin conexión.":"Descarga borrada. El progreso se conserva.")}catch(H){V?.isConnected?V.textContent=H.message:B(H.message)}finally{O.isConnected&&(O.disabled=!1),d=!1}}for(const y of[p,f])y.onclick=P=>{const z=P.target.closest("[data-pack-action]");if(!z||d)return;const O=z.closest("[data-pack-card]"),V=X.get(O.dataset.packCard)??a.get(O.dataset.packCard);if(!V)return;const H=z.dataset.packAction;H==="download"?U("packs-save",V,O,z):H==="delete"?U("packs-delete",V,O,z):eo(V,H).catch(oe=>B(oe.message))};if(!la()){Mt=!0,p.innerHTML="<p>Las descargas sin conexión solo están disponibles al abrir Testario mediante HTTPS.</p>",f.querySelectorAll('[data-pack-action="download"]').forEach(y=>{y.disabled=!0});return}Tt("packs-list").then(y=>{ra(y),q()}).catch(y=>{p.isConnected&&(p.textContent=y.message)})}function es(){const e=c("library-status"),a=c("library-transfer");if(!e||!a)return;const t=je;a.hidden=!t.syncing||!t.total;const s=t.total?Math.floor(t.bytes/t.total*100):0;a.hidden||(a.value=s),e.textContent=t.syncing&&t.total?`Descargando la biblioteca · ${s} %`:t.updated?"Biblioteca nueva descargada. Se aplica al volver a Inicio.":t.error||(t.complete?`Biblioteca completa disponible sin conexión · ${dt(t.size)}`:t.connected?"Comprobando actualizaciones de la biblioteca…":"Conéctate a internet para descargar la biblioteca sin conexión.")}async function oo(){if(location.protocol==="file:")return;v=await se("indice.json"),document.querySelectorAll('[data-view="library"]').forEach(s=>{s.hidden=!v.pdfBase}),Fe(),window.addEventListener("online",Fe),window.addEventListener("offline",Fe),Ae&&(window.addEventListener("focus",Fe),setInterval(()=>{document.hidden||Fe()},6e3)),Se=ca(v.glossary??[]),mt=Object.fromEntries(v.blocks.map(s=>[s.id,s.name.split(" · ")[0]])),await R.migrateLegacy(),await xt();const e=s=>{s.target.closest?.("[data-pdf],[data-case-pdf],[data-summary],[data-reading]")&&ba().catch(()=>{})};Q.addEventListener("pointerover",e,{passive:!0}),Q.addEventListener("focusin",e),Q.addEventListener("click",s=>{const r=s.target.closest("[data-pack-go]");if(r?.dataset.packGo){Ce=r.dataset.packGo,W("downloads"),document.querySelector(`[data-pack-card="${Ce}"]`)?.querySelector("button")?.focus();return}const n=s.target.closest("[data-collection-pdf]");if(!n)return;const i=v.pdfCollection,o=i?.documents[n.dataset.collectionPdf],u=Number(n.dataset.collectionPage);o&&Number.isInteger(u)&&u>=1&&u<=o.pages&&Te({...o,title:n.dataset.collectionTitle,label:`${o.title} · ${i.author}`},u)}),document.addEventListener("click",s=>{const r=s.target.closest("[data-view], [data-go], .brand");r&&(s.preventDefault(),W(r.dataset.view||r.dataset.go||"home"))});const a=c("mas-sheet");c("mas-toggle")?.addEventListener("click",()=>a?.hidden?Cs():bt(!0)),a?.addEventListener("click",s=>{s.target.closest("[data-mas-close]")&&bt(!0)}),a?.addEventListener("keydown",s=>{if(s.key!=="Tab"||a.hidden)return;const r=[...a.querySelectorAll("a[href], button, input, select, [tabindex]")].filter(o=>o.tabIndex>=0&&!o.disabled&&o.getClientRects().length);if(!r.length)return;const n=r[0],i=r[r.length-1];s.shiftKey&&document.activeElement===n?(s.preventDefault(),i.focus()):!s.shiftKey&&document.activeElement===i&&(s.preventDefault(),n.focus())}),document.addEventListener("keydown",s=>{s.key==="Escape"&&a&&!a.hidden&&bt(!0)}),document.addEventListener("click",s=>{document.querySelectorAll(".session-more[open]").forEach(r=>{r.contains(s.target)||(r.open=!1)})}),document.addEventListener("keydown",s=>{if(s.key!=="Escape")return;const r=[...document.querySelectorAll(".session-more[open]")].at(-1);r&&(r.open=!1,r.querySelector("summary")?.focus({preventScroll:!0}))}),window.addEventListener("resize",rt),a?.querySelectorAll('input[name="of-theme"]').forEach(s=>{const r=xs();s.checked=s.value===(["light","dark"].includes(r)?r:"auto"),s.addEventListener("change",()=>Ss(s.value))}),document.addEventListener("keydown",s=>{const r=s.key.toLowerCase(),n=J==="results"&&["e","p","arrowleft","arrowright","enter"].includes(r);if(J!=="session"&&!n||document.querySelector("dialog[open]")||s.repeat||s.ctrlKey||s.altKey||s.metaKey||s.target.closest("input, textarea, select, [contenteditable], #question-pdf"))return;if(J==="session"&&r==="h"){const u=c("study-sheet")??c("exam-sheet");u&&(u.open=!u.open,requestAnimationFrame(rt),s.preventDefault());return}const i=/^[1-4]$/.test(r)?Number(r)-1:r.length===1?"abcd".indexOf(r):-1,o=i>=0?Q.querySelector(`[data-choice="${i}"]:enabled`):r==="m"?c("doubt"):r==="!"?c("report"):r==="s"?c("skip-question"):r==="arrowleft"?c(J==="results"?"previous-result":"previous"):r==="arrowright"?c(J==="results"?"next-result":"next"):r===" "&&!s.target.closest("button, a, summary")?c("show-choices"):r==="enter"&&!s.target.closest("button, a, summary")?J==="results"?c("next-result")??c("summary-result"):c("next"):r==="t"?Q.querySelector(".answer-theory > summary")??c("read-theory"):r==="p"?c("answer-pdf"):r==="e"?c("show-case-context"):null;o&&!o.disabled&&(o.click(),s.preventDefault())}),la()&&Tt("packs-list").then(s=>{const r=[...X.values()].map(i=>`${i.id}:${i.savedAt??""}`).sort().join("|");ra(s);const n=[...X.values()].map(i=>`${i.id}:${i.savedAt??""}`).sort().join("|");J==="home"&&r!==n&&Ve()}).catch(()=>{}),M=await R.activeExam(),M?.paused?(me=M,M=null,Ve()):M?.mode==="exam"?(we(),Ne()):Ve();const t=c("primary-nav");t&&(t.inert=!1),document.querySelectorAll('[data-view="progress"]').forEach(s=>{s.disabled=!1})}oo().catch(e=>{Q.innerHTML=`<section class="panel pad"><h1>El estudio no se ha podido cargar</h1><p>${m(e.message)}</p>
+    <p><button class="button primary" id="reload">Volver a intentar</button></p></section>`,c("reload").onclick=()=>location.reload()});
