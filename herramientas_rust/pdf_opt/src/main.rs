@@ -23,7 +23,9 @@ fn process(src: &Path, dst: &Path, opts: &CompressOptions) -> Result<(u64, u64, 
     let before = fs::metadata(src).map_err(|e| e.to_string())?.len();
     let t0 = Instant::now();
     let input = fs::read(src).map_err(|e| e.to_string())?;
-    let (output, stats) = compress_bytes(&input, opts).map_err(|e| format!("{e}"))?;
+    let (compressed, stats) = compress_bytes(&input, opts).map_err(|e| format!("{e}"))?;
+    // Si el resultado no es más pequeño, se conserva el original byte a byte.
+    let output = if compressed.len() < input.len() { compressed } else { input };
     if let Some(parent) = dst.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
@@ -71,6 +73,7 @@ fn main() {
             Err(e) => { fails += 1; println!("ERR {name}: {e}"); }
         }
     }
+    if fails > 0 { std::process::exit(1); }
     println!("\nResumen: {} ok, {} fallos; {:.1} MB -> {:.1} MB ({:+.1}%) en {:.2}s",
         files.len().saturating_sub(fails), fails,
         total_before as f64 / 1048576.0, total_after as f64 / 1048576.0,

@@ -38,6 +38,8 @@ def main():
         names.append(manifest["downloadsFile"])
     downloads = downloads or []
     names.extend(pack["file"] for pack in downloads)
+    if manifest.get("pdfTopicsFile"):
+        names.append(manifest["pdfTopicsFile"])
     names.extend(item["file"] for item in manifest.get("repositoryCollection", {}).get("topics", {}).values())
     # El pack de bloque apunta al fichero principal del bloque (sin duplicar):
     # sin dedup, ese fichero entraria dos veces en el ZIP (aviso zipfile).
@@ -52,7 +54,10 @@ def main():
     files = [(path, path.relative_to(app).as_posix()) for path in assets]
     if args.con_pdf:
         manifest["pdfBase"] = "./biblioteca/"
-        for topic in manifest.get("pdfTopics", []):
+        pdf_topics = manifest.get("pdfTopics")
+        if pdf_topics is None and manifest.get("pdfTopicsFile"):
+            pdf_topics = load(OUT / manifest["pdfTopicsFile"])
+        for topic in pdf_topics or []:
             name = topic["pdf"]
             if not re.fullmatch(r"pdf/" + PATRON_PROGRAMAS_PDF + r"/[a-z0-9-]+\.pdf", name):
                 raise ValueError(f"Ruta de PDF inválida: {name}")

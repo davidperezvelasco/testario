@@ -47,8 +47,16 @@ def words(text):
     return re.findall(r"\w+", plain)
 
 
+def _pdf_topics(index):
+    topics = index.get("pdfTopics")
+    if topics is None and index.get("pdfTopicsFile"):
+        ruta = DATA / index["pdfTopicsFile"]
+        topics = json.loads(ruta.read_text(encoding="utf-8")) if ruta.is_file() else []
+    return topics or []
+
+
 def topics_with_pdf(index):
-    return {value for item in index["pdfTopics"] if item.get("pdf")
+    return {value for item in _pdf_topics(index) if item.get("pdf")
             for value in (item["id"], item.get("studyTopic")) if value}
 
 

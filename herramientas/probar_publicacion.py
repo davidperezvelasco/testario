@@ -66,7 +66,11 @@ if {"c1-00328", "c1-00333"} & historical.keys():
     fail("cotejo histórico", "los ítems con clave incompatible no deben puntuar")
 
 # Biblioteca oficial y acceso directo a los repasos
-pdf_topics = index.get("pdfTopics") or []
+pdf_topics = index.get("pdfTopics")
+if pdf_topics is None and index.get("pdfTopicsFile"):
+    _p = os.path.join(BASE, "publicacion", "web", "estudio-datos", index["pdfTopicsFile"])
+    pdf_topics = json.load(open(_p, encoding="utf-8")) if os.path.isfile(_p) else []
+pdf_topics = pdf_topics or []
 pdf_programs = collections.Counter(t["program"] for t in pdf_topics)
 esperados = {pid: len(ids_tema(pid)) for pid in ids_registrados()}
 if dict(pdf_programs) != esperados:

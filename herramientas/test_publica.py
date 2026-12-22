@@ -36,7 +36,10 @@ def politica():
 def build():
     if not (DATOS / "indice.json").is_file():
         pytest.skip("sin build publico: ejecuta publicar_estudio.py --publica y empaquetar_web.py")
-    return json.loads((DATOS / "indice.json").read_text(encoding="utf-8"))
+    data = json.loads((DATOS / "indice.json").read_text(encoding="utf-8"))
+    if "pdfTopics" not in data and data.get("pdfTopicsFile"):
+        data["pdfTopics"] = json.loads((DATOS / data["pdfTopicsFile"]).read_text(encoding="utf-8"))
+    return data
 
 
 def _cargar(nombre):
@@ -211,6 +214,9 @@ def test_build_indices_coherentes(build):
     # Índice partido: si hay ficheros perezosos, los campos ya no van inline.
     if build.get("downloadsFile"):
         assert "downloads" not in build and "exams" not in build and "glossary" not in build
+    if build.get("pdfTopicsFile"):
+        assert build.get("guidedSummary"), "el indice debe traer guidedSummary"
+        assert "pdfTopicsFile" in build
     pdf_base = build.get("pdfBase")
     for pack in _lazy(build, "downloads", "downloadsFile"):
         for pdf in pack["pdfs"]:

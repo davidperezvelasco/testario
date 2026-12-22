@@ -52,7 +52,10 @@ def fingerprint(question):
 
 def candidates():
     manifest = load(OUT / "indice.json")
-    topics = {key: item for item in manifest["pdfTopics"] for key in (item["id"], item["studyTopic"])}
+    pdf_topics = manifest.get("pdfTopics")
+    if pdf_topics is None and manifest.get("pdfTopicsFile"):
+        pdf_topics = load(OUT / manifest["pdfTopicsFile"])
+    topics = {key: item for item in (pdf_topics or []) for key in (item["id"], item["studyTopic"])}
     details = {}
     for block in manifest["blocks"]:
         for q in load(OUT / block["file"]):

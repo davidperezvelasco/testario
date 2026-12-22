@@ -1,6 +1,8 @@
 import { searchKey } from "./estudio-orientacion.mjs";
 
 let library;
+let lastDoc = null;
+const PDF_CACHE_MS = 120000;
 
 async function pageParagraphs(page) {
   const { items } = await page.getTextContent();
@@ -48,6 +50,53 @@ function loadLibrary() {
     throw error;
   });
   return library;
+}
+
+function destroyEntry(entry) {
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  entry.loading?.destroy?.().catch(() => {});
+  if (lastDoc === entry) lastDoc = null;
+}
+
+function releaseEntry(entry) {
+  if (!entry) return;
+  entry.refs = Math.max(0, entry.refs - 1);
+  if (entry.refs > 0) return;
+  clearTimeout(entry.timer);
+  entry.timer = setTimeout(() => {
+    if (entry.refs === 0) destroyEntry(entry);
+  }, PDF_CACHE_MS);
+}
+
+async function acquireDocument(url, pdf) {
+  const key = new URL(url, document.baseURI).href;
+  if (lastDoc?.url === key) {
+    lastDoc.refs++;
+    clearTimeout(lastDoc.timer);
+    await lastDoc.loading.promise;
+    return lastDoc;
+  }
+  if (lastDoc) {
+    const prev = lastDoc;
+    lastDoc = null;
+    if (prev.refs === 0) { clearTimeout(prev.timer); prev.loading?.destroy?.().catch(() => {}); }
+  }
+  const loading = pdf.getDocument({ url, isEvalSupported: false, useWasm: false,
+    disableAutoFetch: true, disableStream: true, rangeChunkSize: 65536 });
+  const entry = { url: key, loading, doc: null, refs: 1, timer: 0 };
+  lastDoc = entry;
+  try {
+    entry.doc = await loading.promise;
+    return entry;
+  } catch (error) {
+    if (lastDoc === entry) lastDoc = null;
+    throw error;
+  }
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => { if (lastDoc) { const entry = lastDoc; lastDoc = null; destroyEntry(entry); } });
 }
 
 class StudyPdf extends HTMLElement {
@@ -412,7 +461,8 @@ class StudyPdf extends HTMLElement {
     clearTimeout(this.zoomTimer);
     cancelAnimationFrame(this.pendingScroll);
     this.pendingScroll = 0;
-    this.loading?.destroy().catch(() => {});
+    if (this.pdfEntry) { releaseEntry(this.pdfEntry); this.pdfEntry = null; }
+    this.loading = undefined;
     this.document = undefined;
   }
 
@@ -420,9 +470,11 @@ class StudyPdf extends HTMLElement {
     try {
       const pdf = await loadLibrary();
       if (!this.isConnected) return;
-      this.loading = pdf.getDocument({ url: this.dataset.pdf, isEvalSupported: false, useWasm: false, disableAutoFetch: true, rangeChunkSize: 65536 });
-      this.document = await this.loading.promise;
-      if (!this.isConnected) return;
+      const entry = await acquireDocument(this.dataset.pdf, pdf);
+      if (!this.isConnected) { releaseEntry(entry); return; }
+      this.pdfEntry = entry;
+      this.loading = entry.loading;
+      this.document = entry.doc;
       this.input.disabled = this.querySelector("[data-pdf-go]").disabled = false;
       this.input.max = this.document.numPages;
       const first = await this.document.getPage(1);
@@ -696,6 +748,35 @@ class StudyPdf extends HTMLElement {
     const pdf = this.document;
     let found = 0;
     try {
+      if (this.dataset.textIndex) {
+        try {
+          const response = await fetch(this.dataset.textIndex);
+          if (response.ok) {
+            const indice = await response.json();
+            if (Array.isArray(indice?.pages)) {
+              const rapidos = [];
+              for (let i = 0; i < indice.pages.length && rapidos.length < 30; i++) {
+                const texto = indice.pages[i] || "";
+                const pos = texto.indexOf(query);
+                if (pos >= 0) rapidos.push({ page: i + 1, texto, pos });
+              }
+              for (const hit of rapidos) {
+                const start = Math.max(0, hit.pos - 24);
+                const excerpt = (start ? "…" : "") + hit.texto.slice(start, start + 100);
+                results.append(new Option(`p. ${hit.page} · ${excerpt}`, `${hit.page}:0`));
+                this.findMatches.push({ page: hit.page, offset: 0 });
+                results.hidden = false;
+                found++;
+              }
+              output.textContent = found === 30 ? "Primeras 30 páginas con coincidencia." : found === 1
+                ? "Una página con coincidencia." : found ? `${found} páginas con coincidencias.` : "Sin coincidencias en el texto del PDF.";
+              if (found) this.findIndex = 0;
+              this.updateFindNav();
+              return;
+            }
+          }
+        } catch { /* Sin índice: se usa la búsqueda página a página. */ }
+      }
       const hits = [];
       let next = 1;
       const worker = async () => {

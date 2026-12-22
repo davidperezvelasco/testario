@@ -15,6 +15,21 @@ const labels = { home: "Inicio", guided: "Temas", study: "Tests", review: "Repas
 const number = new Intl.NumberFormat("es-ES", { useGrouping: "always" });
 const score = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 2 });
 const cached = new Map();
+const CACHE_MAX = 8;
+const CACHE_FIJO = /^(?:indice\.json|pdf-catalogo-|glosario-|examenes-|descargas-|creditos\.json)/;
+function cacheHit(file) {
+  const value = cached.get(file);
+  if (value === undefined) return undefined;
+  cached.delete(file); cached.set(file, value);
+  return value;
+}
+function cachePut(file, value) {
+  cached.delete(file); cached.set(file, value);
+  if (cached.size <= CACHE_MAX) return;
+  for (const key of cached.keys()) {
+    if (!CACHE_FIJO.test(key)) { cached.delete(key); break; }
+  }
+}
 const practiceKey = "opofuente-practica-v1";
 const packPracticeKey = "opofuente-practicas-descargables-v1";
 const casePracticeKey = id => `opofuente-caso-${id}-v1`;
@@ -104,7 +119,7 @@ function notify(message) {
 }
 
 function json(file, cache = true) {
-  if (cache && cached.has(file)) return cached.get(file);
+  if (cache && cached.has(file)) return cacheHit(file);
   const promise = fetch(new URL(file, url), cache ? {} : { cache: "no-cache" }).then(response => {
     if (!response.ok) throw Error("Este material necesita una conexión o una copia sin conexión.");
     return response.json();
@@ -112,7 +127,7 @@ function json(file, cache = true) {
     cached.delete(file);
     throw error;
   });
-  if (cache) cached.set(file, promise);
+  if (cache) cachePut(file, promise);
   return promise;
 }
 
@@ -151,13 +166,15 @@ function loadLazy(field, fileField) {
 const loadGlossary = () => loadLazy("glossary", "glossaryFile");
 const loadExams = () => loadLazy("exams", "examsFile");
 const loadDownloads = () => loadLazy("downloads", "downloadsFile");
-const lazyLoaders = { glossary: loadGlossary, exams: loadExams, downloads: loadDownloads };
+const loadPdfTopics = () => loadLazy("pdfTopics", "pdfTopicsFile");
+const lazyLoaders = { glossary: loadGlossary, exams: loadExams, downloads: loadDownloads, pdfTopics: loadPdfTopics };
 async function ensureLazy(fields) {
   await Promise.all(fields.map(field => lazyLoaders[field]?.() ?? Promise.resolve()));
 }
 // Vistas que necesitan un perezoso antes de pintar (go espera su carga).
-const lazyForView = { exam: ["exams"], agenda: ["exams"], study: ["downloads"],
-  library: ["downloads", "glossary"], guided: ["downloads", "glossary"], downloads: ["downloads"] };
+const lazyForView = { exam: ["exams", "pdfTopics"], agenda: ["exams"], study: ["downloads", "pdfTopics"],
+  library: ["downloads", "glossary", "pdfTopics"], guided: ["downloads", "glossary", "pdfTopics"],
+  priorities: ["pdfTopics"], review: ["pdfTopics"], cases: ["pdfTopics"], downloads: ["downloads"] };
 
 // Filas de un pack: los packs de tema traen {rows}, los de bloque apuntan al
 // fichero principal del bloque, que es una lista directa de preguntas.
@@ -404,9 +421,9 @@ async function home() {
   let estudios = [];
   try {
     estudios = await progress.allGuidedStudies();
-    paso = siguientePaso(libraryChoice.program, estudios, directory?.pdfTopics ?? []);
+    paso = siguientePaso(libraryChoice.program, estudios, directory?.pdfTopics ?? directory?.guidedSummary ?? []);
   } catch { /* Sin progreso guiado legible: Inicio usa la práctica guardada o el estado vacío. */ }
-  const pasoTema = paso.temaId ? directory.pdfTopics?.find(t => t.id === paso.temaId) ?? null : null;
+  const pasoTema = paso.temaId ? (directory.pdfTopics ?? directory.guidedSummary ?? []).find(t => t.id === paso.temaId) ?? null : null;
   const programaIds = new Set((directory.pdfTopics ?? []).filter(t => t.program === libraryChoice.program).map(t => t.id));
   const guidedTs = estudios.filter(row => programaIds.has(row?.id) && row.updated)
     .reduce((max, row) => Math.max(max, row.updated), 0);
@@ -1810,13 +1827,15 @@ function collectionQuestionLinks(question) {
 
 async function openPdf(topic, page = 1, { position, onClose, offset = 0 } = {}) {
   if (!topic || !directory.pdfBase) return;
+  try { await ensureLazy(["pdfTopics"]); } catch { /* El tema ya trae sus datos o se usará la copia guardada. */ }
   try { await loadPdfViewer(); } catch { notify("No se pudo cargar el lector de PDF."); return; }
   const file = pdfUrl(topic, page);
   const focused = document.activeElement;
   const dialog = document.createElement("dialog");
   dialog.className = "pdf-reader";
   dialog.setAttribute("aria-label", topic.title);
-  dialog.innerHTML = `<study-pdf data-pdf="${esc(file)}" data-start="${page}" data-offset="${offset}"></study-pdf>`;
+  const indiceTexto = topic.textFile ? ` data-text-index="./estudio-datos/${esc(topic.textFile)}"` : "";
+  dialog.innerHTML = `<study-pdf data-pdf="${esc(file)}" data-start="${page}" data-offset="${offset}"${indiceTexto}></study-pdf>`;
   document.body.append(dialog);
   const viewer = dialog.querySelector("study-pdf");
   viewer.restorePosition(position);
@@ -1918,7 +1937,8 @@ function bindQuestionPdf(q, auto = false, trigger = get("answer-pdf")) {
       const text = closedPosition?.text ?? false;
       const zoom = readingState?.pdfZoom ?? 1;
       reader.dataset.target = target;
-      reader.innerHTML = `<study-pdf data-pdf="${esc(pdfUrl(topic))}" data-start="${start}" data-offset="${section?.offset ?? 0}" data-zoom="${zoom}" ${text ? "data-text" : ""}></study-pdf>`;
+      const indiceTexto = topic.textFile ? ` data-text-index="./estudio-datos/${esc(topic.textFile)}"` : "";
+      reader.innerHTML = `<study-pdf data-pdf="${esc(pdfUrl(topic))}" data-start="${start}" data-offset="${section?.offset ?? 0}" data-zoom="${zoom}" ${text ? "data-text" : ""}${indiceTexto}></study-pdf>`;
       const viewer = reader.querySelector("study-pdf");
       viewer.restorePosition(closedPosition);
       viewer.configure({
@@ -2495,7 +2515,7 @@ function loadGuided() {
     guided = createGuidedView({
   main, directory: () => directory, render: html => setMain("guided", html),
   loadPack: async topic => {
-    try { await ensureLazy(["downloads", "glossary", "exams"]); } catch { /* Sin conexión: manda la copia guardada. */ }
+    try { await ensureLazy(["downloads", "glossary", "exams", "pdfTopics"]); } catch { /* Sin conexión: manda la copia guardada. */ }
     const id = `tema-${topic.id}`;
     const online = studyOnline() || nativeLibrary.complete;
     const saved = savedDownloads.get(id);
@@ -2520,7 +2540,7 @@ function loadGuided() {
   }).finally(() => { guidedPromise = null; });
   return guidedPromise;
 }
-const abrirGuiado = (...args) => loadGuided().then(g => g.open(...args)).catch(error => notify(error.message));
+const abrirGuiado = (...args) => ensureLazy(["pdfTopics"]).catch(() => {}).then(() => loadGuided()).then(g => g.open(...args)).catch(error => notify(error.message));
 
 const pages = { home, guided: () => guided.catalog(), study: studySetup, exam: examSetup, agenda, review: reviewSetup,
   cases: caseSetup, library, priorities: priorityView, progress: progressView, downloads: downloadsView };
@@ -2602,7 +2622,7 @@ async function loadSession(mode, load) {
     setMain(view, '<p role="status">Preparando preguntas…</p>');
     // La sesión usa glosario (definiciones) y exámenes (etiqueta de clave):
     // se piden aquí, una vez por sesión de app, sin bloquear el índice.
-    try { await ensureLazy(["glossary", "exams", "downloads"]); } catch { /* Offline sin copia: la sesión sigue sin glosario. */ }
+    try { await ensureLazy(["glossary", "exams", "downloads", "pdfTopics"]); } catch { /* Offline sin copia: la sesión sigue sin glosario. */ }
     const data = await load();
     if (launchVersion !== stamp) return;
     if (!data.rows.length) {

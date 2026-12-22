@@ -78,12 +78,28 @@ def main(argv=None):
             problemas.append("el indice no es el publico (pdfBase debe ser null o ./)")
         if indice.get("pdfCollection"):
             problemas.append("el indice publico no debe llevar pdfCollection")
+        pdf_topics = indice.get("pdfTopics")
+        if pdf_topics is None and indice.get("pdfTopicsFile"):
+            ruta_temas = web / "estudio-datos" / indice["pdfTopicsFile"]
+            if ruta_temas.is_file():
+                try:
+                    pdf_topics = json.loads(ruta_temas.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as e:
+                    problemas.append(f"pdfTopicsFile no parsea: {e}")
+                    pdf_topics = []
+            else:
+                problemas.append(f"falta pdfTopicsFile: {indice['pdfTopicsFile']}")
+                pdf_topics = []
         pdf_refs = []
-        for topic in indice.get("pdfTopics") or []:
+        for topic in pdf_topics or []:
             for pdf in (topic.get("pdf"), (topic.get("reading") or {}).get("pdf"),
                         (topic.get("summary") or {}).get("pdf")):
                 if pdf:
                     pdf_refs.append(pdf)
+            for sub in (topic, topic.get("reading") or {}, topic.get("summary") or {}):
+                tf = sub.get("textFile")
+                if tf and f"estudio-datos/{tf}" not in hay:
+                    problemas.append(f"textFile ausente: {tf}")
         pdf_refs = sorted(set(pdf_refs))
         if pdf_refs and pdf_base != "./":
             problemas.append("el indice tiene PDF en pdfTopics pero pdfBase no es ./")
@@ -131,7 +147,7 @@ def main(argv=None):
         elif pdf_refs:
             problemas.append("falta la carpeta pdf/ con los PDF publicos")
         refs = []
-        for clave in ("theoryFile", "caseFile", "openFile", "examenesFile"):
+        for clave in ("theoryFile", "caseFile", "openFile", "examenesFile", "pdfTopicsFile"):
             if indice.get(clave):
                 refs.append(indice[clave])
         refs.extend((indice.get("materialFiles") or {}).values())

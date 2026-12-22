@@ -1842,10 +1842,18 @@ def main():
     directory["glossaryFile"] = chunk("glosario", directory.pop("glossary", []))
     directory["examsFile"] = chunk("examenes", directory.pop("exams", []))
     directory["downloadsFile"] = chunk("descargas", directory.pop("downloads", []))
+    # Catálogo de temas con PDF: el arranque de Inicio solo necesita un resumen
+    # mínimo (guidedSummary); Temas/Biblioteca/PDF piden pdfTopicsFile.
+    pdf_topics = directory.pop("pdfTopics", []) or []
+    if pdf_topics:
+        directory["pdfTopicsFile"] = chunk("pdf-catalogo", pdf_topics)
+        directory["guidedSummary"] = [{k: item[k] for k in ("id", "studyTopic", "program", "label", "title", "guided") if k in item}
+                                      for item in pdf_topics]
     atomic_json(OUT / "indice.json", encode(directory))
     keep = {"indice.json", directory.get("caseFile"), directory.get("theoryFile"), directory.get("openFile"),
             directory.get("examenesFile"), directory.get("creditosFile"),
-            directory.get("glossaryFile"), directory.get("examsFile"), directory.get("downloadsFile")}
+            directory.get("glossaryFile"), directory.get("examsFile"), directory.get("downloadsFile"),
+            directory.get("pdfTopicsFile")}
     # Los packs de bloque apuntan al bloque principal (ya en keep vía blocks);
     # el resto de packs conserva su fichero descarga-* en la lista siguiente.
     keep.update(pack["file"] for pack in json.loads((OUT / directory["downloadsFile"]).read_text(encoding="utf-8")))
@@ -1853,6 +1861,11 @@ def main():
     keep.update((directory.get("materialFiles") or {}).values())
     keep.update(item["file"] for item in repository.get("topics", {}).values())
     keep.update("figuras/" + name for name in (directory.get("figureFiles") or []))
+    if directory.get("pdfTopicsFile") and (OUT / directory["pdfTopicsFile"]).is_file():
+        for _tema in json.loads((OUT / directory["pdfTopicsFile"]).read_text(encoding="utf-8")):
+            for _sub in (_tema, _tema.get("reading") or {}, _tema.get("summary") or {}):
+                if _sub.get("textFile"):
+                    keep.add(_sub["textFile"])
     for root, _, files in os.walk(OUT):
         for name in files:
             path = Path(root) / name
@@ -1860,6 +1873,10 @@ def main():
             if relative in {item for item in keep if item}:
                 continue
             path.unlink(missing_ok=True)
+    if args.publica:
+        from optimizar_pdfs import optimizar_publico
+        stats_pdf = optimizar_publico(PUBLIC_OUT.parent)
+        print(json.dumps({"pdf_rust": stats_pdf}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

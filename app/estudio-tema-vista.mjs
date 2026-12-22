@@ -735,7 +735,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
       const [{ guided: route, rows, topic: packageTopic }, state] = await Promise.all([loadPack(topic), progress.guidedStudy(id)]);
       if (stamp !== version) return;
       if (!route) throw Error("Actualiza la descarga de este tema para abrir el recorrido.");
-      topic = packageTopic ?? topic;
+      topic = packageTopic ? { ...packageTopic, ...topic } : topic;
       const bank = guidedQuestions(route, rows);
       const sections = new Map(route.sections.map(s => [s.id, s]));
       const cards = route.cards.length ? route.cards : topic.review?.exercise && topic.review?.answer

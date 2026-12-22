@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
@@ -306,6 +307,29 @@ def quitar_comentarios_agente(nombre, texto):
     return texto
 
 
+def minificar_con_esbuild(objetivo: Path, nombre: str):
+    """Minifica en el build sin cambiar nombres ni resolver imports (sin bundle)."""
+    if nombre.startswith("vendor/") or nombre == "estudio-sw.mjs":
+        return
+    if not nombre.endswith((".mjs", ".js", ".css")):
+        return
+    npx = shutil.which("npx.cmd") or shutil.which("npx")
+    if not npx:
+        raise SystemExit("Falta npx/esbuild para minificar el build público.")
+    temporal = objetivo.with_name(objetivo.name + ".min")
+    cmd = [npx, "--yes", "esbuild@0.28.2", str(objetivo), "--minify",
+           "--charset=utf8", f"--outfile={temporal}"]
+    if nombre.endswith((".mjs", ".js")):
+        cmd.append("--format=esm")
+    else:
+        cmd.append("--loader:.css=css")
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0 or not temporal.is_file() or temporal.stat().st_size == 0:
+        temporal.unlink(missing_ok=True)
+        raise SystemExit(f"No se pudo minificar {nombre}: {(r.stderr or r.stdout)[:400]}")
+    temporal.replace(objetivo)
+
+
 def verificar_sin_rastros(datos):
     """Falla si algun JSON publico conserva un rastro interno conocido."""
     fallos = []
@@ -357,6 +381,7 @@ def main():
         if objetivo.is_file() and objetivo.suffix.lower() in {".mjs", ".js", ".css", ".html"}:
             limpio = quitar_comentarios_agente(nombre, objetivo.read_text(encoding="utf-8"))
             objetivo.write_text(limpio, encoding="utf-8")
+            minificar_con_esbuild(objetivo, nombre)
     config = json.loads((app / "config-publica.json").read_text(encoding="utf-8"))
     aplicar_url_web(destino, base_web(config.get("urlWeb", "")))
     # La raíz pública es esta página (GitHub Pages sirve index.html antes que

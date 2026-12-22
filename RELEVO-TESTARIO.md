@@ -857,3 +857,24 @@ y el coordinador aplicó todo lo que señaló:
   PDF.js en cliente y usar Rust en el build; no reescribir el visor a WASM.
 - **Verificación**: `verificar_web` 864/322,5 MB 0/0; Node 80/0; pytest 472 + 1
   skipped; red de Inicio comprobada (16 peticiones, sin PDF.js ni pack de tema).
+
+## 22-12-2026 (tarde): Fase 2/3 completa (Neon + Sonnet + Rust en el build)
+
+- **Índice partido**: `pdfTopics` a `pdf-catalogo-*.json`; raíz 359 KB→139 KB;
+  `guidedSummary` para Inicio; catálogo perezoso precargado por el SW para
+  offline (Temas con 34 tarjetas sin red desde la primera instalación).
+- **Build minificado** (esbuild fijado 0.28.2, SW excluido): JS 412→261 KB,
+  CSS 190→149 KB; `modulepreload`; SW v29 con armazón perezoso (Temas/PDF) y
+  metadatos en RUNTIME_CACHE.
+- **LRU** en `cached` (8 entradas, fijando índice/glosario/catálogos) y caché
+  del último `PDFDocumentProxy` (120 s, refs para dos visores,
+  `disableStream: true`).
+- **Rust en build** (`optimizar_pdfs.py` + `herramientas_rust/pdf_opt` +
+  flpdf): 330 PDFs → 321 optimizados, 19 linealizados, 9 conservados;
+  200,02→174,51 MB (-12,8 %), 0 fallos de validación; versiones, catálogo de
+  descargas y `pdfTopicsFile` actualizados; originales intactos.
+- **Búsqueda PDF**: 51 índices de texto (50 PDFs de 60+ págs., 19,9 MB);
+  `b1-t01` «amparo» 1,54 s→0,12 s; respaldo a workers si falta.
+- **Build final**: 916 ficheros, 316,5 MB; Inicio 3G 3,89 s (antes 7,20 s),
+  canvas PDF 0,87 s (antes 1,39 s); offline Inicio+Temas comprobado. Node 80/0,
+  pytest 472 + 1 skip, `verificar_web` 0/0.
