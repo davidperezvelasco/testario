@@ -924,3 +924,8 @@ y el coordinador aplicó todo lo que señaló:
 - **Verificación**: SW v31; Node 83/0; pytest 483 + 1 skip; `probar_descargas_tablet.py`
   OK; `verificar_web` 990 ficheros / 319,4 MB, 0/0. ZIP/APK privada y
   APK/AAB públicos 1.0.1 (22) regenerados.
+
+## 22-12-2026: automatización de rondas Opus auditor / Sonnet actuador
+
+- `herramientas/ronda_claude_auto.py`: comprueba cuota de Claude con una llamada mínima; si no hay cuota termina sin tocar nada. Si hay cuota y el árbol `main` está limpio: Opus 5.6 audita, Sonnet 5.6 implementa el top 3, se ejecutan Node + pytest + `empaquetar_web` + `verificar_web`; solo si todo pasa hace commit/push a `main` y despliega en `gh-pages` con `herramientas/desplegar_gh_pages.py`. Si algo falla deja los cambios sin commitear y escribe el parte en `informes/publicacion/ronda-auto-*.md`.
+- Tarea programada en T3 Code: cada 4 horas; si la cuota sigue agotada el script sale en segundos. Los ZIP/APK móviles no se reconstruyen automáticamente.
