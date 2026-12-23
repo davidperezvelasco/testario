@@ -806,3 +806,5 @@ body[data-sesion="examen"] .insight { position: relative; z-index: 1; }
 }
 
 .of study-pdf .pdf-hit { position: absolute; left: 4%; right: 4%; height: 2.2em; background: rgba(255, 221, 0, .38); border-radius: 4px; pointer-events: none; z-index: 2; }
+
+.of .answer-vigencia { margin: .7rem 0; padding: .6rem .85rem; border-left: 4px solid var(--of-amber); background: var(--of-sand); color: var(--of-ink); border-radius: 8px; font-weight: 600; }

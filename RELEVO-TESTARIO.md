@@ -948,3 +948,11 @@ y el coordinador aplicó todo lo que señaló:
 - Verificación: Node 95/0; pytest 483 + 1 skip; `auditar` 20.941/0;
   `probar_publicacion` 0 problemas con aviso GSI; `probar_descargas_tablet`
   OK; `empaquetar_web`/`verificar_web` 990/319,4 MB 0/0; SW v33 en vivo.
+
+## 23-12-2026: tercera ronda (Opus auditor; implementación al agotarse Sonnet)
+
+- Opus auditó el estado 93c3b04 y propuso: búsqueda/Examen offline, textFile heredado en resúmenes/lecturas, vigencia GSI y Qué estudiar GSI. Sonnet agotó su límite de 5 h antes de actuar; la implementación y verificación se hicieron desde el hilo principal.
+- **Offline**: el SW acepta índices `pdf-texto-vN-*`, `runtime()` consulta también `CONTENT_CACHE`, los packs incluyen su índice de texto con bytes exactos y el visor toma `textFile` del catálogo. Búsqueda rápida y panel Examen funcionan sin red tras descargar el tema.
+- **Resúmenes/lecturas**: `pdfVariant()` evita heredar el `textFile` del temario completo; el visor ignora índices con un número de páginas distinto al documento. Sin índice se busca página a página.
+- **GSI**: `merge_program_batches` valida y publica `vigencia` solo si no es `vigente`; los 361 históricos y 52 discrepancias ya están en bloques/packs. Aviso visible tras responder; las históricas van al final en tandas por tema; simulacros intactos.
+- **Verificación**: Node 95/0; pytest 483 + 1 skip; auditar 20.941/0; `probar_publicacion` 0 problemas (aviso GSI de fichas); `verificar_web` 990/319,5 MB 0/0; SW v34 en vivo.

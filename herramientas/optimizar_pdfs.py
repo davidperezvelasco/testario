@@ -132,6 +132,11 @@ def actualizar_catalogos(web, indice, temas, versiones, tamanos):
             if isinstance(sub, dict) and sub.get("pdf") in versiones:
                 sub["version"] = versiones[sub["pdf"]]
     indices_texto(datos, temas, web)
+    texto_por_pdf = {}
+    for tema in temas:
+        for sub in (tema, tema.get("reading") or {}, tema.get("summary") or {}):
+            if sub.get("pdf") and sub.get("textFile"):
+                texto_por_pdf[sub["pdf"]] = sub["textFile"]
     retirados = []
     if indice.get("pdfTopics") is None:
         retirados.append(indice["pdfTopicsFile"])
@@ -142,11 +147,19 @@ def actualizar_catalogos(web, indice, temas, versiones, tamanos):
     if descargas and (datos / descargas).is_file():
         packs = json.loads((datos / descargas).read_text(encoding="utf-8"))
         for pack in packs:
+            files = pack.get("files") or {}
+            for key in list(files):
+                if key.startswith("estudio-datos/pdf-texto-"):
+                    del files[key]
             for pdf in pack.get("pdfs") or []:
                 rel = pdf.get("path")
                 if rel in versiones:
                     pdf["version"] = versiones[rel]
                     pdf["bytes"] = tamanos[rel]
+                tf = texto_por_pdf.get(rel)
+                if tf and (datos / tf).is_file():
+                    files[f"estudio-datos/{tf}"] = (datos / tf).stat().st_size
+            pack["files"] = files
         retirados.append(descargas)
         indice["downloadsFile"] = escribir_por_contenido(datos, "descargas", packs)
     (datos / "indice.json").write_text(compacto(indice) + "\n", encoding="utf-8")

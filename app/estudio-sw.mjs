@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v33";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v34";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -14,6 +14,7 @@ const MANIFEST = "estudio-datos/indice.json";
 // descargar material con PDF.
 const PDF_LIBRARY = ["vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs"];
 const CHUNK = /^estudio-datos\/(?:descarga|haddouche)-[a-z0-9-]+-[a-f0-9]{16}\.json$/;
+const PDFTEXT = /^estudio-datos\/pdf-texto-(?:v\d+-)?[a-f0-9]{16}\.json$/;
 const FIGURE = /^estudio-datos\/figuras\/[\w.-]+\.(?:png|jpe?g|webp|gif|svg)$/;
 const PDF = /^pdf\/(?:tai-2026|cyl-soporte-2026|gsi-2026|lecturas|resumenes)\/[a-z0-9-]+\.pdf$/;
 const RECORD = id => new URL("estudio-datos/.descarga-" + id, BASE).href;
@@ -114,6 +115,11 @@ async function runtime(request) {
   const cache = await caches.open(RUNTIME_CACHE);
   const saved = await cache.match(request);
   if (saved) return saved;
+  // Los packs descargados (índices de texto, exámenes) viven en CONTENT_CACHE:
+  // sin red también deben poder servirse desde runtime().
+  const content = await caches.open(CONTENT_CACHE);
+  const downloaded = await content.match(request);
+  if (downloaded) return downloaded;
   const response = await fetch(request);
   if (response.ok) await cache.put(request, response.clone());
   return response;
@@ -155,7 +161,7 @@ self.addEventListener("fetch", event => {
     return;
   }
   if (relative === "legal.html" || relative.startsWith("vendor/pdfjs/") || relative.startsWith("estudio-icon/") || relative.startsWith("estudio-icon-")
-      || /^estudio-datos\/(?:pdf-catalogo|pdf-texto|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/.test(relative)) {
+      || /^estudio-datos\/(?:pdf-catalogo|pdf-texto-(?:v\d+-)?|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/.test(relative)) {
     event.respondWith(runtime(request));
     return;
   }
@@ -239,7 +245,7 @@ function packAssets(pack, manifest, withPdfs) {
     ...(manifest.theoryFile ? [`estudio-datos/${manifest.theoryFile}`] : []),
   ]);
   const assets = Object.entries(pack.files).map(([path, bytes]) => {
-    if (!(CHUNK.test(path) || FIGURE.test(path) || conocidos.has(path))) throw Error("Archivo de descarga inválido.");
+    if (!(CHUNK.test(path) || FIGURE.test(path) || PDFTEXT.test(path) || conocidos.has(path))) throw Error("Archivo de descarga inválido.");
     return { url: new URL(path, BASE).href, bytes };
   });
   const pdfBase = manifest.pdfBase && new URL(manifest.pdfBase, BASE);

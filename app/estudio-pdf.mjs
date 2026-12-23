@@ -832,7 +832,7 @@ class StudyPdf extends HTMLElement {
           if (response.ok) {
             const indice = await response.json();
             if (stale()) return;
-            if (Array.isArray(indice?.pages)) {
+            if (Array.isArray(indice?.pages) && indice.pages.length === pdf.numPages) {
               const rapidos = [];
               for (let i = 0; i < indice.pages.length && rapidos.length < 30; i++) {
                 const texto = indice.pages[i] || "";

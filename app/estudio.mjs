@@ -188,7 +188,7 @@ async function ensureLazy(fields) {
 // Vistas que necesitan un perezoso antes de pintar (go espera su carga).
 const lazyForView = { exam: ["exams", "pdfTopics"], agenda: ["exams"], study: ["downloads", "pdfTopics"],
   library: ["downloads", "glossary", "pdfTopics"], guided: ["downloads", "glossary", "pdfTopics"],
-  priorities: ["pdfTopics"], review: ["pdfTopics"], cases: ["pdfTopics"], downloads: ["downloads"] };
+  priorities: ["pdfTopics"], review: ["pdfTopics"], cases: ["pdfTopics"], downloads: ["downloads", "pdfTopics"] };
 
 // Filas de un pack: los packs de tema traen {rows}, los de bloque apuntan al
 // fichero principal del bloque, que es una lista directa de preguntas.
@@ -250,7 +250,11 @@ function shuffle(items) {
 function studySample(rows, count, prioritizeRecent = false) {
   if (count < 1) return [];
   const year = new Date().getFullYear();
-  const ordered = prioritizeRecent === "official" ? [...rows].sort((a, b) =>
+  const ordered = prioritizeRecent === "topic" ? [...rows].sort((a, b) =>
+    Number(a.vigencia === "historica") - Number(b.vigencia === "historica") ||
+    Number(b.proof === "oficial") - Number(a.proof === "oficial") ||
+    (b.year || 0) - (a.year || 0) ||
+    Number(Boolean(b.x)) - Number(Boolean(a.x)) || a.id.localeCompare(b.id)) : prioritizeRecent === "official" ? [...rows].sort((a, b) =>
     Number(b.proof === "oficial") - Number(a.proof === "oficial") ||
     (b.year || 0) - (a.year || 0) ||
     Number(Boolean(b.x)) - Number(Boolean(a.x)) || a.id.localeCompare(b.id)) : prioritizeRecent ? rows.map(p => {
@@ -1903,10 +1907,14 @@ function pdfTopicFor(id) {
 
 // Resumen breve (PDF corto por tema); null si el tema aún no lo tiene o si
 // esta edición no sirve PDFs (pdfBase null: el botón no debe pintarse).
+function pdfVariant(topic, variante, titulo) {
+  return { ...topic, ...variante, title: `${topic.title} · ${titulo}`, textFile: variante?.textFile };
+}
+
 function summaryOf(topic) {
   if (!directory.pdfBase) return null;
   const source = pdfTopicFor(topic?.id);
-  return source?.summary ? { ...source, ...source.summary, title: `${source.title} · Resumen breve` } : null;
+  return source?.summary ? pdfVariant(source, source.summary, "Resumen breve") : null;
 }
 
 function pdfAvailable(topic) {
@@ -2062,7 +2070,7 @@ function startTopicPractice(topic, related = false, size = 15) {
     const pending = pendingQuestions(selected, pool, cards);
     return { title: related ? `Temas afines · ${topic.label}` : topic.title,
       newOnly: true, topicPractice: related ? undefined : { id: topic.id, size },
-      rows: studySample(pending, size || pending.length, "official") };
+      rows: studySample(pending, size || pending.length, "topic") };
   });
 }
 
@@ -2340,8 +2348,8 @@ function bindPdfShelf() {
     if (btn.dataset.guidedTopic) return abrirGuiado(btn.dataset.guidedTopic);
     const topic = pdfTopicFor(btn.dataset.pdf || btn.dataset.practice);
     if (!topic) return;
-    if (btn.dataset.summary && topic.summary) openPdf({ ...topic, ...topic.summary, title: `${topic.title} · Resumen breve` });
-    else if (btn.dataset.reading && topic.reading) openPdf({ ...topic, ...topic.reading, title: `${topic.title} · Lectura de estudio` });
+    if (btn.dataset.summary && topic.summary) openPdf(pdfVariant(topic, topic.summary, "Resumen breve"));
+    else if (btn.dataset.reading && topic.reading) openPdf(pdfVariant(topic, topic.reading, "Lectura de estudio"));
     else if (btn.dataset.pdf) openPdf(topic, (btn.dataset.quick ? topic.quickPage || topic.overviewPage : topic.overviewPage || topic.quickPage) || 1);
     else chooseTopicPractice(topic).catch(error => notify(error.message));
   };
@@ -2790,6 +2798,12 @@ function questionCode(q, open = false) {
     <pre class="reading-code" tabindex="0"><code>${esc(q.code)}</code></pre></details>` : "";
 }
 
+function avisoVigencia(q) {
+  const text = q?.vigencia === "historica" ? "Normativa o tecnología de su convocatoria; puede no estar vigente." :
+    q?.vigencia === "discrepancia" ? "La clave oficial es discutible; lee la explicación." : "";
+  return text ? `<p class="answer-vigencia" role="note">${text}</p>` : "";
+}
+
 function answerBody(q, choice, compact = false, context) {
   if (!gradable(q)) return '<section><h2>Plantilla pendiente</h2></section>';
   const labels = { definitiva: "Plantilla oficial", oficial: "Plantilla oficial",
@@ -2813,6 +2827,7 @@ function answerBody(q, choice, compact = false, context) {
   const motivoElegido = gradable(q) && Number.isInteger(choice) && choice !== q.c && q.w?.[choice]
     ? `<div class="answer-chosen-reason"><p><strong>Por qué ${letter(choice)} no es correcta:</strong> ${readingInline(q.w[choice])}</p></div>` : "";
   return `<section><h2 id="feedback-title" tabindex="-1">Explicación</h2>
+    ${avisoVigencia(q)}
     ${reason ? `<div class="answer-reading answer-key-idea">${readingText(reason)}</div>` :
       `<p>${q.collectionAuthor ? (directory.pdfBase ? "Consulta Temario PDF para repasar este concepto." : "Consulta el apartado del tema en Temas para repasar este concepto.") : "Explicación pendiente."}</p>`}
     ${term ? `<p class="answer-term"><strong>${esc(term)}</strong> ${esc(meaning)}</p>` : ""}
@@ -3690,9 +3705,11 @@ async function openDownload(pack, action) {
   }
   if (action === "read" || action === "pdf") {
     const data = await json(pack.file);
-    const topic = data.topic;
-    if (topic) openPdf(action === "read" && topic.reading ?
-      { ...topic, ...topic.reading, title: `${topic.title} · Lectura de estudio` } : topic);
+    const raw = data.topic;
+    const catalogTopic = raw ? pdfTopicFor(raw.id) : null;
+    const topic = catalogTopic ? { ...raw, ...catalogTopic } : raw;
+    if (topic) openPdf(action === "read" && topic.reading
+      ? pdfVariant(topic, topic.reading, "Lectura de estudio") : topic);
     return;
   }
   return startDownloadTest(pack, action === "short");

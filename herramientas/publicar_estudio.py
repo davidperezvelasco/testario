@@ -845,6 +845,12 @@ def merge_program_batches(bank, issues):
                 row["pdfSection"] = q["pdfSection"]
             if q.get("context"):
                 row["context"] = q["context"]
+            vigencia = q.get("vigencia")
+            if vigencia is not None:
+                if vigencia not in ("vigente", "historica", "discrepancia"):
+                    raise ValueError(f"Vigencia desconocida en {qid}: {vigencia!r}")
+                if vigencia != "vigente":
+                    row["vigencia"] = vigencia
             additions.append(row)
             existentes.add(qid)
     return bank + additions
@@ -1325,6 +1331,8 @@ def main():
             question["reference"] = p["reference"]
         if p.get("pdfSection"):
             question["pdfSection"] = p["pdfSection"]
+        if p.get("vigencia"):
+            question["vigencia"] = p["vigencia"]
         if p.get("code"):
             question["code"] = p["code"]
         if p.get("collectionRef"):

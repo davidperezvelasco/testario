@@ -591,6 +591,8 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
       ${answer ? `<div class="row"><span class="node ${answer.correct ? "done" : "gt-node-bad"}" aria-hidden="true">${answer.correct ? icoCheck : icoCross}</span>
         <h2>${answer.correct ? "Correcta" : "Incorrecta"}</h2></div>` : ""}
       ${repetirEnLinea ? `<p class="space"><b>Respuesta correcta</b> ${inline(q.o[q.c])}</p>` : ""}
+      ${q.vigencia === "historica" ? '<p class="answer-vigencia" role="note">Normativa o tecnología de su convocatoria; puede no estar vigente.</p>' :
+        q.vigencia === "discrepancia" ? '<p class="answer-vigencia" role="note">La clave oficial es discutible; lee la explicación.</p>' : ""}
       <div class="space" style="font:1.16rem/1.58 var(--of-book)">${reading(q.x)}</div>
       </section>`;
   }
