@@ -1,6 +1,7 @@
 """Prueba en Edge las descargas, el visor, la corrección y el borrado en modo avión."""
 
 import argparse
+import json
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -13,6 +14,7 @@ from servir_tablet import PublishedFiles
 
 class TestServer(PublishedFiles):
     unavailable = set()
+    replaced = {}
 
     def log_message(self, *_):
         pass
@@ -20,6 +22,15 @@ class TestServer(PublishedFiles):
     def do_GET(self):
         if self.path.split("?", 1)[0] in self.unavailable:
             self.send_error(503)
+            return
+        body = self.replaced.get(self.path.split("?", 1)[0])
+        if body is not None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(body)
             return
         super().do_GET()
 
@@ -275,6 +286,72 @@ def interrupted(browser, url):
     context.close()
 
 
+def failed_update(browser, url):
+    """Se publica otra edición y «Actualizar» se corta: la anterior sigue abriendo sin red."""
+    context = browser.new_context(viewport={"width": 1100, "height": 680})
+    page = context.new_page()
+    page.goto(url)
+    open_downloads(page)
+    save(page, "tema-b1-t01", "tema", "constitución")
+    manifest = context.request.get(urljoin(url, "estudio-datos/indice.json")).json()
+    catalog = download_catalog(context, url, manifest)
+    pack = next(item for item in catalog if item["id"] == "tema-b1-t01")
+    pdf = next(item for item in pack["pdfs"] if item["path"] == "pdf/lecturas/b1-t01.pdf")
+    old, pdf["version"] = pdf["version"], "0" * len(pdf["version"])
+    name = "descargas-" + "f" * 16 + ".json"
+    manifest.pop("downloads", None)
+    manifest["downloadsFile"] = name
+    TestServer.replaced.update({
+        "/estudio-datos/indice.json": json.dumps(manifest).encode("utf-8"),
+        "/estudio-datos/" + name: json.dumps(catalog).encode("utf-8"),
+    })
+    TestServer.unavailable.add("/biblioteca/pdf/lecturas/b1-t01.pdf")
+    row = '#download-saved [data-pack-card="tema-b1-t01"]'
+
+    def update():
+        open_downloads(page)
+        tab(page, "tema")
+        page.locator("#show-saved").click()
+        page.locator(row).get_by_text("Gestionar", exact=True).click()
+        page.locator(f'{row} [data-pack-action="download"]').click()
+
+    try:
+        # La primera recarga sirve el índice guardado y deja el nuevo, con su catálogo, en caché.
+        page.reload()
+        wait_ready(page)
+        page.wait_for_function("""async name => {
+            for (const key of await caches.keys()) {
+                if (!key.startsWith('opofuente-estudio-shell-')) continue;
+                const saved = await (await caches.open(key)).match(new URL('estudio-datos/indice.json', location.href));
+                if (saved && (await saved.json()).downloadsFile === name) return true;
+            }
+            return false;
+        }""", arg=name)
+        page.reload()
+        update()
+        expect(page.locator(f"{row} .pack-feedback")).to_contain_text("No se pudo guardar todo el material")
+        context.set_offline(True)
+        page.reload()
+        open_downloads(page)
+        tab(page, "tema")
+        expect(page.locator(row).get_by_text("Listo sin conexión")).to_be_visible()
+        page.locator(f'{row} [data-pack-action="read"]').click()
+        expect(page.locator("dialog study-pdf canvas").first).to_be_visible(timeout=20000)
+        page.locator("dialog [data-close]").click()
+        context.set_offline(False)
+        TestServer.unavailable.clear()
+        page.reload()
+        update()
+        expect(page.locator("#notification")).to_contain_text("Descarga lista", timeout=30000)
+        saved = page.evaluate('''async () => (await (await caches.open("opofuente-descargas-v1")).keys()).map(item => item.url)''')
+        assert any(item.endswith("b1-t01.pdf?v=" + pdf["version"]) for item in saved), saved
+        assert not any(item.endswith("lecturas/b1-t01.pdf?v=" + old) for item in saved), saved
+    finally:
+        TestServer.unavailable.clear()
+        TestServer.replaced.clear()
+    context.close()
+
+
 def offline_practice(browser, url):
     """Sin red y con otra descarga, reanudar no borra la tanda que no puede cubrir."""
     context = browser.new_context(viewport={"width": 1100, "height": 680})
@@ -490,6 +567,7 @@ def main():
         try:
             run(browser, args.url or local, args.capturas)
             interrupted(browser, local)
+            failed_update(browser, local)
             offline_practice(browser, local)
             leave_exam(browser, local)
             repository_case(browser, local)

@@ -118,11 +118,37 @@ function notify(message) {
   noticeTimeout = setTimeout(() => { notification.textContent = ""; }, 4800);
 }
 
+// Ficheros del índice con hash: <base>-<16 hex>.json.
+const hashedName = /-[a-f0-9]{16}\.json$/;
+let indexRefresh;
+// El nombre que el índice da hoy a un fichero retirado. Si el índice en
+// memoria aún no lo trae, se pide una vez (compartida entre peticiones).
+async function renamed(file) {
+  if (!directory || !hashedName.test(file)) return undefined;
+  const stem = file.replace(hashedName, "");
+  const find = () => [...Object.values(directory), ...Object.values(directory.materialFiles ?? {}),
+    ...(directory.blocks ?? []).map(block => block.file)]
+    .find(name => typeof name === "string" && name !== file && hashedName.test(name) &&
+      name.replace(hashedName, "") === stem);
+  if (find()) return find();
+  indexRefresh ??= fetch(new URL("indice.json", url), { cache: "no-cache" })
+    .then(async response => { if (response.ok) Object.assign(directory, await response.json()); })
+    .catch(() => {})
+    .finally(() => { indexRefresh = undefined; });
+  await indexRefresh;
+  return find();
+}
+
 function json(file, cache = true) {
   if (cache && cached.has(file)) return cacheHit(file);
-  const promise = fetch(new URL(file, url), cache ? {} : { cache: "no-cache" }).then(response => {
-    if (!response.ok) throw Error("Este material necesita una conexión o una copia sin conexión.");
-    return response.json();
+  const request = name => fetch(new URL(name, url), cache ? {} : { cache: "no-cache" });
+  const promise = request(file).then(async response => {
+    // Tras publicar, un índice anterior puede nombrar ficheros ya retirados:
+    // un único reintento con el nombre nuevo. Sin red no se llega aquí.
+    const next = response.status === 404 ? await renamed(file) : undefined;
+    const found = next ? await request(next) : response;
+    if (!found.ok) throw Error("Este material necesita una conexión o una copia sin conexión.");
+    return found.json();
   }).catch(error => {
     cached.delete(file);
     throw error;
@@ -130,6 +156,7 @@ function json(file, cache = true) {
   if (cache) cachePut(file, promise);
   return promise;
 }
+// fin de json()
 
 // Ficheros perezosos del índice (glossaryFile/downloadsFile/examsFile): el
 // índice ya no los trae inline y se piden bajo demanda, una sola vez. Los
@@ -141,23 +168,10 @@ function loadLazy(field, fileField) {
   if (!file) { directory[field] = []; return Promise.resolve(directory[field]); }
   let pending = lazyPromises.get(field);
   if (!pending) {
-    const cargar = nombre => json(nombre).then(data => {
+    pending = json(file).then(data => {
       directory[field] = Array.isArray(data) ? data : [];
       if (field === "glossary") definitions = glossaryLookup(directory.glossary);
       return directory[field];
-    });
-    pending = cargar(file).catch(async error => {
-      // Un indice cacheado de una edicion anterior puede apuntar a un
-      // fichero perezoso ya retirado: se refresca el indice y se reintenta
-      // una vez con el nombre nuevo.
-      if (!studyOnline()) throw error;
-      const fresh = await json("indice.json", false);
-      if (fresh && typeof fresh === "object") {
-        Object.assign(directory, fresh);
-        const next = fresh[fileField];
-        if (next && next !== file) return cargar(next);
-      }
-      throw error;
     }).finally(() => lazyPromises.delete(field));
     lazyPromises.set(field, pending);
   }
@@ -3616,12 +3630,13 @@ function packRow(pack, saved = false, hasMisses = false) {
     ${print(["delete", "Borrar descarga"])}`;
   return `<article class="download-row${saved ? " is-saved" : ""}" data-pack-card="${esc(pack.id)}">
     <div><h3>${esc(pack.title)}</h3><p class="muted">${pack.count} ${pack.kind === "escrito" ? "ejercicios" : "preguntas"}
-      · ${megabytes(bytes)}${saved ? ' · <strong class="ready-pack">Listo sin conexión</strong>' : ""}</p></div>
+      · ${megabytes(bytes)}${!saved ? "" : full.missingReader ? " · <strong>Falta el lector de PDF</strong>" : ' · <strong class="ready-pack">Listo sin conexión</strong>'}</p></div>
     <div class="actions">
       ${saved ? `${topic && pack.withPdfs ? print(["read", "Resumen y esquema"]) : ""}
         ${topic && pack.withPdfs ? print(["pdf", "Temario PDF"]) : ""}
         ${test && pack.count > 15 ? `<button type="button" class="button ${shortFirst ? "primary" : "quiet"}" data-pack-action="short">${shortState ? `Continuar tanda · ${shortState.index + 1}` : "15 preguntas"}</button>` : ""}
         <button type="button" class="button ${shortFirst ? "" : "primary"}" data-pack-action="open">${label}</button>
+        ${full.missingReader ? `<button type="button" class="button quiet" data-pack-action="download"${studyOnline() ? "" : " disabled"}>Completar descarga</button>` : ""}
         <details class="download-manage"><summary>Gestionar</summary><div>${management}</div></details>`
       : `<button type="button" class="button primary" data-pack-action="download"${studyOnline() ? "" : " disabled"}>${topic && pack.pdfs.length ? "Descargar tema" : "Descargar"}</button>`}
     </div><p class="pack-feedback muted" role="status" hidden></p>

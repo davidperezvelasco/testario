@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v31";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v32";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -26,18 +26,11 @@ self.addEventListener("install", event => {
       await cache.addAll([...SHELL.filter(path => path !== "estudio-datos/creditos.json"), MANIFEST]
         .map(path => new URL(path, BASE)));
       await cache.add(new URL("estudio-datos/creditos.json", BASE)).catch(() => {});
-      // El catálogo de temas es perezoso en la página, pero se guarda en la
-      // instalación para que Temas y los PDF funcionen sin conexión desde el inicio.
+      // El catálogo es perezoso en la página, pero se guarda en la instalación
+      // para que Temas, glosario y exámenes funcionen sin conexión desde el
+      // principio (los packs y PDFs siguen siendo bajo demanda).
       try {
-        const manifiesto = await (await cache.match(new URL(MANIFEST, BASE)))?.json();
-        const perezosos = ["pdfTopicsFile", "glossaryFile", "downloadsFile", "examsFile"]
-          .map(campo => manifiesto?.[campo]).filter(Boolean);
-        // Metadatos necesarios para que Temas, glosario y exámenes funcionen
-        // sin conexión desde la primera instalación (los packs y PDFs siguen
-        // siendo bajo demanda).
-        const cacheRuntime = await caches.open(RUNTIME_CACHE);
-        await Promise.all(perezosos.map(nombre =>
-          cacheRuntime.add(new URL("estudio-datos/" + nombre, BASE)).catch(() => {})));
+        await saveLazy(await (await cache.match(new URL(MANIFEST, BASE)))?.json());
       } catch { /* Sin catálogo perezoso: se pedirá al abrir Temas. */ }
       // Descargas con PDF hechas con una versión anterior: completar el lector.
       try {
@@ -59,11 +52,42 @@ self.addEventListener("activate", event => {
   })());
 });
 
+// Guarda en la caché de uso los recursos que falten; espera a todos aunque
+// alguno falle, para que el trabajador no se detenga con escrituras a medias.
+async function saveRuntime(paths, message) {
+  const cache = await caches.open(RUNTIME_CACHE);
+  const results = await Promise.allSettled(paths.map(async path => {
+    const url = new URL(path, BASE).href;
+    if (await cache.match(url)) return;
+    const response = await fetch(url);
+    if (!response.ok) throw Error(message);
+    await cache.put(url, response);
+  }));
+  const failed = results.find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
+
+const saveLazy = manifest => saveRuntime(["pdfTopicsFile", "glossaryFile", "downloadsFile", "examsFile"]
+  .map(field => manifest?.[field]).filter(Boolean).map(name => "estudio-datos/" + name),
+  "No se pudo guardar el catálogo.");
+
+// El índice nuevo solo sustituye al guardado cuando sus ficheros perezosos ya
+// están en caché: sin red, índice y ficheros tienen que ser de la misma edición.
+async function keepIndex(cache, request, response) {
+  const copy = response.clone();
+  try {
+    await saveLazy(await response.clone().json());
+  } catch {
+    if (await cache.match(request)) return;
+  }
+  await cache.put(request, copy).catch(() => {});
+}
+
 async function core(request) {
   const cache = await caches.open(SHELL_CACHE);
   try {
     const response = await fetch(request);
-    if (response.ok) await cache.put(request, response.clone());
+    if (response.ok) await keepIndex(cache, request, response);
     if (response.status < 500) return response;
     return await cache.match(request) ?? response;
   } catch (error) {
@@ -103,7 +127,7 @@ async function fresh(request, event) {
   const saved = await cache.match(request);
   const reload = request.cache === "no-cache" || request.cache === "no-store" || request.cache === "reload";
   const update = fetch(request).then(async response => {
-    if (response.ok) await cache.put(request, response.clone());
+    if (response.ok) await keepIndex(cache, request, response);
     return response;
   }).catch(() => saved);
   if (saved && !reload) {
@@ -155,22 +179,52 @@ async function records() {
   return Promise.all((await index.keys()).map(async key => (await index.match(key)).json()));
 }
 
+const putRecord = (index, record) => index.put(RECORD(record.id),
+  new Response(JSON.stringify(record), { headers: { "Content-Type": "application/json" } }));
+
 async function prune(content, downloads) {
-  const inUse = new Set(downloads.flatMap(pack => pack.assets.map(({ url }) => url)));
+  // La edición anterior de una actualización a medias también está en uso.
+  const inUse = new Set(downloads.flatMap(pack => [...pack.assets, ...(pack.previous?.assets ?? [])]
+    .map(({ url }) => url)));
   await Promise.all((await content.keys()).filter(key => !inUse.has(key.url)).map(key => content.delete(key)));
+}
+
+// "ready": todo guardado; "reader": está el material pero falta PDF.js;
+// "missing": faltan archivos del material.
+async function readiness(pack, content) {
+  const files = await Promise.all(pack.assets.map(({ url }) => content.match(url)));
+  if (!files.every(Boolean)) return "missing";
+  if (!pack.withPdfs) return "ready";
+  const runtime = await caches.open(RUNTIME_CACHE);
+  const reader = await Promise.all(PDF_LIBRARY.map(path => runtime.match(new URL(path, BASE).href)));
+  return reader.every(Boolean) ? "ready" : "reader";
 }
 
 async function overview() {
   const content = await caches.open(CONTENT_CACHE);
   const index = await caches.open(RECORD_CACHE);
   const existing = [];
-  for (const pack of await records()) {
-    const complete = (await Promise.all(pack.assets.map(({ url }) => content.match(url)))).every(Boolean);
-    if (complete) { existing.push({ ...pack, partial: false }); continue; }
-    // Descarga interrumpida: se conserva hasta 24 h para reanudarla sin
-    // volver a bajar lo ya guardado; después se limpia.
-    if (pack.partial && Date.now() - (pack.updatedAt ?? pack.savedAt ?? 0) < 86400000) continue;
-    await index.delete(RECORD(pack.id));
+  for (const record of await records()) {
+    const { previous, ...pack } = record;
+    const state = await readiness(pack, content);
+    if (state === "ready") {
+      // Actualización completada: se suelta la edición anterior.
+      if (record.partial || previous) await putRecord(index, { ...pack, partial: false });
+      existing.push({ ...pack, partial: false });
+      continue;
+    }
+    const oldState = previous ? await readiness(previous, content) : "missing";
+    // Se ofrece la anterior si está completa; si no, la que solo carezca del
+    // lector, marcada como incompleta (sus preguntas sí se pueden usar).
+    if (oldState === "ready") existing.push({ ...previous, partial: false });
+    else if (state === "reader") existing.push({ ...pack, partial: true, missingReader: true });
+    else if (oldState === "reader") existing.push({ ...previous, partial: true, missingReader: true });
+    if (state !== "missing") continue;
+    // Descarga interrumpida: se conserva hasta 24 h para reanudarla sin volver
+    // a bajar lo ya guardado; después se restaura la anterior o se limpia.
+    if (record.partial && Date.now() - (record.updatedAt ?? record.savedAt ?? 0) < 86400000) continue;
+    if (oldState !== "missing") await putRecord(index, { ...previous, partial: false });
+    else await index.delete(RECORD(pack.id));
   }
   await prune(content, await records());
   return existing;
@@ -199,16 +253,8 @@ function packAssets(pack, manifest, withPdfs) {
   return assets;
 }
 
-async function savePdfLibrary() {
-  const cache = await caches.open(RUNTIME_CACHE);
-  await Promise.all(PDF_LIBRARY.map(async path => {
-    const url = new URL(path, BASE).href;
-    if (await cache.match(url)) return;
-    const response = await fetch(url);
-    if (!response.ok) throw Error("No se pudo guardar el lector de PDF. Vuelve a intentarlo con conexión.");
-    await cache.put(url, response);
-  }));
-}
+const savePdfLibrary = () => saveRuntime(PDF_LIBRARY,
+  "No se pudo guardar el lector de PDF. Vuelve a intentarlo con conexión.");
 
 async function save(id, withPdfs, reply) {
   const manifestUrl = new URL(MANIFEST, BASE);
@@ -229,12 +275,15 @@ async function save(id, withPdfs, reply) {
   const baseRecord = { id, file: pack.file, title: pack.title, kind: pack.kind,
     count: pack.count, group: pack.group, block: pack.block, assets,
     withPdfs: Boolean(withPdfs && manifest.pdfBase && pack.pdfs.length) };
-  const previous = await index.match(RECORD(id)).then(r => r ? r.json() : null).catch(() => null);
+  const stored = await index.match(RECORD(id)).then(r => r ? r.json() : null).catch(() => null);
+  // Última edición utilizable: se conserva hasta completar la nueva. Si lo
+  // guardado está a medias, se arrastra la que ya venía protegida.
+  const { previous: kept, ...last } = stored ?? {};
+  const previous = stored && await readiness(last, content) !== "missing" ? last : kept;
   // Registro parcial: si se corta la red, prune() respeta lo ya bajado y la
   // próxima pulsación de Descargar continúa desde ahí.
-  await index.put(RECORD(id), new Response(JSON.stringify({ ...baseRecord,
-    partial: true, savedAt: previous?.savedAt ?? Date.now(), updatedAt: Date.now() }),
-    { headers: { "Content-Type": "application/json" } }));
+  await putRecord(index, { ...baseRecord, ...(previous && { previous }),
+    partial: true, savedAt: stored?.savedAt ?? Date.now(), updatedAt: Date.now() });
   let loaded = 0;
   let firstError;
   const pending = [...assets];
@@ -262,9 +311,7 @@ async function save(id, withPdfs, reply) {
     // Antes de cerrar el registro: sin el lector, «Listo sin conexión» no
     // permitiría abrir los PDF guardados.
     if (baseRecord.withPdfs) await savePdfLibrary();
-    await index.put(RECORD(id), new Response(JSON.stringify({ ...baseRecord,
-      withPdfs: Boolean(withPdfs && manifest.pdfBase && pack.pdfs.length),
-      partial: false, savedAt: Date.now() }), { headers: { "Content-Type": "application/json" } }));
+    await putRecord(index, { ...baseRecord, partial: false, savedAt: Date.now() });
   } finally {
     if (!firstError) await prune(content, await records());
   }

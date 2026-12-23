@@ -148,7 +148,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v31/);
+  assert.match(sw, /opofuente-estudio-shell-v32/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];
@@ -162,7 +162,7 @@ test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async ()
   };
   globalThis.caches = {
     keys: async () => ["opofuente-estudio-shell-v2", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9",
-      "opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v21", "opofuente-estudio-shell-v22", "opofuente-estudio-shell-v23", "opofuente-estudio-shell-v24", "opofuente-estudio-shell-v25", "opofuente-estudio-shell-v26", "opofuente-estudio-shell-v27", "opofuente-estudio-shell-v28", "opofuente-estudio-shell-v29", "opofuente-estudio-shell-v30", "opofuente-estudio-shell-v31", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
+      "opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v21", "opofuente-estudio-shell-v22", "opofuente-estudio-shell-v23", "opofuente-estudio-shell-v24", "opofuente-estudio-shell-v25", "opofuente-estudio-shell-v26", "opofuente-estudio-shell-v27", "opofuente-estudio-shell-v28", "opofuente-estudio-shell-v29", "opofuente-estudio-shell-v30", "opofuente-estudio-shell-v31", "opofuente-estudio-shell-v32", "opofuente-descargas-v1", "opofuente-descargas-indice-v1", "opofuente-estudio-v1", "otra-cache"],
     delete: async name => { deleted.push(name); },
     open: async () => { throw Error("no usado en activate"); },
     match: async () => undefined,
@@ -173,14 +173,14 @@ test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async ()
   handlers.activate({ waitUntil: promise => { waited = promise; } });
   await waited;
   assert.equal(claimed, true);
-  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v2", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v21", "opofuente-estudio-shell-v22", "opofuente-estudio-shell-v23", "opofuente-estudio-shell-v24", "opofuente-estudio-shell-v25", "opofuente-estudio-shell-v26", "opofuente-estudio-shell-v27", "opofuente-estudio-shell-v28", "opofuente-estudio-shell-v29", "opofuente-estudio-shell-v30", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9", "opofuente-estudio-v1"]);
+  assert.deepEqual([...deleted].sort(), ["opofuente-estudio-shell-v11", "opofuente-estudio-shell-v12", "opofuente-estudio-shell-v13", "opofuente-estudio-shell-v14", "opofuente-estudio-shell-v15", "opofuente-estudio-shell-v16", "opofuente-estudio-shell-v17", "opofuente-estudio-shell-v18", "opofuente-estudio-shell-v19", "opofuente-estudio-shell-v2", "opofuente-estudio-shell-v20", "opofuente-estudio-shell-v21", "opofuente-estudio-shell-v22", "opofuente-estudio-shell-v23", "opofuente-estudio-shell-v24", "opofuente-estudio-shell-v25", "opofuente-estudio-shell-v26", "opofuente-estudio-shell-v27", "opofuente-estudio-shell-v28", "opofuente-estudio-shell-v29", "opofuente-estudio-shell-v30", "opofuente-estudio-shell-v31", "opofuente-estudio-shell-v8", "opofuente-estudio-shell-v9", "opofuente-estudio-v1"]);
 });
 
 test("U8 SW v12: indice.json sirve la copia y revalida en segundo plano", async () => {
   const handlers = {};
   const store = new Map();
   const guardada = { ok: true, cuerpo: "catalogo-viejo" };
-  const fresca = { ok: true, cuerpo: "catalogo-nuevo", clone() { return this; } };
+  const fresca = { ok: true, cuerpo: "catalogo-nuevo", clone() { return this; }, json: async () => ({}) };
   store.set("https://example.test/app/estudio-datos/indice.json", guardada);
   globalThis.self = {
     registration: { scope: "https://example.test/app/" },
@@ -209,18 +209,20 @@ test("U8 SW v12: indice.json sirve la copia y revalida en segundo plano", async 
     handlers.fetch({ request: peticion(cache),
       respondWith: promise => { respuesta = promise; },
       waitUntil: promise => { fondo = promise; } });
-    return { respuesta, fondo };
+    // waitUntil llega tras un await: se lee después de tener la respuesta.
+    return { respuesta, fondo: () => fondo };
   };
   // Con copia y petición normal: responde la copia al instante y revalida.
   let { respuesta, fondo } = servir("default");
   assert.equal(await respuesta, guardada);
-  await fondo;
+  assert.ok(fondo());
+  await fondo();
   assert.equal(store.get("https://example.test/app/estudio-datos/indice.json"), fresca);
   // Con recarga explícita: espera a la red aunque haya copia.
   store.set("https://example.test/app/estudio-datos/indice.json", guardada);
   ({ respuesta, fondo } = servir("no-cache"));
-  assert.equal(fondo, undefined);
   assert.equal(await respuesta, fresca);
+  assert.equal(fondo(), undefined);
 });
 
 test("UX-06 SW: save() pide el catálogo perezoso bajo estudio-datos/, no en la raíz", async () => {
