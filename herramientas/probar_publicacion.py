@@ -68,7 +68,7 @@ if {"c1-00328", "c1-00333"} & historical.keys():
 # Biblioteca oficial y acceso directo a los repasos
 pdf_topics = index.get("pdfTopics")
 if pdf_topics is None and index.get("pdfTopicsFile"):
-    _p = os.path.join(BASE, "publicacion", "web", "estudio-datos", index["pdfTopicsFile"])
+    _p = os.path.join(OUT, index["pdfTopicsFile"])
     pdf_topics = json.load(open(_p, encoding="utf-8")) if os.path.isfile(_p) else []
 pdf_topics = pdf_topics or []
 pdf_programs = collections.Counter(t["program"] for t in pdf_topics)
@@ -81,30 +81,37 @@ for topic in pdf_topics:
         fail("biblioteca", f"ruta de PDF inválida: {file}")
     elif not os.path.isfile(os.path.join(BASE, "biblioteca", file)):
         fail("biblioteca", f"falta el PDF: {file}")
+    if not 1 <= (topic.get("quickPage") or 0) <= topic["pages"]:
+        fail("biblioteca", f"página de repaso inválida: {file}")
+    if not 1 <= (topic.get("overviewPage") or 0) <= topic["pages"]:
+        fail("biblioteca", f"falta el marcador del esquema: {file}")
+    review = topic.get("review") or {}
+    if review and any(not isinstance(review.get(field), str) or not review[field].strip()
+                      for field in ("summary", "example", "exercise", "answer")):
+        fail("biblioteca", f"ficha de repaso incompleta: {file}")
+    elif not review and topic.get("program") != "gsi-2026":
+        fail("biblioteca", f"falta la ficha de repaso: {file}")
+    sections = topic.get("sections", [])
+    for section in sections:
+        if not 1 <= section["page"] <= topic["pages"] or not 0 <= section["offset"] <= 1:
+            fail("apartados PDF", f"referencia fuera del documento: {file} / {section['heading']}")
+    priority = topic.get("priority") or {}
+    if priority and (not priority.get("concepts") or any(not isinstance(priority.get(group), dict)
+                                                        for group in ("own", "recent", "extra"))):
+        fail("prioridades", f"falta evidencia publicada para {topic['id']}")
+    elif priority and any(priority["recent"][n] > priority["own"][n] for n in ("series", "preguntas")):
+        fail("prioridades", f"recuentos incompatibles en {topic['id']}")
+    elif not priority and topic.get("program") != "gsi-2026":
+        fail("prioridades", f"falta evidencia publicada para {topic['id']}")
+    elif not priority and topic.get("program") == "gsi-2026":
+        if not any("GSI sin fichas de repaso ni recurrencia" in w[1] for w in warnings):
+            warnings.append(["biblioteca", "GSI sin fichas de repaso ni recurrencia (58 temas); el resto de programas sí las publica"])
 # Todo tema con fuente redactada (tema.tex) debe tener su PDF publicado.
 for pid in ids_registrados():
     publicados = {t["id"] for t in pdf_topics if t["program"] == pid}
     for tid in sorted(ids_tema(pid) - publicados):
         if os.path.isfile(os.path.join(BASE, "biblioteca", "tex", pid, tid, "tema.tex")):
             fail("biblioteca", f"tema con fuente pero sin PDF: {pid}/{tid}")
-    if not 1 <= (topic.get("quickPage") or 0) <= topic["pages"]:
-        fail("biblioteca", f"página de repaso inválida: {file}")
-    if not 1 <= (topic.get("overviewPage") or 0) <= topic["pages"]:
-        fail("biblioteca", f"falta el marcador del esquema: {file}")
-    review = topic.get("review") or {}
-    if any(not isinstance(review.get(field), str) or not review[field].strip()
-           for field in ("summary", "example", "exercise", "answer")):
-        fail("biblioteca", f"ficha de repaso incompleta: {file}")
-    sections = topic.get("sections", [])
-    for section in sections:
-        if not 1 <= section["page"] <= topic["pages"] or not 0 <= section["offset"] <= 1:
-            fail("apartados PDF", f"referencia fuera del documento: {file} / {section['heading']}")
-    priority = topic.get("priority") or {}
-    if not priority.get("concepts") or any(not isinstance(priority.get(group), dict)
-                                           for group in ("own", "recent", "extra")):
-        fail("prioridades", f"falta evidencia publicada para {topic['id']}")
-    elif any(priority["recent"][n] > priority["own"][n] for n in ("series", "preguntas")):
-        fail("prioridades", f"recuentos incompatibles en {topic['id']}")
 if not any(q.get("t") == "b2-t06" and q.get("x") for q in rows.get("b2", [])):
     fail("TAI 2026", "el tema de IA y BI no tiene práctica publicada")
 for code, heading in (

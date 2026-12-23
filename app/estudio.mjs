@@ -292,7 +292,7 @@ function setMain(view, html, focus = true) {
 /* Tema claro/oscuro/automático y hoja «Más» (U2a, armazón). */
 const themeKey = "opofuente-tema-v1";
 function savedTheme() {
-  try { return localStorage.getItem(themeKey) || "light"; } catch { return "light"; }
+  try { return localStorage.getItem(themeKey) || "auto"; } catch { return "auto"; }
 }
 function applyTheme(value) {
   try { localStorage.setItem(themeKey, value); } catch { /* Solo cambia esta sesión. */ }

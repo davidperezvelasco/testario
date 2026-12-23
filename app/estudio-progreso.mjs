@@ -249,9 +249,25 @@ export function isDue(card, now = Date.now()) {
   return card.doubt || (card.card ? Number(card.card.due) <= now : card.last === false);
 }
 
+// Borradores de supuestos escritos (settings «case:<id>»): viajan en la copia.
+const validCaseId = id => /^[a-z0-9._-]+$/i.test(id);
+const validDraft = text => typeof text === "string" && text.length <= 12000;
+
+async function allCaseDrafts() {
+  const rows = await transaction("settings", "readonly", (tx, set) => {
+    const settings = tx.objectStore("settings");
+    const range = IDBKeyRange.bound("case:", "case:\uffff");
+    const keys = settings.getAllKeys(range);
+    const values = settings.getAll(range);
+    values.onsuccess = () => set(keys.result.map((key, i) => [key.slice("case:".length), values.result[i]]));
+  });
+  return Object.fromEntries(rows.filter(([id, text]) => validCaseId(id) && validDraft(text) && text.trim()));
+}
+
 export async function exportProgress() {
-  const [cards, exams, cases, guided] = await Promise.all([allCards(), allExams(), allCaseCompletions(), allGuidedStudies()]);
-  return { format: "opofuente", version: 1, cards, exams, cases, guided };
+  const [cards, exams, cases, guided, drafts] = await Promise.all(
+    [allCards(), allExams(), allCaseCompletions(), allGuidedStudies(), allCaseDrafts()]);
+  return { format: "opofuente", version: 1, cards, exams, cases, guided, drafts };
 }
 
 function validDate(value) {
@@ -291,15 +307,29 @@ export function importProgress(data) {
     return row;
   });
   const cases = Object.entries(data.cases ?? {});
-  if (cases.some(([id, date]) => !/^[a-z0-9._-]+$/i.test(id) || !Number.isFinite(date))) {
+  if (cases.some(([id, date]) => !validCaseId(id) || !Number.isFinite(date))) {
     throw Error("El archivo contiene un supuesto inválido.");
   }
   const guided = data.guided ?? [];
   if (!Array.isArray(guided) || !guided.every(validGuidedStudy)) {
     throw Error("El archivo contiene un progreso de tema no válido.");
   }
+  // Las copias antiguas no traen borradores.
+  const drafts = data.drafts ?? {};
+  if (typeof drafts !== "object" || Array.isArray(drafts) ||
+      Object.entries(drafts).some(([id, text]) => !validCaseId(id) || !validDraft(text))) {
+    throw Error("El archivo contiene un borrador de supuesto inválido.");
+  }
   return transaction(["cards", "exams", "settings"], "readwrite", tx => {
     const settings = tx.objectStore("settings");
+    // Un borrador local nunca se sustituye: solo se añaden los que faltan.
+    for (const [id, text] of Object.entries(drafts)) {
+      if (!text.trim()) continue;
+      const lookup = settings.get(`case:${id}`);
+      lookup.onsuccess = () => {
+        if (lookup.result === undefined) settings.put(text, `case:${id}`);
+      };
+    }
     for (const item of guided) {
       const key = guidedKey(item.id);
       const lookup = settings.get(key);

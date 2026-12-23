@@ -2,10 +2,11 @@
 
 - Si Claude no tiene cuota/disponibilidad, termina sin tocar nada (código 0).
 - Solo actúa con el árbol git limpio y en main.
-- Si las pruebas pasan: minifica/verifica la web, hace commit/push a main y
-  despliega en gh-pages. Si fallan, deja los cambios locales para revisión.
-- No reconstruye ZIP/APK (los artefactos móviles se regeneran aparte cuando
-  cambia el shell). Los informes van a informes/publicacion/.
+- Si las pruebas pasan: minifica/verifica la web, comprueba la publicación,
+  reconstruye el ZIP privado, lo prueba en Edge sin red, hace commit/push a
+  main y despliega en gh-pages. Si algo falla, deja los cambios locales.
+- No reconstruye el APK (se regenera aparte cuando cambia el shell). Los
+  informes van a informes/publicacion/.
 """
 import argparse
 import datetime as dt
@@ -85,12 +86,27 @@ def pruebas():
     return True, "ok"
 
 
+# En orden: la prueba de Edge lee el ZIP que deja empaquetar_estudio.
+PUERTAS = (
+    ("empaquetar_web", (), 600),
+    ("verificar_web", (), 600),
+    ("auditar_explicaciones_estudio", (), 600),
+    ("probar_publicacion", (), 600),
+    ("empaquetar_estudio", ("--con-pdf",), 900),
+    ("probar_descargas_tablet", (), 1200),
+)
+
+
 def construir_y_verificar():
-    for etiqueta, script in (("empaquetar_web", "herramientas/empaquetar_web.py"),
-                             ("verificar_web", "herramientas/verificar_web.py")):
+    for etiqueta, args, timeout in PUERTAS:
         log(f"ejecutando {etiqueta}")
-        r = run([sys.executable, "-B", "-X", "utf8", script], timeout=600)
+        try:
+            r = run([sys.executable, "-B", "-X", "utf8", f"herramientas/{etiqueta}.py", *args], timeout=timeout)
+        except subprocess.TimeoutExpired:
+            log(f"{etiqueta} FALLA")
+            return False, f"{etiqueta}: agotó {timeout} s"
         if r.returncode != 0:
+            log(f"{etiqueta} FALLA")
             return False, etiqueta + ":\n" + ((r.stdout or "") + (r.stderr or ""))[-2500:]
     return True, "ok"
 
@@ -202,10 +218,10 @@ def ronda():
         f"- Auditoría: `{audit_path.relative_to(ROOT).as_posix()}`\n"
         f"- Actuación: `{act_path.relative_to(ROOT).as_posix()}`\n"
         f"- Logs de modelos: {logs}\n"
-        f"- Pruebas: node + pytest OK; empaquetar_web + verificar_web OK.\n"
+        f"- Pruebas OK: node, pytest, {', '.join(etiqueta for etiqueta, _, _ in PUERTAS)}.\n"
         f"- Commit en main: `{git('rev-parse', '--short', 'HEAD').stdout.strip()}`\n"
         f"- Despliegue gh-pages: {'OK' if deploy_ok else 'FALLÓ'}\n"
-        "- ZIP/APK móviles: no regenerados automáticamente (hacerlo cuando cambie el shell).\n",
+        "- ZIP privado reconstruido; APK no regenerado (hacerlo cuando cambie el shell).\n",
         encoding="utf-8")
     log("ronda terminada; resumen en " + resumen_path.name)
     return 0 if deploy_ok else 1

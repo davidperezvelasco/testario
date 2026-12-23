@@ -929,3 +929,22 @@ y el coordinador aplicó todo lo que señaló:
 
 - `herramientas/ronda_claude_auto.py`: comprueba cuota de Claude con una llamada mínima; si no hay cuota termina sin tocar nada. Si hay cuota y el árbol `main` está limpio: Opus 5.6 audita, Sonnet 5.6 implementa el top 3, se ejecutan Node + pytest + `empaquetar_web` + `verificar_web`; solo si todo pasa hace commit/push a `main` y despliega en `gh-pages` con `herramientas/desplegar_gh_pages.py`. Si algo falla deja los cambios sin commitear y escribe el parte en `informes/publicacion/ronda-auto-*.md`.
 - Tarea programada en T3 Code: cada 4 horas; si la cuota sigue agotada el script sale en segundos. Los ZIP/APK móviles no se reconstruyen automáticamente.
+
+## 23-12-2026: segunda ronda automática y continuación manual Opus/Sonnet
+
+- Tarea de las 02:33: Opus auditó y Sonnet implementó conservación de la
+  edición anterior al actualizar descargas, índice atómico con perezosos,
+  PDF.js como requisito de «Listo sin conexión» y pruebas offline; SW v32;
+  commit `f0b8867`; gh-pages actualizado; ronda correcta.
+- Continuación: Sonnet añadió borradores de supuestos (`drafts`) a la copia de
+  seguridad, tema `auto` real por defecto, filtrado de protocolos en enlaces
+  PDF (`http/https/mailto`), aria-label con texto de anotación, SW v33 y
+  puertas completas en `ronda_claude_auto.py` (empaquetar/verificar, auditoría,
+  probar_publicacion, ZIP privado y prueba Edge offline).
+- `probar_publicacion.py` se arregló para el índice partido y la auditoría
+  `auditar_explicaciones_estudio.py` para el glosario perezoso. GSI (58 temas)
+  aún no publica fichas de repaso ni recurrencia: queda como aviso explícito,
+  no como fallo bloqueante; el resto de programas sí las tienen.
+- Verificación: Node 95/0; pytest 483 + 1 skip; `auditar` 20.941/0;
+  `probar_publicacion` 0 problemas con aviso GSI; `probar_descargas_tablet`
+  OK; `empaquetar_web`/`verificar_web` 990/319,4 MB 0/0; SW v33 en vivo.

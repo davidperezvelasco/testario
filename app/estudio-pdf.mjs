@@ -16,6 +16,16 @@ const findIn = (text, query) => {
 };
 const textKey = text => searchKey(joinBroken(text));
 
+// Los enlaces del PDF son contenido no confiable: solo web y correo.
+function safeExternalUrl(value) {
+  try {
+    const url = new URL(value);
+    return ["http:", "https:", "mailto:"].includes(url.protocol) ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 async function pageParagraphs(page) {
   const { items } = await page.getTextContent();
   const height = page.view[3] - page.view[1];
@@ -677,7 +687,10 @@ class StudyPdf extends HTMLElement {
       const left = Math.min(...xs), top = Math.min(...ys);
       const width = Math.max(...xs) - left, height = Math.max(...ys) - top;
       if (width < 2 || height < 2) continue;
-      const external = annotation.url || annotation.unsafeUrl;
+      const raw = annotation.url || annotation.unsafeUrl;
+      const external = raw ? safeExternalUrl(raw) : null;
+      // Un enlace externo con protocolo no admitido no se crea.
+      if (raw && !external) continue;
       const dest = annotation.dest ?? annotation.action?.dest;
       const node = document.createElement(external ? "a" : "button");
       if (external) {
@@ -687,8 +700,10 @@ class StudyPdf extends HTMLElement {
         node.title = "Abrir enlace externo";
       } else {
         node.type = "button";
-        node.title = "Ir al apartado enlazado en el PDF";
-        node.setAttribute("aria-label", `Ir al apartado enlazado de la página ${number}`);
+        const text = (annotation.overlaidText || annotation.contentsObj?.str || "").replace(/\s+/g, " ").trim();
+        node.title = text ? `Ir a: ${text}` : "Ir al apartado enlazado en el PDF";
+        node.setAttribute("aria-label", text ? `Ir a: ${text} (enlace de la página ${number})`
+          : `Ir al apartado enlazado de la página ${number}`);
         node.onclick = event => {
           event.preventDefault();
           event.stopPropagation();

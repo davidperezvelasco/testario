@@ -98,8 +98,12 @@ def number(value):
 
 def main():
     index = read("indice.json")
+    glossary_data = index.get("glossary")
+    if glossary_data is None and index.get("glossaryFile"):
+        ruta_glosario = DATA / index["glossaryFile"]
+        glossary_data = json.loads(ruta_glosario.read_text(encoding="utf-8")) if ruta_glosario.is_file() else []
     glossary = defaultdict(set)
-    for term, _, _, *scope in index["glossary"]:
+    for term, _, _, *scope in (glossary_data or []):
         for topic in scope[0] if scope else [""]:
             glossary[topic].add(term.upper())
     pdf_topics = topics_with_pdf(index)
