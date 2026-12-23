@@ -14,6 +14,7 @@ from servir_tablet import PublishedFiles
 
 class TestServer(PublishedFiles):
     unavailable = set()
+    removed = set()
     replaced = {}
 
     def log_message(self, *_):
@@ -22,6 +23,9 @@ class TestServer(PublishedFiles):
     def do_GET(self):
         if self.path.split("?", 1)[0] in self.unavailable:
             self.send_error(503)
+            return
+        if self.path.split("?", 1)[0] in self.removed:
+            self.send_error(404)
             return
         body = self.replaced.get(self.path.split("?", 1)[0])
         if body is not None:
@@ -352,6 +356,127 @@ def failed_update(browser, url):
     context.close()
 
 
+def old_download(browser, url):
+    """Una descarga a la que le falta un archivo ofrece «Actualizar» y sirve sin red."""
+    context = browser.new_context(viewport={"width": 1100, "height": 680})
+    page = context.new_page()
+    page.goto(url)
+    open_downloads(page)
+    save(page, "tema-b1-t01", "tema", "constitución")
+    missing = page.evaluate('''async () => {
+        const index = await caches.open("opofuente-descargas-indice-v1");
+        const [key] = await index.keys();
+        const record = await (await index.match(key)).json();
+        const asset = record.assets.find(item => item.url.includes("/pdf-texto-"))
+            ?? record.assets.find(item => item.url.includes("examenes"));
+        record.assets = record.assets.filter(item => item !== asset);
+        await index.put(key, new Response(JSON.stringify(record)));
+        await (await caches.open("opofuente-descargas-v1")).delete(asset.url);
+        return asset.url;
+    }''')
+    row = '#download-saved [data-pack-card="tema-b1-t01"]'
+
+    def manage():
+        open_downloads(page)
+        tab(page, "tema")
+        page.locator("#show-saved").click()
+        page.locator(row).get_by_text("Gestionar", exact=True).click()
+
+    page.reload()
+    manage()
+    page.locator(row).get_by_role("button", name="Actualizar").click()
+    expect(page.locator("#notification")).to_contain_text("Descarga lista", timeout=30000)
+    page.reload()
+    manage()
+    expect(page.locator(row).get_by_role("button", name="Actualizar")).to_have_count(0)
+    context.set_offline(True)
+    assert page.evaluate("async url => (await fetch(url)).ok", missing), missing
+    context.close()
+
+
+def reading_position(browser, url):
+    """El visor vuelve a la página donde se cerró; cada PDF guarda la suya."""
+    context = browser.new_context(viewport={"width": 1100, "height": 680})
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    open_downloads(page)
+    save(page, "tema-b1-t01", "tema", "constitución")
+    number = page.locator('dialog input[type="number"]')
+    notice = page.locator("dialog .pdf-resume p")
+    restart = page.locator("dialog [data-restart]")
+
+    def reopen(action="pdf"):
+        open_downloads(page)
+        tab(page, "tema")
+        page.locator("#show-saved").click()
+        page.locator(f'#download-saved [data-pack-card="tema-b1-t01"] [data-pack-action="{action}"]').click()
+        expect(page.locator("dialog study-pdf canvas").first).to_be_visible(timeout=20000)
+
+    reopen()
+    expect(restart).to_be_hidden()
+    number.fill("3")
+    number.press("Enter")
+    expect(page.locator("dialog study-pdf")).to_have_attribute("data-current-page", "3")
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog")).to_have_count(0)
+    page.reload()
+    reopen()
+    expect(notice).to_have_text("Continúas en la p. 3")
+    expect(number).to_have_value("3")
+    page.locator("dialog [data-close]").click()
+    reopen("read")
+    expect(restart).to_be_hidden()
+    page.locator("dialog [data-close]").click()
+    reopen()
+    restart.focus()
+    page.keyboard.press("Enter")
+    expect(number).to_have_value("1")
+    expect(restart).to_be_hidden()
+    page.evaluate("() => window.opofuenteAtras()")
+    expect(page.locator("dialog")).to_have_count(0)
+    reopen()
+    expect(restart).to_be_hidden()
+    expect(number).to_have_value("1")
+    assert not errors, errors
+    context.close()
+
+
+def retired_pack(browser, url):
+    """Se publica otra edición y el pack cambia de nombre: el tema abre sin recargar."""
+    context = browser.new_context(viewport={"width": 1100, "height": 680})
+    page = context.new_page()
+    manifest = context.request.get(urljoin(url, "estudio-datos/indice.json")).json()
+    catalog = download_catalog(context, url, manifest)
+    pack = next(item for item in catalog if item["id"] == "tema-b3-t07")
+    old_file, new_file = pack["file"], "descarga-tema-b3-t07-" + "f" * 16 + ".json"
+    body = context.request.get(urljoin(url, "estudio-datos/" + old_file)).body()
+    page.goto(url)
+    wait_ready(page)
+    open_view(page, "guided")
+    topic = page.locator('[data-guided="open"][data-value="b3-t07"]')
+    expect(topic).to_be_visible(timeout=20000)
+    pack["file"] = new_file
+    name = "descargas-" + "e" * 16 + ".json"
+    manifest.pop("downloads", None)
+    manifest["downloadsFile"] = name
+    TestServer.replaced.update({
+        "/estudio-datos/indice.json": json.dumps(manifest).encode("utf-8"),
+        "/estudio-datos/" + name: json.dumps(catalog).encode("utf-8"),
+        "/estudio-datos/" + new_file: body,
+    })
+    TestServer.removed.add("/estudio-datos/" + old_file)
+    try:
+        with page.expect_response(lambda response: response.url.endswith(new_file)):
+            topic.click()
+        expect(page.locator('.route [data-guided="read"]').first).to_be_visible(timeout=20000)
+    finally:
+        TestServer.removed.clear()
+        TestServer.replaced.clear()
+    context.close()
+
+
 def offline_practice(browser, url):
     """Sin red y con otra descarga, reanudar no borra la tanda que no puede cubrir."""
     context = browser.new_context(viewport={"width": 1100, "height": 680})
@@ -568,6 +693,9 @@ def main():
             run(browser, args.url or local, args.capturas)
             interrupted(browser, local)
             failed_update(browser, local)
+            old_download(browser, local)
+            reading_position(browser, local)
+            retired_pack(browser, local)
             offline_practice(browser, local)
             leave_exam(browser, local)
             repository_case(browser, local)

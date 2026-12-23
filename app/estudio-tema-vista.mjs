@@ -1437,12 +1437,12 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         if (action === "practice10") return practiceTopic?.(topic);
         if (action === "downloads") return goView?.("downloads");
         if (action === "catalog") return catalog();
-        if (action === "resumen") { const resumen = summaryOf(topic); return resumen && openPdf(resumen); }
+        if (action === "resumen") { const resumen = summaryOf(topic); return resumen && openPdf(resumen, 1, { resume: true }); }
         if (action === "pdf") {
           const section = sections.get(value);
           return section
             ? openPdf(topic, section.page, { offset: section.offset })
-            : openPdf(topic, topic.overviewPage || topic.quickPage || 1);
+            : openPdf(topic, topic.overviewPage || topic.quickPage || 1, { resume: true });
         }
         if (action === "read") return readChapter(value);
         if (action === "review-section") return readChapter(value, "top");

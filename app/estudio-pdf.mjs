@@ -26,6 +26,37 @@ function safeExternalUrl(value) {
   }
 }
 
+// Última página leída por ruta de PDF (sin ?v ni #): una edición nueva del
+// documento conserva el sitio. La más reciente va al final.
+const PLACES_KEY = "opofuente-pdf-posiciones-v1";
+const PLACES_MAX = 100;
+const placeKey = url => new URL(url, globalThis.document?.baseURI).pathname;
+
+function readPlaces() {
+  try {
+    const data = JSON.parse(localStorage.getItem(PLACES_KEY));
+    return Array.isArray(data) ? data.filter(item => Array.isArray(item) && typeof item[0] === "string" &&
+      Number.isInteger(item[1]) && item[1] >= 1 && Number.isFinite(item[2]) && item[2] >= 0 && item[2] <= 1) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function savedPlace(url) {
+  const key = placeKey(url);
+  const found = readPlaces().find(item => item[0] === key);
+  return found && { page: found[1], offset: found[2] };
+}
+
+// El principio del documento no se guarda: borra la posición anterior.
+export function savePlace(url, page, offset = 0) {
+  const key = placeKey(url);
+  const places = readPlaces().filter(item => item[0] !== key);
+  const fraction = Math.min(1, Math.max(0, Number(offset) || 0));
+  if (Number.isInteger(page) && page >= 1 && (page > 1 || fraction >= .01)) places.push([key, page, fraction]);
+  try { localStorage.setItem(PLACES_KEY, JSON.stringify(places.slice(-PLACES_MAX))); } catch { /* Sin almacenamiento. */ }
+}
+
 async function pageParagraphs(page) {
   const { items } = await page.getTextContent();
   const height = page.view[3] - page.view[1];
@@ -171,7 +202,7 @@ class StudyPdf extends HTMLElement {
         <button type="button" data-close-find>Cerrar</button>
       </form>
       <div class="pdf-results"><p role="status"></p><span class="pdf-find-nav"><button type="button" data-find-prev aria-label="Coincidencia anterior" disabled>‹</button><output data-find-count aria-live="polite"></output><button type="button" data-find-next aria-label="Coincidencia siguiente" disabled>›</button></span><select aria-label="Coincidencias del PDF" hidden></select></div>
-    </section></div><div class="pdf-paper" tabindex="0" aria-label="Página del documento. Toca para mostrar los controles"><p>Cargando PDF…</p></div>
+    </section><div class="pdf-resume"><p role="status"></p><button type="button" class="button quiet" data-restart hidden>Ir al inicio</button></div></div><div class="pdf-paper" tabindex="0" aria-label="Página del documento. Toca para mostrar los controles"><p>Cargando PDF…</p></div>
     <aside class="pdf-outline" aria-label="Índice del PDF" hidden><header><strong>Índice</strong><button type="button" data-outline-close>Cerrar</button></header><nav></nav></aside>
     <div class="pdf-rail" role="scrollbar" aria-orientation="vertical" aria-label="Posición en el documento" tabindex="0" hidden>
       <span class="pdf-rail-thumb"></span><output class="pdf-rail-label" aria-hidden="true"></output></div>
@@ -206,7 +237,17 @@ class StudyPdf extends HTMLElement {
     };
     if (noche) aplicarNoche(true);
     nightButton.onclick = () => { aplicarNoche(!noche); this.menu.open = false; };
-    this.addEventListener("pdf-page", () => this.renderExams());
+    this.restart = this.querySelector("[data-restart]");
+    this.restart.onclick = () => {
+      this.clearResume();
+      this.go(1);
+      this.paper.focus({ preventScroll: true });
+    };
+    this.addEventListener("pdf-page", () => {
+      this.renderExams();
+      // El aviso deja de tener sentido al pasar de página.
+      if (this.resumedPage && this.page !== this.resumedPage && document.activeElement !== this.restart) this.clearResume();
+    });
     this.input = this.querySelector("input");
     this.output = this.querySelector("output");
     this.back = this.querySelector("[data-back]");
@@ -304,7 +345,8 @@ class StudyPdf extends HTMLElement {
       this.controlScroll = top;
       this.syncRail();
       if (!this.stack || this.pinching || this.pendingScroll) return;
-      this.pendingScroll = requestAnimationFrame(() => { this.pendingScroll = 0; this.visiblePages(); });
+      // Con el visor ya cerrado no se recalcula: se perdería la página leída.
+      this.pendingScroll = requestAnimationFrame(() => { this.pendingScroll = 0; if (this.paper.clientHeight) this.visiblePages(); });
     });
     this.paper.addEventListener("touchstart", event => this.pinch(event), { passive: false });
     this.paper.addEventListener("touchmove", event => {
@@ -499,7 +541,10 @@ class StudyPdf extends HTMLElement {
       const view = first.getViewport({ scale: 1 });
       this.ratio = view.height / view.width;
       if (!this.isConnected) return;
+      // La posición guardada puede ser de una edición más larga.
+      this.page = Math.min(this.page, this.document.numPages);
       this.switchLayout(this.initialPosition);
+      if (this.hasAttribute("data-resume")) this.announceResume();
       this.loadOutline().catch(() => {});
     } catch {
       if (!this.isConnected) return;
@@ -528,6 +573,19 @@ class StudyPdf extends HTMLElement {
         }
       };
     }
+  }
+
+  // La región de estado ya está en el documento: el texto nuevo se anuncia.
+  announceResume() {
+    this.resumedPage = this.page;
+    this.querySelector(".pdf-resume p").textContent = `Continúas en la p. ${this.page}`;
+    this.restart.hidden = false;
+  }
+
+  clearResume() {
+    this.resumedPage = 0;
+    this.querySelector(".pdf-resume p").textContent = "";
+    this.restart.hidden = true;
   }
 
   go(number, offset = 0) {

@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v34");
+  const shell = sw.store("opofuente-estudio-shell-v35");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -237,4 +237,101 @@ test("404 repetido o sin red: un solo reintento y el mensaje de siempre", async 
   const offline = await pageJson(blocks(A), () => { throw TypeError("sin red"); });
   await assert.rejects(offline.json(`temario-${A}.json`), /sin red/);
   assert.equal(offline.calls.length, 1);
+});
+
+// Catálogo de descargas: la edición A se retira al publicar la B.
+const catalog = hash => [{ id: "tema-x", file: `descarga-tema-x-${hash}.json` }];
+const published = hash => ({ downloadsFile: `descargas-${hash}.json` });
+const oldPack = `descarga-tema-x-${A}.json`, newPack = `descarga-tema-x-${B}.json`;
+const newEdition = name => name === "indice.json" ? reply(published(B))
+  : name === `descargas-${B}.json` ? reply(catalog(B)) : name === newPack ? reply({ rows: [] }) : missing();
+
+test("pack retirado: índice y catálogo nuevos una sola vez y reintento", async () => {
+  const directory = { ...published(A), downloads: catalog(A) };
+  const { json, calls } = await pageJson(directory, newEdition);
+  assert.deepEqual(await Promise.all([json(oldPack), json(oldPack, false)]), [{ rows: [] }, { rows: [] }]);
+  assert.equal(calls.filter(name => name === "indice.json").length, 1);
+  assert.equal(calls.filter(name => name === `descargas-${B}.json`).length, 1);
+  assert.equal(directory.downloads[0].file, newPack);
+});
+
+test("pack retirado sin solución: doble 404, tema desaparecido y sin catálogo, sin bucles", async () => {
+  const twice = await pageJson({ ...published(A), downloads: catalog(A) },
+    name => name === newPack ? missing() : newEdition(name));
+  await assert.rejects(twice.json(oldPack), /necesita una conexión/);
+  assert.deepEqual(twice.calls, [oldPack, "indice.json", `descargas-${B}.json`, newPack]);
+  const gone = await pageJson({ ...published(A), downloads: catalog(A) },
+    name => name === `descargas-${B}.json` ? reply([]) : newEdition(name));
+  await assert.rejects(gone.json(oldPack), /necesita una conexión/);
+  assert.equal(gone.calls.length, 3);
+  // Sin catálogo nuevo se conserva el par anterior, para repetirlo después.
+  const directory = { ...published(A), downloads: catalog(A) };
+  const failed = await pageJson(directory, name => name === "indice.json" ? reply(published(B)) : missing());
+  await assert.rejects(failed.json(oldPack), /necesita una conexión/);
+  assert.equal(directory.downloadsFile, `descargas-${A}.json`);
+});
+
+// packNeedsUpdate() vive en la página: se ejecuta su bloque.
+test("descarga antigua: ofrece actualizar si le falta un archivo del pack", async () => {
+  const source = await readFile(new URL("../app/estudio.mjs", import.meta.url), "utf8");
+  const block = source.slice(source.indexOf("function packNeedsUpdate"), source.indexOf("// fin de packNeedsUpdate()"));
+  const needs = new Function("directory", "assetBytes", "base",
+    `${block.replaceAll("import.meta.url", "base")}\nreturn packNeedsUpdate;`)(
+    { pdfBase: "./" }, (pack, url) => pack.assets.find(asset => asset.url === url)?.bytes ?? 0, BASE + "estudio.mjs");
+  const current = edition(A, "aaa");
+  const exams = name => `estudio-datos/descarga-examenes-temario-${name}.json`;
+  current.files[exams(A)] = 3;
+  const saved = { file: current.file, assets: [chunkUrl(A), BASE + exams(A), pdfUrl("aaa")].map(url => ({ url, bytes: 3 })) };
+  assert.equal(needs(saved, current), false);
+  assert.equal(needs(saved, { ...current, files: { ...current.files, [`estudio-datos/pdf-texto-v2-${A}.json`]: 3 } }), true);
+  const renamedExams = { ...current, files: { [`estudio-datos/${current.file}`]: 3, [exams(B)]: 3 } };
+  assert.equal(needs(saved, renamedExams), true);
+});
+
+test("índices de texto: se guardan al usarse y salen sin red", async () => {
+  const sw = await worker();
+  for (const name of [`pdf-texto-v2-${A}.json`, `pdf-texto-${B}.json`]) {
+    assert.equal(await (await sw.request(dataUrl(name))).text(), "abc");
+    sw.net.offline = true;
+    assert.equal(await (await sw.request(dataUrl(name))).text(), "abc", name);
+    sw.net.offline = false;
+  }
+});
+
+test("visor: posiciones por ruta, máximo 100, datos corruptos y sin almacenamiento", async () => {
+  globalThis.HTMLElement ??= class {};
+  globalThis.customElements ??= { define() {}, get() {} };
+  const { savedPlace, savePlace } = await import("../app/estudio-pdf.mjs");
+  const data = new Map();
+  globalThis.localStorage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  const pdf = name => `${BASE}pdf/lecturas/${name}.pdf`;
+  savePlace(pdf("x") + "?v=aaa#page=1", 37, .4);
+  assert.deepEqual(savedPlace(pdf("x") + "?v=bbb"), { page: 37, offset: .4 });
+  assert.equal(savedPlace(`${BASE}pdf/resumenes/x.pdf`), undefined);
+  for (let n = 0; n < 99; n++) savePlace(pdf(`t${n}`), 2);
+  savePlace(pdf("x"), 38);
+  savePlace(pdf("otro"), 2);
+  assert.equal(JSON.parse([...data.values()][0]).length, 100);
+  assert.equal(savedPlace(pdf("t0")), undefined, "sale la más antigua");
+  assert.equal(savedPlace(pdf("x")).page, 38);
+  savePlace(pdf("x"), 1);
+  assert.equal(savedPlace(pdf("x")), undefined, "ir al inicio la borra");
+  for (const broken of ["{", "{}", '[null,["/a",0,0],["/a","2",0]]']) {
+    data.set("opofuente-pdf-posiciones-v1", broken);
+    assert.equal(savedPlace(`${new URL(BASE).origin}/a`), undefined);
+  }
+  globalThis.localStorage = { getItem() { throw Error("bloqueado"); }, setItem() { throw Error("bloqueado"); } };
+  assert.doesNotThrow(() => savePlace(pdf("x"), 5));
+  assert.equal(savedPlace(pdf("x")), undefined);
+  delete globalThis.localStorage;
+});
+
+test("visor: solo las aperturas sin destino propio continúan donde se cerró", async () => {
+  const [page, view] = await Promise.all(["estudio.mjs", "estudio-tema-vista.mjs"]
+    .map(name => readFile(new URL(`../app/${name}`, import.meta.url), "utf8")));
+  assert.match(page, /const place = resume \? places\.savedPlace\(file\) : undefined;/);
+  assert.match(page, /\{ resume: !btn\.dataset\.quick \}/);
+  assert.match(view, /openPdf\(resumen, 1, \{ resume: true \}\)/);
+  assert.match(view, /openPdf\(topic, section\.page, \{ offset: section\.offset \}\)/);
+  assert.match(view, /return openPdf\(topic, paginaPdf\);/);
 });

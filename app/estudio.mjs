@@ -121,18 +121,34 @@ function notify(message) {
 // Ficheros del índice con hash: <base>-<16 hex>.json.
 const hashedName = /-[a-f0-9]{16}\.json$/;
 let indexRefresh;
-// El nombre que el índice da hoy a un fichero retirado. Si el índice en
-// memoria aún no lo trae, se pide una vez (compartida entre peticiones).
+// Pide el índice vigente. El catálogo de descargas en memoria es de la misma
+// edición que su índice: si cambia downloadsFile, se sustituyen juntos.
+async function refreshIndex() {
+  const response = await fetch(new URL("indice.json", url), { cache: "no-cache" });
+  if (!response.ok) return;
+  const next = await response.json();
+  if (Array.isArray(directory.downloads) && next.downloadsFile && next.downloadsFile !== directory.downloadsFile) {
+    const catalog = await fetch(new URL(next.downloadsFile, url))
+      .then(found => found.ok ? found.json() : null).catch(() => null);
+    if (Array.isArray(catalog)) next.downloads = catalog;
+    // Sin catálogo nuevo se conserva el par anterior y el próximo 404 repite.
+    else delete next.downloadsFile;
+  }
+  Object.assign(directory, next);
+}
+// El nombre que el índice o el catálogo de descargas dan hoy a un fichero
+// retirado. Si lo que hay en memoria aún no lo trae, se pide una vez
+// (compartida entre peticiones).
 async function renamed(file) {
   if (!directory || !hashedName.test(file)) return undefined;
   const stem = file.replace(hashedName, "");
   const find = () => [...Object.values(directory), ...Object.values(directory.materialFiles ?? {}),
-    ...(directory.blocks ?? []).map(block => block.file)]
+    ...(directory.blocks ?? []).map(block => block.file),
+    ...(directory.downloads ?? []).map(pack => pack.file)]
     .find(name => typeof name === "string" && name !== file && hashedName.test(name) &&
       name.replace(hashedName, "") === stem);
   if (find()) return find();
-  indexRefresh ??= fetch(new URL("indice.json", url), { cache: "no-cache" })
-    .then(async response => { if (response.ok) Object.assign(directory, await response.json()); })
+  indexRefresh ??= refreshIndex()
     .catch(() => {})
     .finally(() => { indexRefresh = undefined; });
   await indexRefresh;
@@ -1477,7 +1493,7 @@ async function prepareCase(id, pack = undefined) {
     get("back-case").onclick = () => go(pack ? "downloads" : "cases");
     if (get("back-case-top")) get("back-case-top").onclick = () => go(pack ? "downloads" : "cases");
     main.querySelectorAll("[data-case-pdf]").forEach(btn => {
-      btn.onclick = () => openPdf(themes.find(t => t.id === btn.dataset.casePdf));
+      btn.onclick = () => openPdf(themes.find(t => t.id === btn.dataset.casePdf), 1, { resume: true });
     });
   } catch (error) {
     if (version === launchVersion) notify(error.message);
@@ -1872,23 +1888,37 @@ function collectionQuestionLinks(question) {
     ${collectionPdf(entry.kind, entry.key, `Solucionario · p. ${entry.key}`, question.e)}</div>${collectionCredit(collection)}`;
 }
 
-async function openPdf(topic, page = 1, { position, onClose, offset = 0 } = {}) {
+// resume: apertura sin destino propio (Temario, resumen, descargas): continúa
+// donde se cerró. Los saltos a un apartado, pregunta o repaso no lo usan.
+async function openPdf(topic, page = 1, { position, onClose, offset = 0, resume = false } = {}) {
   if (!topic || !directory.pdfBase) return;
   try { await ensureLazy(["pdfTopics"]); } catch { /* El tema ya trae sus datos o se usará la copia guardada. */ }
-  try { await loadPdfViewer(); } catch { notify("No se pudo cargar el lector de PDF."); return; }
+  let places;
+  try { places = await loadPdfViewer(); } catch { notify("No se pudo cargar el lector de PDF."); return; }
   const file = pdfUrl(topic, page);
+  const place = resume ? places.savedPlace(file) : undefined;
   const focused = document.activeElement;
   const dialog = document.createElement("dialog");
   dialog.className = "pdf-reader";
   dialog.setAttribute("aria-label", topic.title);
   const indiceTexto = topic.textFile ? ` data-text-index="./estudio-datos/${esc(topic.textFile)}"` : "";
-  dialog.innerHTML = `<study-pdf data-pdf="${esc(file)}" data-start="${page}" data-offset="${offset}"${indiceTexto}></study-pdf>`;
+  dialog.innerHTML = `<study-pdf data-pdf="${esc(file)}" data-start="${place?.page ?? page}" data-offset="${place?.offset ?? offset}" ${place ? "data-resume" : ""}${indiceTexto}></study-pdf>`;
   document.body.append(dialog);
   const viewer = dialog.querySelector("study-pdf");
   viewer.restorePosition(position);
   viewer.configure({ title: topic.title, close: () => dialog.close(),
     exams: pdfTopicFor(topic.id)?.pdf === topic.pdf ? () => examsForTopic(topic) : undefined });
+  const remember = () => {
+    // Sin documento abierto, o sin haberse movido, no hay sitio que guardar.
+    if (!resume || !viewer.document || (!place && viewer.page === page && viewer.offset < .01)) return;
+    places.savePlace(file, viewer.page, viewer.offset);
+  };
+  window.addEventListener("pagehide", remember);
+  document.addEventListener("visibilitychange", remember);
   dialog.addEventListener("close", () => {
+    remember();
+    window.removeEventListener("pagehide", remember);
+    document.removeEventListener("visibilitychange", remember);
     onClose?.(viewer.readingPosition());
     dialog.remove();
     focused?.focus();
@@ -2348,9 +2378,10 @@ function bindPdfShelf() {
     if (btn.dataset.guidedTopic) return abrirGuiado(btn.dataset.guidedTopic);
     const topic = pdfTopicFor(btn.dataset.pdf || btn.dataset.practice);
     if (!topic) return;
-    if (btn.dataset.summary && topic.summary) openPdf(pdfVariant(topic, topic.summary, "Resumen breve"));
-    else if (btn.dataset.reading && topic.reading) openPdf(pdfVariant(topic, topic.reading, "Lectura de estudio"));
-    else if (btn.dataset.pdf) openPdf(topic, (btn.dataset.quick ? topic.quickPage || topic.overviewPage : topic.overviewPage || topic.quickPage) || 1);
+    if (btn.dataset.summary && topic.summary) openPdf(pdfVariant(topic, topic.summary, "Resumen breve"), 1, { resume: true });
+    else if (btn.dataset.reading && topic.reading) openPdf(pdfVariant(topic, topic.reading, "Lectura de estudio"), 1, { resume: true });
+    else if (btn.dataset.pdf) openPdf(topic, (btn.dataset.quick ? topic.quickPage || topic.overviewPage : topic.overviewPage || topic.quickPage) || 1,
+      { resume: !btn.dataset.quick });
     else chooseTopicPractice(topic).catch(error => notify(error.message));
   };
   render();
@@ -2577,11 +2608,11 @@ function loadGuided() {
     const pack = online ? directory.downloads?.find(item => item.id === id) ?? saved : guidedPack(topic);
     if (!pack) throw Error("Descarga este tema para estudiarlo sin conexión.");
     try {
+      // json() ya resuelve el pack renombrado por una publicación.
       return await json(pack.file);
     } catch (error) {
-      if (!online) throw error;
-      const updated = (await json("indice.json", false)).downloads?.find(item => item.id === id);
-      if (updated && updated.file !== pack.file) return json(updated.file);
+      // Con la red caída a medias vale la copia descargada, aunque sea anterior.
+      if (saved && saved.file !== pack.file) return json(saved.file);
       throw error;
     }
   },
@@ -3614,16 +3645,21 @@ function updateDownloads(data) {
 function packNeedsUpdate(savedPack, catalogPack) {
   if (!catalogPack) return false;
   if (savedPack.file !== catalogPack.file) return true;
-  const oldPdfs = new Map((savedPack.assets ?? []).map(asset => {
+  const oldAssets = new Map((savedPack.assets ?? []).map(asset => {
     const url = new URL(asset.url);
     return [url.pathname, url];
   }));
+  // Archivos nuevos del pack (índice de texto, exámenes…) aunque el principal
+  // no cambie; save() solo descarga los que faltan.
+  if (Object.keys(catalogPack.files ?? {}).some(path => !oldAssets.has(new URL(path, import.meta.url).pathname))) return true;
   return (catalogPack.pdfs ?? []).some(pdf => {
     const target = new URL(pdf.path, new URL(directory.pdfBase, import.meta.url)).pathname;
-    const old = oldPdfs.get(target);
+    const old = oldAssets.get(target);
     return !old || old.searchParams.get("v") !== pdf.version || (pdf.bytes && Number(assetBytes(savedPack, old.href)) !== pdf.bytes);
   });
 }
+
+// fin de packNeedsUpdate()
 
 function assetBytes(pack, url) {
   return (pack.assets ?? []).find(asset => asset.url === url)?.bytes ?? 0;
@@ -3709,7 +3745,7 @@ async function openDownload(pack, action) {
     const catalogTopic = raw ? pdfTopicFor(raw.id) : null;
     const topic = catalogTopic ? { ...raw, ...catalogTopic } : raw;
     if (topic) openPdf(action === "read" && topic.reading
-      ? pdfVariant(topic, topic.reading, "Lectura de estudio") : topic);
+      ? pdfVariant(topic, topic.reading, "Lectura de estudio") : topic, 1, { resume: true });
     return;
   }
   return startDownloadTest(pack, action === "short");

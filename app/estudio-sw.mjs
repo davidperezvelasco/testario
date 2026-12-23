@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v34";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v35";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -161,7 +161,8 @@ self.addEventListener("fetch", event => {
     return;
   }
   if (relative === "legal.html" || relative.startsWith("vendor/pdfjs/") || relative.startsWith("estudio-icon/") || relative.startsWith("estudio-icon-")
-      || /^estudio-datos\/(?:pdf-catalogo|pdf-texto-(?:v\d+-)?|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/.test(relative)) {
+      || PDFTEXT.test(relative)
+      || /^estudio-datos\/(?:pdf-catalogo|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/.test(relative)) {
     event.respondWith(runtime(request));
     return;
   }
