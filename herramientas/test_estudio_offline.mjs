@@ -69,7 +69,7 @@ async function worker() {
   };
   const index = store("opofuente-descargas-indice-v1");
   const recordKey = dataUrl(".descarga-tema-x");
-  return { net, writes, store, send, request,
+  return { net, writes, store, send, request, handlers,
     save: (withPdfs = true) => send("packs-save", { id: "tema-x", withPdfs }),
     list: async () => (await send("packs-list")).packs,
     content: () => [...store("opofuente-descargas-v1").data.keys()].sort(),
@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v35");
+  const shell = sw.store("opofuente-estudio-shell-v36");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -235,7 +235,7 @@ test("404 repetido o sin red: un solo reintento y el mensaje de siempre", async 
   await assert.rejects(twice.json(`temario-${A}.json`), /necesita una conexión/);
   assert.deepEqual(twice.calls, [`temario-${A}.json`, "indice.json", `temario-${B}.json`]);
   const offline = await pageJson(blocks(A), () => { throw TypeError("sin red"); });
-  await assert.rejects(offline.json(`temario-${A}.json`), /sin red/);
+  await assert.rejects(offline.json(`temario-${A}.json`), /^Error: No se pudo cargar el material/);
   assert.equal(offline.calls.length, 1);
 });
 
@@ -334,4 +334,142 @@ test("visor: solo las aperturas sin destino propio continúan donde se cerró", 
   assert.match(view, /openPdf\(resumen, 1, \{ resume: true \}\)/);
   assert.match(view, /openPdf\(topic, section\.page, \{ offset: section\.offset \}\)/);
   assert.match(view, /return openPdf\(topic, paginaPdf\);/);
+});
+
+// Trozo de estudio.mjs entre dos marcas, con fines de línea normalizados.
+async function pageBlock(from, to) {
+  const source = (await readFile(new URL("../app/estudio.mjs", import.meta.url), "utf8")).replaceAll("\r\n", "\n");
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, from);
+  return source.slice(start, end);
+}
+const run = (block, scope, tail = "") => new Function(...Object.keys(scope), `${block}\n${tail}`)(...Object.values(scope));
+const bankDirectory = () => ({ blocks: ["b1", "b2", "b3", "b4"].map(id => ({ id, file: `${id}.json` })), caseFile: "casos.json" });
+
+test("Repasar fallos y dudas: todas las tarjetas pendientes, sin bloque al azar ni filtro fijado", async () => {
+  const presets = await pageBlock('  document.querySelectorAll(".study-preset")', '  ensureLazy(["downloads"]).then(() => { if (form.isConnected)');
+  const press = (preset, cards, chosen = "") => {
+    const calls = { review: [], notices: [], submitted: [] };
+    const block = { value: chosen }, button = { dataset: { preset }, querySelector: () => null, setAttribute() {} };
+    const filters = run(presets, {
+      document: { querySelectorAll: () => [button] }, cards, progress: { isDue: card => card.due },
+      notify: message => calls.notices.push(message), startReview: (items, title) => calls.review.push([items, title]),
+      queue: {}, size: {}, order: {}, presentation: {}, updateFilters() {}, topic: { value: "" }, block,
+      eligeBloquePreset: () => "b3", setTimeout() {}, form: { requestSubmit: () => calls.submitted.push(block.value) },
+      FormData: class { constructor() { this.block = block.value; } },
+    }, "let studyFilters; document.querySelectorAll()[0].onclick(); return studyFilters;");
+    return { ...calls, block: block.value, filters };
+  };
+  const cards = new Map([["q1", { id: "q1", block: "b1", due: true }], ["q4", { id: "q4", block: "b4", due: true }],
+    ["q2", { id: "q2", block: "b2", due: false }]]);
+  const due = press("due", cards);
+  assert.deepEqual(due.review[0][0].map(card => card.id), ["q1", "q4"]);
+  assert.equal(due.submitted.length, 0, "no pasa por el formulario");
+  assert.equal(due.block, "");
+  const none = press("due", new Map());
+  assert.equal(none.review.length, 0);
+  assert.match(none.notices[0], /No tienes repaso pendiente/);
+  for (const preset of ["quick", "official"]) {
+    const result = press(preset, cards);
+    assert.deepEqual(result.submitted, ["b3"], "la tanda usa un solo bloque");
+    assert.equal(result.block, "");
+    assert.equal(result.filters.block, "");
+  }
+  assert.equal(press("quick", cards, "b2").filters.block, "b2", "el bloque elegido se respeta");
+
+  const review = await pageBlock("function startReview", "function reviewSetup");
+  const asked = [];
+  const session = await run(review, {
+    loadSession: (mode, load) => load(), directory: bankDirectory(), gradable: () => true, json: async () => [],
+    questions: async blocks => { asked.push(blocks); return blocks.map(b => ({ id: "q" + b.slice(1) })); },
+  }, `return startReview([{ id: "q1", block: "b1" }, { id: "q4", block: "b4" }], "Repaso");`);
+  assert.deepEqual(asked, [["b1", "b4"]]);
+  assert.deepEqual(session.rows.map(row => row.id), ["q1", "q4"]);
+});
+
+test("wifi sin salida: questions() usa las descargas, marca el resultado y avisa en español", async () => {
+  const block = await pageBlock("// Con conexión, con la biblioteca completa", "function shuffle");
+  const load = ({ packs = [], broken = [] } = {}) => {
+    const calls = [], notices = [];
+    const files = { "b1.json": [{ id: "a", b: "b1" }], "b2.json": [{ id: "c", b: "b2" }],
+      "tema.json": { rows: [{ id: "a", b: "b1" }] } };
+    const questions = run(block, {
+      studyOnline: () => true, nativeLibrary: {}, savedDownloads: new Map(packs.map(pack => [pack.id, pack])),
+      directory: bankDirectory(), blocksForTopics: () => ["b1"], pdfTopicFor: () => undefined,
+      packRows: data => data.rows, notify: message => notices.push(message),
+      json: async file => { calls.push(file); if (broken.includes(file)) throw Error("No se pudo cargar el material."); return files[file]; },
+    }, "return questions;");
+    return { questions, calls, notices };
+  };
+  const pack = { id: "tema-b1-t01", kind: "tema", file: "tema.json" };
+  const rescued = load({ packs: [pack], broken: ["b1.json"] });
+  const rows = await rescued.questions(undefined, ["b1-t01"]);
+  assert.deepEqual(rows.map(row => row.id), ["a"]);
+  assert.equal(rows.partial, true);
+  assert.match(rescued.notices[0], /descargas/);
+  const partial = await load({ packs: [pack], broken: ["b2.json"] }).questions(["b1", "b2"]);
+  assert.deepEqual([partial.map(row => row.id), partial.partial], [["a"], true]);
+  await assert.rejects(load({ broken: ["b1.json"] }).questions(["b1"]), /No se pudo cargar/);
+  await assert.rejects(load({ packs: [pack], broken: ["b2.json"] }).questions(["b2"]), /No se pudo cargar/);
+  const normal = load({ packs: [pack] });
+  assert.equal((await normal.questions(["b1"])).partial, undefined);
+  assert.deepEqual(normal.calls, ["b1.json"], "sin peticiones añadidas");
+});
+
+test("Continuar: una pregunta que solo falta en las descargas no borra la tanda", async () => {
+  const block = await pageBlock('  if (saved && get("resume-practice"))', "\n}\n\nconst option");
+  const resume = async partial => {
+    const button = {}, cleared = [], notices = [];
+    run(block, {
+      saved: { questionIds: ["a", "x"], blocks: ["b1"], index: 0, answers: {} }, get: () => button,
+      fullBank: () => true, questions: async () => Object.assign([{ id: "a" }], partial && { partial }),
+      clearSavedPractice: state => cleared.push(state), home() {}, notify: message => notices.push(message),
+    }, "let launchVersion = 0, session;");
+    await button.onclick();
+    return { cleared, notice: notices.at(-1) };
+  };
+  const kept = await resume(true);
+  assert.equal(kept.cleared.length, 0);
+  assert.match(kept.notice, /Queda guardada/);
+  assert.equal((await resume(false)).cleared.length, 1, "con el banco completo sí está retirada");
+});
+
+test("actualización: el armazón no sale de la caché HTTP y creditos.json es opcional", async () => {
+  const install = async failing => {
+    const sw = await worker();
+    const online = globalThis.fetch;
+    // Caché HTTP con max-age: en modo normal devuelve la copia anterior.
+    globalThis.fetch = async (request, init) => {
+      const url = keyOf(request);
+      if (url === failing) return new Response("", { status: 404 });
+      if (url === INDEX) return online(request);
+      return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
+    };
+    const shell = sw.store("opofuente-estudio-shell-v36");
+    shell.add = async request => {
+      const response = await fetch(request);
+      if (!response.ok) throw TypeError("respuesta no válida");
+      await shell.put(request, response);
+    };
+    shell.addAll = async requests => {
+      const responses = await Promise.all(requests.map(request => fetch(request)));
+      if (responses.some(response => !response.ok)) throw TypeError("respuesta no válida");
+      await Promise.all(requests.map((request, i) => shell.put(request, responses[i])));
+    };
+    let done;
+    sw.handlers.install({ waitUntil: promise => { done = promise; } });
+    return { sw, shell, done };
+  };
+  const ok = await install(BASE + "estudio-datos/creditos.json");
+  await ok.done;
+  const module = BASE + "estudio.mjs";
+  assert.equal(await (await ok.shell.match(module)).text(), "nuevo");
+  const saved = [...ok.shell.data.keys()].filter(url => url !== INDEX);
+  assert.ok(saved.length > 15);
+  for (const url of saved) assert.equal(await (await ok.shell.match(url)).text(), "nuevo", url);
+  // Hueco rellenado después de instalar.
+  await ok.shell.delete(module);
+  assert.equal(await (await ok.sw.request(module)).text(), "nuevo");
+  const broken = await install(module);
+  await assert.rejects(broken.done, /respuesta no válida/);
 });

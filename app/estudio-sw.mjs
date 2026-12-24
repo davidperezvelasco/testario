@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v35";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v36";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -18,6 +18,9 @@ const PDFTEXT = /^estudio-datos\/pdf-texto-(?:v\d+-)?[a-f0-9]{16}\.json$/;
 const FIGURE = /^estudio-datos\/figuras\/[\w.-]+\.(?:png|jpe?g|webp|gif|svg)$/;
 const PDF = /^pdf\/(?:tai-2026|cyl-soporte-2026|gsi-2026|lecturas|resumenes)\/[a-z0-9-]+\.pdf$/;
 const RECORD = id => new URL("estudio-datos/.descarga-" + id, BASE).href;
+// El armazón no lleva hash en el nombre: se pide sin pasar por la caché HTTP
+// (max-age) para no instalar una versión nueva con ficheros de la anterior.
+const uncached = path => new Request(new URL(path, BASE), { cache: "reload" });
 
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(SHELL_CACHE)
@@ -25,8 +28,8 @@ self.addEventListener("install", event => {
       // creditos.json puede faltar en una edición sin build público: su
       // ausencia no debe impedir instalar el resto del armazón.
       await cache.addAll([...SHELL.filter(path => path !== "estudio-datos/creditos.json"), MANIFEST]
-        .map(path => new URL(path, BASE)));
-      await cache.add(new URL("estudio-datos/creditos.json", BASE)).catch(() => {});
+        .map(uncached));
+      await cache.add(uncached("estudio-datos/creditos.json")).catch(() => {});
       // El catálogo es perezoso en la página, pero se guarda en la instalación
       // para que Temas, glosario y exámenes funcionen sin conexión desde el
       // principio (los packs y PDFs siguen siendo bajo demanda).
@@ -104,7 +107,7 @@ async function shell(request) {
   const cache = await caches.open(SHELL_CACHE);
   const saved = await cache.match(request);
   if (saved) return saved;
-  const response = await fetch(request);
+  const response = await fetch(request, { cache: "reload" });
   if (response.ok) await cache.put(request, response.clone());
   return response;
 }

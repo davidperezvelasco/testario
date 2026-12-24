@@ -167,7 +167,9 @@ function json(file, cache = true) {
     return found.json();
   }).catch(error => {
     cached.delete(file);
-    throw error;
+    // Fallo de red (o una portada de acceso en vez del JSON): llega en inglés.
+    throw error instanceof TypeError || error instanceof SyntaxError ?
+      Error("No se pudo cargar el material. Comprueba la conexión o usa una copia sin conexión.", { cause: error }) : error;
   });
   if (cache) cachePut(file, promise);
   return promise;
@@ -234,12 +236,25 @@ function blocksForTopics(topicIds) {
 // banco entero; si no, solo lo que cubren las descargas.
 const fullBank = () => Boolean(studyOnline() || nativeLibrary.complete || !savedDownloads.size);
 
+// Si el banco completo no llega, se devuelve lo que cubran las descargas con
+// rows.partial: que falte ahí una pregunta no significa que se haya retirado.
 async function questions(blocks = undefined, topicIds = undefined) {
   const wanted = blocks ?? (topicIds?.length ? blocksForTopics(new Set(topicIds)) : undefined) ??
     directory.blocks.map(b => b.id);
-  if (fullBank()) {
+  if (!fullBank()) return downloadedQuestions(wanted, topicIds);
+  try {
     return (await Promise.all(directory.blocks.filter(b => wanted.includes(b.id)).map(b => json(b.file)))).flat();
+  } catch (error) {
+    // navigator.onLine sigue en true en una wifi sin salida.
+    const rows = await downloadedQuestions(wanted, topicIds).catch(() => []);
+    if (!rows.length) throw error;
+    rows.partial = true;
+    notify("No se pudo cargar el banco completo: solo se usan las preguntas de tus descargas.");
+    return rows;
   }
+}
+
+async function downloadedQuestions(wanted, topicIds) {
   const packs = await Promise.all([...savedDownloads.values()]
     .filter(item => {
       if (item.kind === "bloque") return wanted.includes(item.id.slice("bloque-".length));
@@ -564,7 +579,11 @@ async function home() {
     const stamp = ++launchVersion;
     try {
       let complete = fullBank();
-      const load = async blocks => new Map((await questions(blocks)).map(q => [q.id, q]));
+      const load = async blocks => {
+        const rows = await questions(blocks);
+        complete &&= !rows.partial;
+        return new Map(rows.map(q => [q.id, q]));
+      };
       let byId = saved.questionIds && await load(saved.blocks?.length ? saved.blocks : undefined);
       // Una pregunta que ya no está en sus bloques guardados puede haberse
       // movido: antes de darla por retirada se mira en todo el banco.
@@ -736,8 +755,11 @@ function examArchive(form) {
 
 async function startPaperStudy(exam) {
   await go("study");
-  return loadSession("study", async () => ({ title: exam.title, rows: (await questions(exam.blocks))
-    .filter(q => q.exam === exam.id && usableForStudy(q)).sort((a, b) => a.examOrder - b.examOrder) }));
+  return loadSession("study", async () => {
+    const bank = await questions(exam.blocks);
+    return { title: exam.title, partial: bank.partial,
+      rows: bank.filter(q => q.exam === exam.id && usableForStudy(q)).sort((a, b) => a.examOrder - b.examOrder) };
+  });
 }
 
 /* U7-I2 (consenso astra 4): programa activo (Inicio/Temas) → ámbito del
@@ -931,7 +953,8 @@ function studySetup() {
     const pack = pdf && (savedDownloads.get(`tema-${pdf.id}`) ??
       directory.downloads?.find(item => item.id === `tema-${pdf.id}`));
     if (!pack) return null;
-    return packRows(await json(pack.file));
+    // Sin red y sin ese pack guardado, questions() busca en las demás descargas.
+    return json(pack.file).then(packRows, () => null);
   };
   const eligeBloquePreset = count => {
     const opciones = [...block.options].map(opt => opt.value).filter(Boolean);
@@ -960,6 +983,7 @@ function studySetup() {
       pool = rows;
       poolKey = key;
       showActualCount();
+      if (rows.partial) poolKey = ""; // Se vuelve a pedir al empezar.
     }).catch(() => { showActualCount(); });
   };
   form.addEventListener("change", event => {
@@ -971,8 +995,11 @@ function studySetup() {
   document.querySelectorAll(".study-preset").forEach(btn => {
     btn.onclick = () => {
       const preset = btn.dataset.preset;
-      if (preset === "due" && ![...cards.values()].some(card => progress.isDue(card))) {
-        return notify("No tienes repaso pendiente. Cuando falles o marques una duda, aparecerá aquí.");
+      if (preset === "due") {
+        // Mismo recorrido que en Repaso: carga los bloques de las tarjetas.
+        const due = [...cards.values()].filter(card => progress.isDue(card));
+        return due.length ? startReview(due, "Repaso programado") :
+          notify("No tienes repaso pendiente. Cuando falles o marques una duda, aparecerá aquí.");
       }
       const resumen = btn.querySelector("small");
       const textoOriginal = resumen?.textContent;
@@ -982,15 +1009,14 @@ function studySetup() {
       setTimeout(() => { if (btn.isConnected) { btn.disabled = false; btn.removeAttribute("aria-busy"); if (resumen && textoOriginal) resumen.textContent = textoOriginal; } }, 2500);
       if (preset === "quick") { queue.value = "new"; size.value = "15"; order.value = "recent"; presentation.value = "test"; }
       if (preset === "official") { queue.value = "all"; size.value = "30"; order.value = "official"; presentation.value = "test"; }
-      if (preset === "due") { queue.value = "due"; size.value = "continua"; presentation.value = "test"; }
       updateFilters();
       // Si no hay tema ni bloque elegidos, carga un solo bloque (en vez de b1-b4).
-      if (!topic.value && !block.value) {
-        const elegido = eligeBloquePreset(preset === "official" ? 30 : 15);
-        if (elegido) block.value = elegido;
-      }
-      studyFilters = new FormData(form);
+      const elegido = !topic.value && !block.value ? eligeBloquePreset(preset === "official" ? 30 : 15) : "";
+      if (elegido) block.value = elegido;
       form.requestSubmit();
+      // El bloque al azar vale para esta tanda: no queda fijado en el formulario.
+      if (elegido) block.value = "";
+      studyFilters = new FormData(form);
     };
   });
   ensureLazy(["downloads"]).then(() => { if (form.isConnected) updateFilters(); }).catch(() => {});
@@ -1038,7 +1064,7 @@ function studySetup() {
       const presentation = data.get("presentation");
       const name = pdfTopicFor(data.get("topic"))?.title ?? directory.topics.find(t => t.id === data.get("topic"))?.title ??
         directory.blocks.find(b => b.id === chosen)?.name;
-      return { title: name || "Test de estudio", newOnly: data.get("queue") === "new", rememberIds: full,
+      return { title: name || "Test de estudio", partial: bank.partial, newOnly: data.get("queue") === "new", rememberIds: full,
         compact: presentation !== "test", recall: presentation === "recall", mix: order === "mix",
         rows: order === "mix" ? mixTopics(studySample(rows, rows.length, true), count) :
           studySample(rows, count, order === "official" ? "official" : order === "recent") };
@@ -1124,7 +1150,10 @@ function examSetup() {
     const block = data.get("block");
     const scope = data.get("program");
     const editorial = new Set((directory.exams ?? []).filter(exam => exam.keyOrigin === "editorial").map(exam => exam.id));
-    const rows = (await questions(origin?.blocks ?? (block ? [block] : undefined))).filter(p => {
+    const bank = await questions(origin?.blocks ?? (block ? [block] : undefined));
+    // Un simulacro recortado por un fallo de red pasaría por completo.
+    if (bank.partial) throw Error("No se pudo cargar el banco completo para el simulacro. Comprueba la conexión.");
+    const rows = bank.filter(p => {
       if (!origin) return p.proof === "oficial" && !editorial.has(p.exam) &&
         (!scope || matchesStudyScope(p.b, p.t, scope));
       return p.exam === origin.id && (origin.keyOrigin === "editorial" ? usableForStudy(p) :
@@ -1161,13 +1190,42 @@ function examSetup() {
 
 function startQuickCards() {
   return loadSession("study", async () => {
-    const rows = (await questions()).filter(p => usableForStudy(p) && p.x && !p.outsideProgram);
+    const bank = await questions();
+    const rows = bank.filter(p => usableForStudy(p) && p.x && !p.outsideProgram);
     const due = rows.filter(p => cards.has(p.id) && progress.isDue(cards.get(p.id)));
     const fresh = pendingQuestions(rows, rows, cards);
     const selected = studySample(due, fresh.length ? 5 : 15);
     const used = new Set(selected.map(p => p.studyKey || p.id));
     const next = studySample(fresh.filter(p => !used.has(questionKey(p))), 15 - selected.length, true);
-    return { title: "Tarjetas rápidas", rows: [...next, ...selected], compact: true };
+    return { title: "Tarjetas rápidas", partial: bank.partial, rows: [...next, ...selected], compact: true };
+  });
+}
+
+function startReview(items, title) {
+  return loadSession("review", async () => {
+    const blocks = items.every(c => directory.blocks.some(b => b.id === c.block)) ? [...new Set(items.map(c => c.block))] : undefined;
+    const bank = await questions(blocks);
+    let partial = bank.partial;
+    const pool = bank.filter(gradable);
+    if (items.some(c => c.block === "casos")) {
+      // Sin el fichero de supuestos se repasa el resto.
+      const cases = await json(directory.caseFile).catch(error => {
+        if (!pool.length) throw error;
+        partial = true;
+        return [];
+      });
+      pool.push(...cases.flatMap(c => c.questions).filter(gradable));
+    }
+    const references = new Map(pool.map(p => [p.id, p]));
+    if (blocks && items.some(c => !references.has(c.id))) {
+      const rest = await questions();
+      partial ||= rest.partial;
+      for (const p of rest.filter(gradable)) references.set(p.id, p);
+    }
+    const rows = items.sort((a, b) => Number(b.doubt) - Number(a.doubt) ||
+      Number(a.card?.due ?? 0) - Number(b.card?.due ?? 0))
+      .map(c => references.get(c.id)).filter(Boolean).slice(0, 50);
+    return { title, partial, rows };
   });
 }
 
@@ -1192,29 +1250,13 @@ function reviewSetup() {
         ${button("Tarjetas rápidas", "review-cards", due.length || wrong.length ? "secondary" : "primary")}
       </div>`}
     </section>`);
-  const start = (items, title) => loadSession("review", async () => {
-    const blocks = items.every(c => directory.blocks.some(b => b.id === c.block)) ? [...new Set(items.map(c => c.block))] : undefined;
-    const pool = (await questions(blocks)).filter(gradable);
-    if (items.some(c => c.block === "casos")) {
-      const cases = await json(directory.caseFile);
-      pool.push(...cases.flatMap(c => c.questions).filter(gradable));
-    }
-    const references = new Map(pool.map(p => [p.id, p]));
-    if (blocks && items.some(c => !references.has(c.id))) {
-      for (const p of (await questions()).filter(gradable)) references.set(p.id, p);
-    }
-    const rows = items.sort((a, b) => Number(b.doubt) - Number(a.doubt) ||
-      Number(a.card?.due ?? 0) - Number(b.card?.due ?? 0))
-      .map(c => references.get(c.id)).filter(Boolean).slice(0, 50);
-    return { title, rows };
-  });
   if (get("review-test")) get("review-test").onclick = () => go("study");
   if (get("review-cards-empty")) get("review-cards-empty").onclick = startQuickCards;
   if (get("review-topics")) get("review-topics").onclick = () => go("guided");
-  if (get("due")) get("due").onclick = () => start(due, "Repaso programado");
+  if (get("due")) get("due").onclick = () => startReview(due, "Repaso programado");
   if (get("review-cards")) get("review-cards").onclick = startQuickCards;
-  if (get("mistakes")) get("mistakes").onclick = () => start(wrong, "Preguntas falladas");
-  if (get("errata")) get("errata").onclick = () => start(errata, "Revisión de erratas");
+  if (get("mistakes")) get("mistakes").onclick = () => startReview(wrong, "Preguntas falladas");
+  if (get("errata")) get("errata").onclick = () => startReview(errata, "Revisión de erratas");
   if (get("review-home")) get("review-home").onclick = () => go("home");
 }
 
@@ -1838,10 +1880,11 @@ function hydrateTopicSheet(entry, materials, table, info, id) {
   }
   (tabs.find(tab => tab.dataset.topicView === "resumen") ?? tabs[0])?.click();
   if (info?.count) {
-    get("start-topic").onclick = () => loadSession("study", async () => ({
-      title: entry.title,
-      rows: studySample((await questions(undefined, [id])).filter(p => p.t === id && usableForStudy(p) && p.x), 15),
-    }));
+    get("start-topic").onclick = () => loadSession("study", async () => {
+      const bank = await questions(undefined, [id]);
+      return { title: entry.title, partial: bank.partial,
+        rows: studySample(bank.filter(p => p.t === id && usableForStudy(p) && p.x), 15) };
+    });
   }
 }
 
@@ -2099,7 +2142,7 @@ function startTopicPractice(topic, related = false, size = 15) {
     const selected = pool.filter(p => inStudyBank(p) && (ids.has(p.t) || ids.has(questionPdfTopic(p)?.id)));
     const pending = pendingQuestions(selected, pool, cards);
     return { title: related ? `Temas afines · ${topic.label}` : topic.title,
-      newOnly: true, topicPractice: related ? undefined : { id: topic.id, size },
+      partial: pool.partial, newOnly: true, topicPractice: related ? undefined : { id: topic.id, size },
       rows: studySample(pending, size || pending.length, "topic") };
   });
 }
@@ -2109,6 +2152,7 @@ async function chooseTopicPractice(topic) {
   const pool = await questions(undefined, [topic.studyTopic, topic.id]);
   if (launchVersion !== stamp) return;
   const rows = pool.filter(p => inStudyBank(p) && questionPdfTopic(p)?.id === topic.id);
+  if (pool.partial && !rows.length) return notify("Tus descargas no cubren este tema. Comprueba la conexión.");
   const total = new Set(rows.map(questionKey)).size;
   const remaining = new Set(pendingQuestions(rows, pool, cards).map(questionKey)).size;
   const dialog = document.createElement("dialog");
@@ -2524,7 +2568,7 @@ async function progressView() {
       const pending = new Set(pendingQuestions(eligible, bank, cards).map(questionKey)).size;
       const distinct = new Set(eligible.map(questionKey)).size;
       const slot = get("progress-pending");
-      if (slot) slot.textContent = `${number.format(pending)} de ${number.format(distinct)}`;
+      if (slot) slot.textContent = `${number.format(pending)} de ${number.format(distinct)}${bank.partial ? " en las descargas" : ""}`;
     }).catch(() => {
       const slot = get("progress-pending");
       if (slot) slot.textContent = "sin conexión";
@@ -2713,7 +2757,8 @@ async function loadSession(mode, load) {
     if (launchVersion !== stamp) return;
     if (!data.rows.length) {
       restore();
-      notify(data.newOnly ? "Has respondido todas las preguntas de esta selección. Tienes los repasos en Repaso." :
+      notify(data.partial ? "Tus descargas no tienen preguntas para esta selección. Comprueba la conexión." :
+        data.newOnly ? "Has respondido todas las preguntas de esta selección. Tienes los repasos en Repaso." :
         "No hay preguntas disponibles para esta selección.");
       return;
     }

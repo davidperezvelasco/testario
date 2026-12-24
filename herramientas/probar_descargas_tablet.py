@@ -16,11 +16,15 @@ class TestServer(PublishedFiles):
     unavailable = set()
     removed = set()
     replaced = {}
+    dropped = set()
 
     def log_message(self, *_):
         pass
 
     def do_GET(self):
+        if self.path.split("?", 1)[0] in self.dropped:
+            self.close_connection = True  # Sin respuesta: fallo de red.
+            return
         if self.path.split("?", 1)[0] in self.unavailable:
             self.send_error(503)
             return
@@ -506,6 +510,29 @@ def offline_practice(browser, url):
     context.close()
 
 
+def flaky_practice(browser, url):
+    """Con red aparente pero sin respuesta del banco, el tema descargado se practica."""
+    context = browser.new_context(viewport={"width": 1100, "height": 680})
+    page = context.new_page()
+    manifest = context.request.get(urljoin(url, "estudio-datos/indice.json")).json()
+    page.goto(url)
+    open_downloads(page)
+    save(page, "tema-b1-t01", "tema", "constitución")
+    TestServer.dropped.update("/estudio-datos/" + block["file"] for block in manifest["blocks"])
+    try:
+        page.reload()
+        open_view(page, "library")
+        page.locator('[data-pdf-block="0"]').click()
+        page.locator('.pdf-topic:has([data-practice="b1-t01"]) details.topic-more summary').click()
+        page.locator('[data-practice="b1-t01"]').click()
+        page.get_by_role("button", name="15 nuevas", exact=True).click()
+        expect(page.locator(".session-position")).to_have_text("1 / 15")
+        expect(page.locator("#notification")).to_contain_text("descargas")
+    finally:
+        TestServer.dropped.clear()
+    context.close()
+
+
 def leave_exam(browser, url):
     page = browser.new_page(viewport={"width": 1100, "height": 680})
     page.goto(url)
@@ -697,6 +724,7 @@ def main():
             reading_position(browser, local)
             retired_pack(browser, local)
             offline_practice(browser, local)
+            flaky_practice(browser, local)
             leave_exam(browser, local)
             repository_case(browser, local)
             guided_study(browser, local, args.capturas)
