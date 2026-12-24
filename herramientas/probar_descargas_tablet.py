@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
@@ -635,6 +636,34 @@ def repository_case(browser, url):
     page.locator("#next").click()
     page.locator("#exit-case").click()
     page.locator(selector).click()
+    expect(page.locator("#start-case")).to_have_text("Continuar · pregunta 2")
+    # El cronómetro se conserva al salir y al recargar.
+    page.locator("#case-timer").check()
+    page.locator("#start-case").click()
+    expect(page.locator("#clock")).to_have_text(re.compile(r"^(40:00|39:\d\d)$"))
+    page.locator("#exit-case").click()
+    page.reload()
+    open_downloads(page)
+    tab(page, "caso")
+    page.locator(selector).click()
+    expect(page.locator("#case-timer")).to_be_checked()
+    page.locator("#start-case").click()
+    expect(page.locator("#clock")).to_have_text(re.compile(r"^(40:00|39:\d\d)$"))
+    page.locator("#exit-case").click()
+    # Borrar la descarga no borra el avance: Supuestos abre la misma copia.
+    context.set_offline(False)
+    page.reload()
+    open_downloads(page)
+    page.locator("#show-saved").click()
+    tab(page, "caso")
+    row = page.locator(f'#download-saved [data-pack-card="{case_id}"]')
+    row.get_by_text("Gestionar", exact=True).click()
+    row.locator('[data-pack-action="delete"]').click()
+    expect(row).to_have_count(0)
+    open_view(page, "cases")
+    entry = page.locator(f'[data-case="{case_id.removeprefix("caso-")}"]')
+    expect(entry).to_contain_text("En curso · preg. 2")
+    entry.click()
     expect(page.locator("#start-case")).to_have_text("Continuar · pregunta 2")
     context.close()
 

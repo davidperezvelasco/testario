@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v38");
+  const shell = sw.store("opofuente-estudio-shell-v39");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -450,7 +450,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v38");
+    const shell = sw.store("opofuente-estudio-shell-v39");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -700,3 +700,197 @@ test("Repaso sin caseFile: supuestos descargados y aviso de conexión", async ()
   assert.equal(result.notice, "No se ha podido cargar 1 pregunta: comprueba la conexión.");
 });
 
+
+// Guardado de supuestos: un solo avance, con o sin descarga.
+async function practicePage(initial = {}, answer = false) {
+  const block = await pageBlock("function packPractices()", "async function home()");
+  const data = new Map(Object.entries(initial)), asked = [];
+  const localStorage = { getItem: key => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, String(value)), removeItem: key => data.delete(key) };
+  const api = run(block, {
+    localStorage, practiceKey: "practica", packPracticeKey: "packs", casePracticeKey: id => `caso:${id}`,
+    askConfirm: async options => { asked.push(options); return answer; },
+  }, "return { packPractice, savedCase, savePractice, clearSavedPractice, migrateCasePractices, resumeClock, timeLeft };");
+  return { ...api, data, asked };
+}
+const casePack = { id: "caso-x", kind: "caso", file: "pack.json" };
+const caseSession = (extra = {}) => ({ id: "s", mode: "cases", title: "Supuesto", caseId: "x", index: 6,
+  answers: { 0: 1 }, questions: Array.from({ length: 12 }, (_, i) => ({ id: `q${i}` })), ...extra });
+const download = { packId: "caso-x", packFile: "pack.json" };
+
+test("supuesto: empezar en línea, descargar, avanzar y borrar la descarga conserva el avance", async () => {
+  const page = await practicePage();
+  page.savePractice(caseSession({ index: 2 }));
+  assert.equal(page.packPractice(casePack).index, 2, "al descargar sigue donde estaba");
+  assert.equal(page.packPractice(casePack).packId, "caso-x");
+  page.savePractice(caseSession(download));
+  assert.deepEqual([...page.data.keys()], ["caso:x"], "una sola copia");
+  // Sin la descarga, Supuestos lee la misma clave.
+  assert.equal(page.savedCase("x").index, 6);
+  assert.equal(page.savedCase("x").packId, undefined);
+  page.clearSavedPractice(caseSession(download));
+  assert.equal(page.savedCase("x"), null);
+  assert.equal(page.packPractice(casePack), null, "al terminar no queda «Continuar»");
+});
+
+test("supuesto: la migración se queda con la copia más reciente y aguanta datos rotos", async () => {
+  const copy = (index, savedAt) => ({ id: "s", index, savedAt, answers: {}, questionIds: ["a", "b", "c"] });
+  const packs = entry => JSON.stringify({ "caso-x": { ...entry, ...download }, "tema-t": copy(1, 5) });
+  const migrate = async initial => {
+    const page = await practicePage(initial);
+    page.migrateCasePractices();
+    return page;
+  };
+  for (const [name, initial, index] of [
+    ["solo descarga", { packs: packs(copy(1, 10)) }, 1],
+    ["descarga más reciente", { packs: packs(copy(2, 20)), "caso:x": JSON.stringify(copy(0, 10)) }, 2],
+    ["en línea más reciente", { packs: packs(copy(2, 10)), "caso:x": JSON.stringify(copy(1, 20)) }, 1],
+    ["clave rota", { packs: packs(copy(2, 10)), "caso:x": "{" }, 2],
+  ]) {
+    const page = await migrate(initial);
+    assert.equal(page.savedCase("x").index, index, name);
+    assert.deepEqual(Object.keys(JSON.parse(page.data.get("packs"))), ["tema-t"], name);
+  }
+  const alone = await migrate({ "caso:x": JSON.stringify(copy(1, 1)) });
+  assert.equal(alone.savedCase("x").index, 1);
+  for (const broken of ["{", "null", '{"caso-x":null}']) {
+    const page = await migrate({ packs: broken });
+    assert.equal(page.savedCase("x"), null, broken);
+  }
+});
+
+test("cronómetro: se guarda lo que queda y se reanuda igual desde Inicio y Supuestos", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const page = await practicePage();
+  page.savePractice(caseSession({ timed: true, deadline: Date.now() + 23 * 60_000 }));
+  t.mock.timers.tick(3_600_000);
+  const saved = page.savedCase("x");
+  assert.equal(saved.deadline, undefined);
+  assert.equal(page.timeLeft(saved), 23 * 60_000);
+  // Supuestos usa la clave; Inicio, la misma copia vista como descarga.
+  for (const copy of [saved, page.packPractice(casePack)]) {
+    assert.deepEqual(await page.resumeClock(copy, 24), { timed: true, deadline: Date.now() + 23 * 60_000 });
+  }
+  const legacy = { timed: true, savedAt: 5_000, deadline: 65_000 };
+  assert.equal(page.timeLeft(legacy), 60_000);
+  assert.deepEqual(await page.resumeClock({ timed: false }, 24), { timed: false, deadline: undefined });
+  assert.equal(page.asked.length, 0);
+});
+
+test("cronómetro agotado: pregunta antes de seguir sin tiempo o reiniciarlo", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  for (const restart of [false, true]) {
+    const page = await practicePage({}, restart);
+    for (const copy of [{ timed: true, remaining: 0 }, { timed: true, savedAt: 9, deadline: 3 }]) {
+      assert.deepEqual(await page.resumeClock(copy, 24),
+        restart ? { timed: true, deadline: Date.now() + 24 * 60_000 } : { timed: false, deadline: undefined });
+    }
+    assert.equal(page.asked.length, 2);
+  }
+});
+
+test("Continuar un supuesto desde Inicio: el reloj no llega vencido a la sesión", async () => {
+  const block = await pageBlock("// Continúa una tanda guardada", "async function openDownload");
+  let session;
+  const rows = [{ id: "a" }];
+  await run(block, {
+    realign: () => ({}), renderSession() {}, startClock() {}, notify() {}, clearSavedPractice() {},
+    json: async () => ({ rows }), packSourceRows: data => data.rows, packPractice() {}, caseMinutes: () => 10,
+    resumeClock: async () => ({ timed: true, deadline: 42 }), read: value => { session = value; },
+  }, `let session, launchVersion = 0;
+    return startDownloadTest({ file: "x" }, false, { questionIds: ["a"], index: 0, answers: {}, timed: true })
+      .then(() => read(session));`);
+  assert.equal(session.deadline, 42);
+});
+
+// Red del service worker: `hang(url)` devuelve la respuesta colgada o nada.
+async function stalledWorker(hang) {
+  const sw = await worker();
+  const online = globalThis.fetch;
+  globalThis.fetch = async (request, init) => hang(keyOf(request), init) ?? online(request, init);
+  return { ...sw, online: () => { hang = () => undefined; } };
+}
+const silent = () => new Promise(() => {});
+const lazyManifest = { downloadsFile: `descargas-${A}.json`, blocks: [], pdfBase: "./" };
+
+test("descarga colgada: a los 20 s sin datos falla en español, libera la cola y solo pide lo que falta", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const half = () => { const body = streamed(); body.send("a"); return body.response; };
+  for (const [name, target, stall] of [["archivo sin respuesta", pdfUrl("aaa"), silent],
+    ["cuerpo detenido", pdfUrl("aaa"), half], ["lector PDF.js", readerUrls[1], silent]]) {
+    let signal;
+    const sw = await stalledWorker((url, init) => url === target ? (signal = init.signal, stall()) : undefined);
+    const state = outcome(sw.save());
+    await settle();
+    t.mock.timers.tick(19999);
+    await settle();
+    assert.equal(state.value, undefined, name);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.equal(state.value?.ok, false, name);
+    assert.match(state.value.error, /no llegan datos/, name);
+    assert.equal(signal.aborted, true, name);
+    assert.equal((await sw.record()).partial, true, name);
+    sw.online();
+    sw.net.calls.length = 0;
+    assert.equal((await sw.save()).ok, true, name);
+    assert.ok(!sw.net.calls.includes(chunkUrl(A)), name);
+  }
+});
+
+test("descarga colgada: índice y catálogo tampoco retienen la cola", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const target of [INDEX, dataUrl(lazyManifest.downloadsFile)]) {
+    const sw = await stalledWorker(url => url === target ? silent() : undefined);
+    sw.net.manifest = lazyManifest;
+    const state = outcome(sw.save()), after = outcome(sw.send("packs-list"));
+    for (let i = 0; i < 4; i++) {
+      await settle();
+      t.mock.timers.tick(20000);
+    }
+    await settle();
+    assert.equal(state.value?.ok, false, target);
+    assert.equal(after.value?.ok, true, target);
+  }
+});
+
+test("descarga lenta pero constante: no se corta", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = streamed();
+  const sw = await stalledWorker(url => url === pdfUrl("aaa") ? slow.response : undefined);
+  const state = outcome(sw.save());
+  for (const piece of "abc") {
+    await settle();
+    t.mock.timers.tick(15000);
+    slow.send(piece);
+  }
+  await settle();
+  slow.close();
+  await settle();
+  assert.equal(state.value?.ok, true, JSON.stringify(state.value));
+});
+
+test("durante una descarga colgada se puede listar y borrar otra sin tocar sus archivos", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const sw = await stalledWorker(url => url === pdfUrl("aaa") ? silent() : undefined);
+  const index = sw.store("opofuente-descargas-indice-v1");
+  const other = dataUrl(`descarga-y-${B}.json`);
+  await sw.store("opofuente-descargas-v1").put(other, new Response("abc"));
+  await index.put(dataUrl(".descarga-tema-y"), new Response(JSON.stringify(
+    { id: "tema-y", file: "y", assets: [{ url: other, bytes: 3 }] })));
+  const state = outcome(sw.save());
+  await settle();
+  const listed = outcome(sw.send("packs-list"));
+  await settle();
+  assert.deepEqual(listed.value?.packs.map(pack => pack.id), ["tema-y"]);
+  const deleted = outcome(sw.send("packs-delete", { id: "tema-y" }));
+  await settle();
+  assert.deepEqual(deleted.value?.packs, []);
+  assert.deepEqual(sw.content(), [chunkUrl(A), other].sort(), "nada se limpia mientras dura");
+  assert.equal(state.value, undefined);
+  t.mock.timers.tick(20000);
+  await settle();
+  assert.equal(state.value?.ok, false);
+  await sw.list();
+  assert.deepEqual(sw.content(), [chunkUrl(A)], "la siguiente lista libera lo borrado");
+});

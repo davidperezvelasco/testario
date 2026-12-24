@@ -437,10 +437,60 @@ function packPractices() {
 
 const packStateKey = (id, short) => short ? `${id}:15` : id;
 
-function packPractice(pack, short = false) {
-  const saved = packPractices()[packStateKey(pack.id, short)];
-  return saved?.questionIds?.[saved.index] ? saved : null;
+// Un supuesto tiene una sola copia a medias, esté descargado o no.
+function savedCase(id) {
+  try { return JSON.parse(localStorage.getItem(casePracticeKey(id))); }
+  catch { return null; }
 }
+
+function packPractice(pack, short = false) {
+  const isCase = pack.kind === "caso" && !short;
+  const saved = isCase ? savedCase(pack.id.slice(5)) : packPractices()[packStateKey(pack.id, short)];
+  if (!saved?.questionIds?.[saved.index]) return null;
+  return isCase ? { ...saved, packId: pack.id, packFile: pack.file, caseReturn: "downloads" } : saved;
+}
+
+// Antes un supuesto descargado se guardaba aparte: se pasa a la clave del
+// supuesto y, si hay dos copias, gana la más reciente.
+function migrateCasePractices() {
+  try {
+    const stored = packPractices();
+    const keys = Object.keys(stored).filter(key => key.startsWith("caso-"));
+    if (!keys.length) return;
+    for (const key of keys) {
+      const { packId, packFile, ...old } = stored[key] ?? {};
+      const id = key.slice(5).replace(/:15$/, "");
+      const current = savedCase(id);
+      if (old.questionIds?.[old.index] &&
+          (!current?.questionIds?.[current.index] || (old.savedAt ?? 0) > (current.savedAt ?? 0))) {
+        localStorage.setItem(casePracticeKey(id), JSON.stringify({ ...old, caseId: id }));
+      }
+      delete stored[key];
+    }
+    // Si algo falla antes, la copia antigua sigue donde estaba.
+    localStorage.setItem(packPracticeKey, JSON.stringify(stored));
+  } catch { /* Almacenamiento bloqueado o lleno. */ }
+}
+// fin de migrateCasePractices()
+
+const caseMinutes = count => Math.max(10, count * 2);
+// Tiempo que quedaba al salir; las copias antiguas solo traen la hora límite.
+const timeLeft = saved => Math.max(0, saved.remaining ?? (saved.deadline - saved.savedAt || 0));
+
+// El reloj sigue con lo que quedaba; agotado, pregunta antes de continuar.
+async function resumeClock(saved, minutes) {
+  if (!saved.timed) return { timed: false, deadline: undefined };
+  let left = timeLeft(saved);
+  if (!left) {
+    const restart = await askConfirm({ title: "Tiempo agotado",
+      message: "El cronómetro de este supuesto llegó a cero. Tus respuestas siguen guardadas.",
+      confirmLabel: "Reiniciar tiempo", cancelLabel: "Seguir sin tiempo" });
+    if (!restart) return { timed: false, deadline: undefined };
+    left = minutes * 60_000;
+  }
+  return { timed: true, deadline: Date.now() + left };
+}
+// fin de resumeClock()
 
 function savedPractice() {
   try {
@@ -459,17 +509,19 @@ function savePractice(state) {
       newOnly, rememberIds, topicPractice, consulted, pdfZoom, pdfPinned, pdfClosed } = state;
     const saved = { id, mode, title, index, answers, continuous, completed, compact, recall, recallShown,
       mix, denom, context, guide, newOnly, rememberIds, topicPractice, consulted, pdfZoom, pdfPinned, pdfClosed,
-      timed: Boolean(state.timed), deadline: state.deadline,
+      timed: Boolean(state.timed),
+      // Se guarda lo que queda, no la hora límite: fuera de la sesión no corre.
+      remaining: state.timed ? Math.max(0, state.deadline - Date.now()) : undefined,
       blocks: [...new Set(questions.map(q => q.b).filter(Boolean))],
       ratings: {}, savedAt: Date.now(), packShort: Boolean(state.packShort), caseReturn: state.caseReturn };
+    if (state.caseId) {
+      localStorage.setItem(casePracticeKey(state.caseId), JSON.stringify({ ...saved, caseId: state.caseId, questionIds: questions.map(q => q.id) }));
+      return;
+    }
     if (packId) {
       const packStates = packPractices();
       packStates[packStateKey(packId, state.packShort)] = { ...saved, packId, packFile, questionIds: questions.map(q => q.id) };
       localStorage.setItem(packPracticeKey, JSON.stringify(packStates));
-      return;
-    }
-    if (state.caseId) {
-      localStorage.setItem(casePracticeKey(state.caseId), JSON.stringify({ ...saved, caseId: state.caseId, questionIds: questions.map(q => q.id) }));
       return;
     }
     saved.questionIds = questions.map(q => q.id);
@@ -478,6 +530,10 @@ function savePractice(state) {
 }
 
 function clearSavedPractice(state) {
+  if (state.caseId) {
+    try { localStorage.removeItem(casePracticeKey(state.caseId)); } catch { /* Almacenamiento bloqueado. */ }
+    return;
+  }
   if (state.packId) {
     const stored = packPractices();
     const key = packStateKey(state.packId, state.packShort);
@@ -485,10 +541,6 @@ function clearSavedPractice(state) {
       delete stored[key];
       try { localStorage.setItem(packPracticeKey, JSON.stringify(stored)); } catch { /* Almacenamiento bloqueado. */ }
     }
-    return;
-  }
-  if (state.caseId) {
-    try { localStorage.removeItem(casePracticeKey(state.caseId)); } catch { /* Almacenamiento bloqueado. */ }
     return;
   }
   if (state.mode !== "study" || savedPractice()?.id !== state.id) return;
@@ -1506,13 +1558,16 @@ async function prepareCase(id, pack = undefined) {
     const caseReturn = pack ? "downloads" : "cases";
     let saved;
     try {
-      saved = (pack && packPractice(pack)) || JSON.parse(localStorage.getItem(casePracticeKey(found.id))) ||
+      saved = JSON.parse(localStorage.getItem(casePracticeKey(found.id))) ||
         (found.previousCaseId && JSON.parse(localStorage.getItem(casePracticeKey(found.previousCaseId))));
     } catch { /* Almacenamiento bloqueado. */ }
     if (saved && !found.questions[saved.index]) saved = null;
     const themes = (guide?.topics ?? []).map(pdfTopicFor).filter(pdfAvailable);
     const amplified = found.questions.filter(q => q.ampliacion).length;
-    const minutosMeta = Math.max(10, found.questions.length * 2);
+    const minutosMeta = caseMinutes(found.questions.length);
+    const left = saved?.timed ? timeLeft(saved) : undefined;
+    const timerLabel = left === undefined ? `~${minutosMeta} min`
+      : left ? `quedan ${Math.ceil(left / 60_000)} min` : "tiempo agotado";
     const itinerario = found.track || found.category || "";
     const asideHtml = guide || (themes.length && directory.pdfBase)
       ? `<aside class="panel">${guide ? `<details class="case-guide-fold"><summary>Ver la guía de resolución</summary>${caseGuide(guide)}</details>` : ""}
@@ -1531,7 +1586,7 @@ async function prepareCase(id, pack = undefined) {
         </section>
         ${asideHtml}
       </div>
-      <div class="actions"><label class="case-timer"><input type="checkbox" id="case-timer"> Con cronómetro (~${minutosMeta} min)</label>${button(saved ? `Continuar · pregunta ${saved.index + 1}` : "Empezar las preguntas", "start-case", "primary")}${button(pack ? "Volver a descargas" : "Volver a los supuestos", "back-case")}
+      <div class="actions"><label class="case-timer"><input type="checkbox" id="case-timer"${saved?.timed ? " checked" : ""}> Con cronómetro (${timerLabel})</label>${button(saved ? `Continuar · pregunta ${saved.index + 1}` : "Empezar las preguntas", "start-case", "primary")}${button(pack ? "Volver a descargas" : "Volver a los supuestos", "back-case")}
       ${pack || android ? "" : `<button type="button" class="button quiet" data-pack-go="caso-${esc(id)}">Descargar supuesto</button>`}</div></div>`);
     const notes = get("case-notes");
     const status = get("draft-status");
@@ -1567,9 +1622,13 @@ async function prepareCase(id, pack = undefined) {
           const choice = previous.get(question.id) ?? (question.previousChoices?.[inherited] ?? inherited);
           return Number.isInteger(choice) ? [[i, choice]] : [];
         }));
+        const clock = !conCronometro ? { timed: false, deadline: undefined }
+          : saved.timed ? await resumeClock(saved, minutosMeta)
+          : { timed: true, deadline: Date.now() + minutosMeta * 60_000 };
+        if (!notes.isConnected) return;
         session = { ...saved, title: displayCase(found), answers, questions: found.questions, context: found.context,
           guide, caseId: found.id, caseReturn, packId: pack?.id, packFile: pack?.file, material: pack && data,
-          timed: conCronometro, deadline: conCronometro ? Date.now() + minutosMeta * 60000 : undefined };
+          ...clock };
         renderSession(true, Number.isInteger(session.answers[session.index]));
         if (session.timed) startClock();
         return;
@@ -2744,6 +2803,8 @@ async function go(view) {
     await rateLeftAnswer();
     if (version !== launchVersion) return;
   }
+  // El menú y Atrás no pasan por «Salir»: se anota el tiempo que queda.
+  if (session?.timed) savePractice(session);
   session = null;
   result = null;
   setSesion(null);
@@ -3832,7 +3893,9 @@ async function startDownloadTest(pack, short = false, previous = packPractice(pa
       notify("El conjunto de preguntas ha cambiado. Empieza una nueva tanda para esta edición.");
       return;
     }
-    resumeSaved({ ...previous, packFile: pack.file, material }, questions, previous.questionIds.length - questions.length);
+    const clock = previous.timed ? await resumeClock(previous, caseMinutes(source.length)) : {};
+    if (launchVersion !== stamp) return;
+    resumeSaved({ ...previous, ...clock, packFile: pack.file, material }, questions, previous.questionIds.length - questions.length);
   } catch (error) {
     if (launchVersion === stamp) notify(error.message);
   }
@@ -4128,6 +4191,11 @@ async function init() {
   // Antes de que una respuesta nueva sustituya las fechas que ya había.
   await progress.seedStudyDays().catch(() => {});
   await refreshCards();
+  migrateCasePractices();
+  // Recargar, cerrar o apagar la pantalla no debe gastar el cronómetro.
+  const keepClock = () => { if (session?.timed) savePractice(session); };
+  window.addEventListener("pagehide", keepClock);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) keepClock(); });
   const precalentarPdf = event => {
     if (event.target.closest?.("[data-pdf],[data-case-pdf],[data-summary],[data-reading]")) loadPdfViewer().catch(() => {});
   };
