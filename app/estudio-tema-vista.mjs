@@ -2,7 +2,7 @@ import * as progress from "./estudio-progreso.mjs";
 import { guidedQuestions, sampleGuided, guidedAttemptKey, makeGuidedAttempt,
   sectionReadingHtml, routeNodeState, percentOf, weakestGroup, termPattern, siguientePaso,
   esGlosarioDenso, fuenteLegible, claveTermino, desarrolloEntreParentesisCercano, debeReiniciarGlosario,
-  grupoApartado, etiquetaGrupoApartado, esNegritaLarga, plegarBusqueda, contarTexto,
+  grupoApartado, etiquetaGrupoApartado, esNegritaLarga, plegarBusqueda, rangosBusqueda, destinoBusqueda,
   dominioFuente, esTituloTemaRepetido } from "./estudio-tema.mjs";
 import { searchKey, glossaryLookup } from "./estudio-orientacion.mjs";
 import { questionKey } from "./estudio-recorrido.mjs";
@@ -71,7 +71,8 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
   // Escape cierra en pila (U8, ember 8); Atrás lo resuelve estudio-atras.mjs.
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
-    if (busqueda) { cerrarBuscador(); return; }
+    // Con el PDF u otro diálogo abierto, Escape es suyo: el buscador sigue.
+    if (busqueda) { if (!document.querySelector("dialog[open]")) cerrarBuscador(); return; }
     // La hoja de glosario (fija, fuera del flujo) se cierra con Escape también
     // fuera de Enfoque; en Enfoque se cierra antes que ninguna otra ayuda.
     const cerrarGloss = document.querySelector(".gt-gloss > button");
@@ -398,16 +399,59 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
   // Buscador dentro del tema (U8, ember 8: solo desde ⋯, cierra con Atrás).
   // El estado vive aquí para sobrevivir al repintado al saltar de apartado;
   // el DOM (barra y marcas) se rehace en cada lectura desde busqueda.query.
+  // Buscar no es leer: mientras está abierto no se guarda la posición, solo
+  // Intro y las flechas cambian de apartado y al cerrar se vuelve al origen.
   let busqueda = null;
-  // Texto buscable del apartado desde los datos (título, texto y claves),
-  // sin depender del apartado abierto: permite contar en todo el tema.
-  function textoApartado(section) {
-    const html = sectionReadingHtml(section);
-    const plano = html ? html.replace(/<[^>]+>/g, " ") : (section.text ?? []).join(" ");
-    const claves = (section.essential ?? []).map(item => item?.text ?? "").join(" ");
-    return `${section.title ?? ""}\n${plano}\n${claves}`.replace(/\s+/g, " ");
+  // Se busca en lo que la lectura pinta y puede marcar: título y texto del
+  // apartado. Ejemplos, tarjetas y controles de la vista quedan fuera.
+  const SIN_BUSQUEDA = "script, select, textarea, input, summary, output, button:not(.term), .gt-repaso-controls";
+  function nodosBuscables(article) {
+    const nodos = [];
+    for (const raiz of article.querySelectorAll(":scope > header h1, :scope > .guided-copy")) {
+      raiz.normalize();
+      const walker = raiz.ownerDocument.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        if (!walker.currentNode.parentElement.closest(SIN_BUSQUEDA)) nodos.push(walker.currentNode);
+      }
+    }
+    return nodos;
   }
-  // Cierre del buscador: desmarca, oculta la barra y restaura el scroll.
+  function desmarcarHallazgos(host) {
+    host.querySelectorAll(".guided-reading mark.gt-hallazgo").forEach(mark => {
+      const parent = mark.parentNode;
+      mark.replaceWith(...mark.childNodes);
+      parent.normalize();
+    });
+  }
+  function destacarHallazgos(article, consulta) {
+    const marcas = [];
+    for (const nodo of nodosBuscables(article)) {
+      const rangos = rangosBusqueda(nodo.nodeValue, consulta);
+      if (!rangos.length) continue;
+      const fragment = document.createDocumentFragment();
+      let cursor = 0;
+      for (const [inicio, fin] of rangos) {
+        fragment.append(document.createTextNode(nodo.nodeValue.slice(cursor, inicio)));
+        const mark = document.createElement("mark");
+        mark.className = "gt-hallazgo";
+        mark.textContent = nodo.nodeValue.slice(inicio, fin);
+        fragment.append(mark);
+        marcas.push(mark);
+        cursor = fin;
+      }
+      fragment.append(document.createTextNode(nodo.nodeValue.slice(cursor)));
+      nodo.replaceWith(fragment);
+    }
+    return marcas;
+  }
+  // La lectura vuelve a registrar posiciones; la barra puede haber movido el texto.
+  function reanudarSeguimiento() {
+    if (!observer?.pausado) return;
+    observer.top = Math.round(window.scrollY + observer.el.getBoundingClientRect().top);
+    observer.pausado = false;
+    updateReadProgress();
+  }
+  // Cierre del buscador: desmarca, oculta la barra y vuelve al punto de partida.
   function cerrarBuscador() {
     try { busqueda?.cerrar?.(); } catch {}
     busqueda = null;
@@ -439,7 +483,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
   function flush() {
     clearTimeout(scrollTimer);
     const tracked = observer;
-    if (!tracked) return Promise.resolve();
+    if (!tracked || tracked.pausado) return Promise.resolve();
     const offset = Math.max(0, Math.round(window.scrollY - tracked.top));
     return offset === tracked.offset ? Promise.resolve() :
       progress.storeGuidedPosition(tracked.topic, tracked.section, offset, false, false).then(() => { tracked.offset = offset; });
@@ -737,7 +781,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         const tracked = observer;
         observer = null;
         clearTimeout(scrollTimer);
-        if (!tracked) return;
+        if (!tracked || tracked.pausado) return;
         const offset = Math.max(0, Math.round(window.scrollY - tracked.top));
         current = await progress.storeGuidedPosition(topic.id, tracked.section, offset, false, false);
       }
@@ -848,10 +892,13 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         if (stamp !== version) return;
         const section = sections.get(sid);
         if (!section) return overview();
-        lastChapter = sid;
+        // Solo los saltos del buscador lo mantienen abierto y no cuentan como
+        // lectura; cualquier otra navegación lo da por terminado.
+        const buscando = where === "buscar";
+        if (!buscando) { busqueda = null; lastChapter = sid; }
         const index = route.sections.indexOf(section);
-        const offset = where === "top" ? 0 : current?.positions[sid] ?? 0;
-        current = await progress.storeGuidedPosition(topic.id, sid, offset);
+        const offset = where === "top" || buscando ? 0 : current?.positions[sid] ?? 0;
+        if (!buscando) current = await progress.storeGuidedPosition(topic.id, sid, offset);
         if (stamp !== version) return;
         const attempted = current.active[sid];
         const done = latest(current, "checkpoint", sid);
@@ -870,9 +917,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           if (pendiente) nextLabel = `Ir al control · ${pendiente.title}`;
         }
         const readingHtml = sectionReadingHtml(section);
-        const bodyHtml = readingHtml
-          ? sanitizeReading(readingHtml)
-          : section.text.map(text => reading(text)).join("");
+        const bodyHtml = cuerpoApartado(section);
         const hasClaveBox = readingHtml?.includes('data-box="clave"') ?? false;
         const hasExamenBox = readingHtml?.includes('data-box="examen"') ?? false;
         const pdfLabel = `PDF${section.page ? ` · pág. ${esc(section.page)}` : ""}`;
@@ -889,13 +934,13 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         // discreto (y nada si es el primer apartado).
         const tarjetaControl = hayControl ? `<section id="guided-checkpoint" class="guided-checkpoint compact-checkpoint" tabindex="-1">
             <div class="split wrap">
-              <div><p class="eyebrow">Control del apartado � ${totalControl} preguntas</p>
-              <p class="sub tight">${done ? `�ltimo resultado � ${done.correct}/${done.total} aciertos.` :
-                attempted ? `Control a medias � ${attempted.answers.length} de ${attempted.items.length} respondidas.` :
-                `Responde y consulta la explicaci�n.`}</p></div>
+              <div><p class="eyebrow">Control del apartado · ${totalControl} preguntas</p>
+              <p class="sub tight">${done ? `Último resultado · ${done.correct}/${done.total} aciertos.` :
+                attempted ? `Control a medias · ${attempted.answers.length} de ${attempted.items.length} respondidas.` :
+                `Responde y consulta la explicación.`}</p></div>
               <div class="actions">${done
-                ? `${button(`${nextLabel} >`, "next", sid, false, "primary gt-avance")}${button("Repetir control", "start", sid, false, "soft")}`
-                : attempted ? `${button(`Retomar control (${attempted.answers.length}/${attempted.items.length}) >`, "start", sid, false, "primary gt-avance")}${button("Aplazar control y seguir", "next", sid, false, "link")}`
+                ? `${button(`${nextLabel} ›`, "next", sid, false, "primary gt-avance")}${button("Repetir control", "start", sid, false, "soft")}`
+                : attempted ? `${button(`Retomar control (${attempted.answers.length}/${attempted.items.length}) ›`, "start", sid, false, "primary gt-avance")}${button("Aplazar control y seguir", "next", sid, false, "link")}`
                 : `${button(`Empezar control (${totalControl}) ›`, "start", sid, false, "primary gt-avance")}${button("Aplazar control y seguir", "next", sid, false, "link")}`}</div>
             </div>
             ${done ? `<div class="tight">${button("Ver resultado", "result", done.id, false, "link")}</div>` : ""}
@@ -917,15 +962,15 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
                 </div>
               </details></div>
             </div>
+            <div class="gt-buscar" hidden>
+              <input type="search" id="gt-buscar-texto" aria-label="Buscar en el tema" placeholder="Buscar en el tema…" autocomplete="off" enterkeyhint="search">
+              <output id="gt-buscar-cuenta" aria-live="polite"></output>
+              <button type="button" data-hallar="-1" aria-label="Anterior coincidencia">‹</button>
+              <button type="button" data-hallar="1" aria-label="Siguiente coincidencia">›</button>
+              <button type="button" data-cerrar-buscar aria-label="Cerrar búsqueda">${icoCross}</button>
+            </div>
             <progress data-gt-readbar value="0" max="100" aria-label="Posición en el apartado"></progress>
           </header>
-          <div class="gt-buscar" hidden>
-            <input type="search" id="gt-buscar-texto" aria-label="Buscar en el tema" placeholder="Buscar en el tema." autocomplete="off">
-            <output id="gt-buscar-cuenta" aria-live="polite"></output>
-            <button type="button" data-hallar="-1" aria-label="Anterior coincidencia"><</button>
-            <button type="button" data-hallar="1" aria-label="Siguiente coincidencia">></button>
-            <button type="button" data-cerrar-buscar aria-label="Cerrar b�squeda">${icoCross}</button>
-          </div>
           <nav class="gt-toc" aria-label="Apartados del tema">
             <p class="eyebrow">Apartados</p>
             ${route.sections.map((s, i) => `<button type="button" class="gt-toc-item${s.id === sid ? " current" : ""}" data-guided="read" data-value="${esc(s.id)}">
@@ -947,14 +992,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           </div>`, dispatch, false);
         host.classList.add("reader");
         const article = host.querySelector(".guided-reading");
-        // U9: el cuerpo del «Repaso de un vistazo» abre con «B1 · T1 · <título
-        // del tema>», ya visible en el encabezado del apartado: se retira
-        // en la vista (sin tocar los .tex) cuando repite ese título.
-        const primeroCopia = article.querySelector(".guided-copy")?.firstElementChild;
-        if (primeroCopia && esTituloTemaRepetido(primeroCopia.textContent, topic.label, topic.title))
-          primeroCopia.remove();
-        prepareReading(article, topic.id);
-        prepararRepaso(article);
+        prepararArticulo(article);
         aplicarLetra(article);
         // Menú ⋯ de la lectura (U8, ember 8): A−/A+ persistidos y buscador.
         const more = host.querySelector("details.gt-reader-more");
@@ -982,8 +1020,10 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           document.addEventListener("click", fuera, true);
         });
         const dispararBuscador = more?.querySelector("[data-buscar]");
-        if (dispararBuscador) dispararBuscador.onclick = () => abrirBuscador(host, route);
-        if (busqueda?.query) abrirBuscador(host, route, false);
+        if (dispararBuscador) dispararBuscador.onclick = () => {
+          abrirBuscador(host, route);
+          host.querySelector("#gt-buscar-texto").focus({ preventScroll: true });
+        };
         article.addEventListener("click", event => {
           const term = event.target.closest(".term");
           if (term && article.contains(term)) glossPanel(term, topic.id);
@@ -1005,11 +1045,42 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           checkpoint.focus({ preventScroll: true });
           checkpoint.scrollIntoView();
         } else {
-          article.focus({ preventScroll: true });
-          window.scrollTo(0, where === "top" ? top : offset ? top + offset : 0);
+          if (!buscando) article.focus({ preventScroll: true });
+          window.scrollTo(0, where === "top" || buscando ? top : offset ? top + offset : 0);
         }
-        observer = { top, offset, section: sid, topic: topic.id, el: article };
+        observer = { top, offset, section: sid, topic: topic.id, el: article, pausado: buscando };
         updateReadProgress();
+        if (buscando && busqueda) abrirBuscador(host, route);
+      }
+
+      function cuerpoApartado(section) {
+        const html = sectionReadingHtml(section);
+        return html ? sanitizeReading(html) : section.text.map(text => reading(text)).join("");
+      }
+
+      // Mismos retoques en la lectura visible y en las copias donde se cuenta.
+      function prepararArticulo(article) {
+        // U9: el cuerpo del «Repaso de un vistazo» abre con «B1 · T1 · <título
+        // del tema>», ya visible en el encabezado del apartado: se retira
+        // en la vista (sin tocar los .tex) cuando repite ese título.
+        const primeroCopia = article.querySelector(".guided-copy")?.firstElementChild;
+        if (primeroCopia && esTituloTemaRepetido(primeroCopia.textContent, topic.label, topic.title))
+          primeroCopia.remove();
+        prepareReading(article, topic.id);
+        prepararRepaso(article);
+      }
+
+      // Copia de un apartado que no está a la vista, en un documento inerte.
+      const buscables = new Map();
+      function articuloBuscable(section) {
+        let article = buscables.get(section.id);
+        if (!article) {
+          article = document.implementation.createHTMLDocument("").createElement("article");
+          article.innerHTML = `<header><h1>${esc(section.title)}</h1></header><div class="guided-copy">${cuerpoApartado(section)}</div>`;
+          prepararArticulo(article);
+          buscables.set(section.id, article);
+        }
+        return article;
       }
 
       function countCheckpoint(section) {
@@ -1023,58 +1094,14 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         const cuenta = host.querySelector("#gt-buscar-cuenta");
         if (cuenta) cuenta.textContent = texto;
       }
-      function desmarcarHallazgos(host) {
-        const article = host.querySelector(".guided-reading");
-        article?.querySelectorAll("mark.gt-hallazgo").forEach(mark => mark.replaceWith(...mark.childNodes));
-        article?.normalize();
-      }
-      function destacarHallazgos(host, consulta) {
-        const article = host.querySelector(".guided-reading");
-        if (!article || !busqueda) return;
-        busqueda.marcas = [];
-        const excluidos = "a, button, code, pre, script, select, textarea, input, summary, mark, .term, .gloss, output";
-        const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT, node => {
-          const parent = node.parentElement;
-          if (!parent || parent.closest(excluidos)) return NodeFilter.FILTER_REJECT;
-          return node.nodeValue.length ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
-        });
-        const nodos = [];
-        while (walker.nextNode()) nodos.push(walker.currentNode);
-        for (const nodo of nodos) {
-          if (busqueda.marcas.length >= 200) break;
-          const { plegado, mapa } = plegarBusqueda(nodo.nodeValue);
-          const partes = [];
-          let desde = 0;
-          for (;;) {
-            const i = plegado.indexOf(consulta, desde);
-            if (i < 0) break;
-            const fin = i + consulta.length;
-            partes.push({ inicio: mapa[i][0], fin: mapa[fin - 1][0] + mapa[fin - 1][1] });
-            desde = fin;
-          }
-          if (!partes.length) continue;
-          const fragment = document.createDocumentFragment();
-          let cursor = 0;
-          for (const { inicio, fin } of partes) {
-            if (inicio < cursor) continue;
-            fragment.append(document.createTextNode(nodo.nodeValue.slice(cursor, inicio)));
-            const mark = document.createElement("mark");
-            mark.className = "gt-hallazgo";
-            mark.textContent = nodo.nodeValue.slice(inicio, fin);
-            fragment.append(mark);
-            busqueda.marcas.push(mark);
-            cursor = fin;
-          }
-          fragment.append(document.createTextNode(nodo.nodeValue.slice(cursor)));
-          nodo.replaceWith(fragment);
-        }
-      }
       function mostrarMarca(host, route) {
         if (!busqueda) return;
         host.querySelectorAll("mark.gt-hallazgo.actual").forEach(mark => mark.classList.remove("actual"));
         const mark = busqueda.marcas[busqueda.actual];
         if (!mark) return;
         mark.classList.add("actual");
+        for (let plegado = mark.closest("details"); plegado; plegado = plegado.parentElement.closest("details"))
+          plegado.open = true;
         mark.scrollIntoView({ block: "center" });
         let previo = 0;
         for (const section of route.sections) {
@@ -1083,73 +1110,85 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         }
         cuentaBusqueda(host, `${previo + busqueda.actual + 1} de ${busqueda.total}`);
       }
-      function moverHallazgo(host, route, delta, alInicio = false) {
+      // Intro y flechas: la única vía para moverse, incluso a otro apartado.
+      function moverHallazgo(host, route, delta) {
         if (!busqueda) return;
+        const entrada = host.querySelector("#gt-buscar-texto");
+        if (entrada.value !== busqueda.query) ejecutarBusqueda(host, route, entrada.value);
+        if (!busqueda.total) return;
         const marcas = busqueda.marcas;
-        if (!marcas.length) return saltarApartado(route, delta);
-        const i = alInicio ? (delta > 0 ? 0 : marcas.length - 1) : busqueda.actual + delta;
-        if (i < 0 || i >= marcas.length) return saltarApartado(route, delta);
+        let i = busqueda.actual < 0 ? (delta > 0 ? 0 : marcas.length - 1) : busqueda.actual + delta;
+        if (i < 0 || i >= marcas.length) {
+          const destino = destinoBusqueda(route.sections.map(s => s.id), busqueda.conteos, lecturaActual?.sid, delta);
+          if (!destino) return;
+          if (destino !== lecturaActual?.sid) {
+            busqueda.salto = delta;
+            busqueda.foco = document.activeElement?.closest?.(".gt-buscar button")?.dataset.hallar ?? "";
+            readChapter(destino, "buscar").catch(error => notify(error.message));
+            return;
+          }
+          i = delta > 0 ? 0 : marcas.length - 1;
+        }
         busqueda.actual = i;
         mostrarMarca(host, route);
       }
-      function saltarApartado(route, delta) {
-        if (!busqueda) return;
-        const ids = route.sections.filter(s => busqueda.conteos.has(s.id)).map(s => s.id);
-        if (!ids.length) return;
-        const i = ids.indexOf(lecturaActual?.sid);
-        const destino = ids[i < 0 ? (delta > 0 ? 0 : ids.length - 1) : (i + delta + ids.length) % ids.length];
-        busqueda.salto = delta;
-        readChapter(destino, "top");
-      }
+      // Cuenta en todo el tema y marca el apartado abierto, sin moverse.
       function ejecutarBusqueda(host, route, texto) {
         if (!busqueda) return;
+        clearTimeout(busqueda.espera);
         desmarcarHallazgos(host);
-        busqueda.query = texto;
-        busqueda.marcas = [];
-        busqueda.actual = -1;
-        busqueda.total = 0;
-        busqueda.conteos = new Map();
+        Object.assign(busqueda, { query: texto, marcas: [], actual: -1, total: 0, conteos: new Map() });
         const consulta = plegarBusqueda(texto).plegado.trim();
-        if (consulta.length >= 2) {
-          for (const section of route.sections) {
-            const n = contarTexto(plegarBusqueda(textoApartado(section)).plegado, consulta);
-            if (n) { busqueda.conteos.set(section.id, n); busqueda.total += n; }
+        if (consulta.length < 2) return cuentaBusqueda(host, "");
+        for (const section of route.sections) {
+          let n = 0;
+          if (section.id === lecturaActual?.sid) {
+            busqueda.marcas = destacarHallazgos(lecturaActual.article, consulta);
+            n = busqueda.marcas.length;
+          } else {
+            for (const nodo of nodosBuscables(articuloBuscable(section))) n += rangosBusqueda(nodo.nodeValue, consulta).length;
           }
+          if (n) { busqueda.conteos.set(section.id, n); busqueda.total += n; }
         }
-        if (!busqueda.total) {
-          cuentaBusqueda(host, consulta.length >= 2 ? "Sin resultados" : "");
-          return;
-        }
-        destacarHallazgos(host, consulta);
-        if (!busqueda.marcas.length) {
-          // Este apartado no tiene: se salta al primero con coincidencias.
-          const primero = route.sections.find(s => busqueda.conteos.has(s.id));
-          if (primero) { busqueda.salto = 1; readChapter(primero.id, "top"); }
-          return;
-        }
-        moverHallazgo(host, route, busqueda.salto ?? 1, true);
-        busqueda.salto = null;
+        cuentaBusqueda(host, busqueda.total ? `${busqueda.marcas.length} aquí de ${busqueda.total}` : "Sin resultados");
       }
-      function abrirBuscador(host, route, conFoco = true) {
+      // Abre la barra: desde ⋯ (primera vez) o al repintar tras un salto.
+      function abrirBuscador(host, route) {
         const barra = host.querySelector(".gt-buscar");
         const entrada = barra?.querySelector("input");
         if (!barra || !entrada) return;
         host.querySelector("details.gt-reader-more")?.removeAttribute("open");
-        const sidApertura = lecturaActual?.sid;
-        const scrollGuardado = window.scrollY;
-        busqueda = { query: busqueda?.query ?? "",
-          marcas: [], actual: -1, total: 0, conteos: new Map(), salto: busqueda?.salto ?? null, cerrar: null };
+        if (!busqueda) {
+          // Se guarda el punto de partida y se deja de registrar el scroll.
+          const y = window.scrollY;
+          flush().catch(error => notify(error.message));
+          if (observer) {
+            current.positions[observer.section] = Math.max(0, Math.round(y - observer.top));
+            observer.pausado = true;
+          }
+          busqueda = { query: "", marcas: [], actual: -1, total: 0, conteos: new Map(), salto: 0, foco: "",
+            espera: 0, origen: { sid: lecturaActual?.sid, y }, cerrar: null };
+        }
         busqueda.cerrar = () => {
           if (!host.isConnected) return;
+          clearTimeout(busqueda.espera);
+          const { sid, y } = busqueda.origen;
+          if (lecturaActual?.sid !== sid) {
+            readChapter(sid).catch(error => notify(error.message));
+            return;
+          }
           desmarcarHallazgos(host);
           barra.hidden = true;
-          if (lecturaActual?.sid === sidApertura) window.scrollTo(0, scrollGuardado);
+          window.scrollTo(0, y);
+          reanudarSeguimiento();
         };
         barra.hidden = false;
         entrada.value = busqueda.query;
         entrada.oninput = () => {
-          clearTimeout(entrada._gtT);
-          entrada._gtT = setTimeout(() => { if (busqueda) ejecutarBusqueda(host, route, entrada.value); }, 180);
+          clearTimeout(busqueda?.espera);
+          if (busqueda) busqueda.espera = setTimeout(() => {
+            if (entrada.isConnected) ejecutarBusqueda(host, route, entrada.value);
+          }, 180);
         };
         entrada.onkeydown = event => {
           if (event.key === "Enter") { event.preventDefault(); moverHallazgo(host, route, event.shiftKey ? -1 : 1); }
@@ -1157,9 +1196,30 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         barra.querySelector('[data-hallar="-1"]').onclick = () => moverHallazgo(host, route, -1);
         barra.querySelector('[data-hallar="1"]').onclick = () => moverHallazgo(host, route, 1);
         barra.querySelector("[data-cerrar-buscar]").onclick = () => cerrarBuscador();
-        if (busqueda.query) ejecutarBusqueda(host, route, busqueda.query);
-        else cuentaBusqueda(host, "");
-        if (conFoco) entrada.focus({ preventScroll: true });
+        ejecutarBusqueda(host, route, busqueda.query);
+        const { salto, foco } = busqueda;
+        if (!salto) return;
+        busqueda.salto = 0;
+        (foco ? barra.querySelector(`[data-hallar="${foco}"]`) : entrada).focus({ preventScroll: true });
+        // Un salto pedido pinta como mucho una vez: sin marcas, se queda y avisa.
+        if (!busqueda.marcas.length) return cuentaBusqueda(host, "Sin marcas aquí");
+        busqueda.actual = salto > 0 ? 0 : busqueda.marcas.length - 1;
+        mostrarMarca(host, route);
+      }
+
+      // Enfocar es ponerse a leer: el buscador termina sin volver atrás y el
+      // apartado a la vista pasa a ser la lectura actual.
+      async function leerDondeSeEsta() {
+        if (!busqueda || !lecturaActual) return;
+        const { host, sid } = lecturaActual;
+        clearTimeout(busqueda.espera);
+        desmarcarHallazgos(host);
+        host.querySelector(".gt-buscar").hidden = true;
+        busqueda = null;
+        lastChapter = sid;
+        reanudarSeguimiento();
+        if (!observer) return;
+        current = await progress.storeGuidedPosition(topic.id, sid, Math.max(0, Math.round(window.scrollY - observer.top)));
       }
 
       async function start(kind, sid = null, result = null, replace = false) {
@@ -1423,7 +1483,12 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         if (action === "read") return readChapter(value);
         if (action === "review-section") return readChapter(value, "top");
         if (action === "start") return value === "final" ? start("final") : start("checkpoint", value);
-        if (action === "focus") { if (lecturaActual) entrarEnfoque(lecturaActual.host, lecturaActual.article); return; }
+        if (action === "focus") {
+          if (!lecturaActual) return;
+          const guardado = leerDondeSeEsta();
+          entrarEnfoque(lecturaActual.host, lecturaActual.article);
+          return guardado;
+        }
         if (action === "unfocus") return salirEnfoque();
         if (action === "next-topic") return open(value, false);
         if (action === "step") {

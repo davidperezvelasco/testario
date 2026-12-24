@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import {
-  answerGuided, claveTermino, contarTexto, debeReiniciarGlosario, desarrolloEntreParentesisCercano, dominioFuente, esGlosarioDenso, esNegritaLarga, esTituloTemaRepetido, fuenteLegible, grupoApartado,
+  answerGuided, claveTermino, debeReiniciarGlosario, destinoBusqueda, rangosBusqueda, desarrolloEntreParentesisCercano, dominioFuente, esGlosarioDenso, esNegritaLarga, esTituloTemaRepetido, fuenteLegible, grupoApartado,
   etiquetaGrupoApartado, guidedQuestions, plegarBusqueda,
   guidedSummary, makeGuidedAttempt, percentOf, routeNodeState,
   sampleGuided, sectionReadingHtml, siguientePaso, termPattern, validGuidedStudy, weakestGroup,
@@ -416,7 +416,7 @@ test("U8: esNegritaLarga atenúa la negrita larga y conserva el término corto",
   assert.equal(esNegritaLarga("una dos tres cuatro cinco seis siete ocho nueve diez once doce trece"), true);
 });
 
-test("U8: plegarBusqueda pliega sin mover el original y contarTexto cuenta", () => {
+test("U8: plegarBusqueda pliega sin mover el original y rangosBusqueda recorta", () => {
   const { plegado, mapa } = plegarBusqueda("El artículo 14 y la Ley 39/2015");
   assert.equal(plegado, "el articulo 14 y la ley 39/2015");
   // Cada posición plegada guarda [índice, longitud] en el original: el
@@ -425,10 +425,13 @@ test("U8: plegarBusqueda pliega sin mover el original y contarTexto cuenta", () 
   const recorte = "El artículo 14 y la Ley 39/2015".slice(mapa[i][0], mapa[i + 7][0] + mapa[i + 7][1]);
   assert.equal(recorte, "artículo");
   assert.equal(mapa.length, plegado.length);
-  assert.equal(contarTexto(plegado, "articulo"), 1);
-  assert.equal(contarTexto(plegado, "ley"), 1);
-  assert.equal(contarTexto(plegado, "ausente"), 0);
-  assert.equal(contarTexto(plegado, ""), 0);
+  const texto = "El artículo 14 y el ARTÍCULO 15";
+  assert.deepEqual(rangosBusqueda(texto, "articulo").map(([a, b]) => texto.slice(a, b)), ["artículo", "ARTÍCULO"]);
+  assert.deepEqual(rangosBusqueda("aaaa", "aa"), [[0, 2], [2, 4]]);
+  assert.deepEqual(rangosBusqueda(texto, "ausente"), []);
+  assert.deepEqual(rangosBusqueda(texto, ""), []);
+  // Una consulta repartida entre dos nodos no se puede marcar: no se cuenta.
+  assert.equal(["título ", "preliminar"].flatMap(nodo => rangosBusqueda(nodo, "titulo preliminar")).length, 0);
   assert.equal(plegarBusqueda("").plegado, "");
   assert.equal(plegarBusqueda(null).plegado, "");
 });
@@ -454,11 +457,46 @@ test("U8: la vista agrupa la ruta, atenúa negritas y reordena el resultado", as
   assert.match(vista, /data-buscar>Buscar en el tema<\/button>/);
   assert.match(vista, /opofuente-lectura-letra-v1/);
   assert.match(vista, /class="gt-buscar" hidden/);
-  assert.match(vista, /if \(busqueda\) \{ cerrarBuscador\(\); return; \}/);
+  assert.match(vista, /if \(busqueda\) \{ if \(!document\.querySelector\("dialog\[open\]"\)\) cerrarBuscador\(\); return; \}/);
   // El historial lo lleva solo estudio-atras.mjs.
   assert.doesNotMatch(vista, /history\.(pushState|back)|popstate/);
   assert.match(css, /\.gt \.prose\.gt-letra-2 \{ font-size: 1\.38rem \}/);
   assert.match(css, /mark\.gt-hallazgo\.actual/);
+});
+
+test("buscador: el destino avanza por apartados con coincidencias sin rebotar", () => {
+  const ids = ["a", "b", "c", "d"];
+  const conteos = new Map([["b", 2], ["d", 1]]);
+  assert.equal(destinoBusqueda(ids, conteos, "a", 1), "b");
+  assert.equal(destinoBusqueda(ids, conteos, "a", -1), "d");
+  assert.equal(destinoBusqueda(ids, conteos, "b", 1), "d");
+  assert.equal(destinoBusqueda(ids, conteos, "c", -1), "b");
+  assert.equal(destinoBusqueda(ids, conteos, "d", 1), "b");
+  assert.equal(destinoBusqueda(ids, conteos, "x", -1), "d");
+  // Único apartado con resultados: él mismo, para dar la vuelta sin repintar.
+  assert.equal(destinoBusqueda(ids, new Map([["c", 1]]), "c", 1), "c");
+  assert.equal(destinoBusqueda(ids, new Map(), "a", 1), null);
+});
+
+test("buscador: escribir no salta ni registra lectura; solo cuenta lo que se pinta", async () => {
+  const vista = await readApp("estudio-tema-vista.mjs");
+  const escribir = vista.slice(vista.indexOf("function ejecutarBusqueda("), vista.indexOf("function abrirBuscador("));
+  assert.ok(escribir);
+  assert.doesNotMatch(escribir, /readChapter|scrollIntoView|scrollTo|storeGuidedPosition/);
+  assert.doesNotMatch(vista, /section\.essential/);
+  // Los saltos del buscador no se guardan ni el scroll mientras está abierto.
+  assert.match(vista, /if \(!buscando\) current = await progress\.storeGuidedPosition\(topic\.id, sid, offset\);/);
+  assert.match(vista, /if \(!tracked \|\| tracked\.pausado\) return Promise\.resolve\(\);/);
+  assert.match(vista, /if \(!tracked \|\| tracked\.pausado\) return;/);
+});
+
+test("app/ no contiene caracteres rotos (U+FFFD)", async () => {
+  const propios = (await readdir(new URL("../app/", import.meta.url), { withFileTypes: true }))
+    .filter(entry => entry.isFile() && /\.(mjs|js|css|html|json|webmanifest|txt|xml)$/.test(entry.name));
+  assert.ok(propios.length > 10);
+  const rotos = [];
+  for (const { name } of propios) if ((await readApp(name)).includes("\uFFFD")) rotos.push(name);
+  assert.deepEqual(rotos, []);
 });
 
 test("termPattern encuentra siglas con plural y variante en mayúscula, sin pegar palabras", () => {

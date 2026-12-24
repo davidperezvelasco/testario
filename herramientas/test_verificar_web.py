@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+import empaquetar_web
 import verificar_web
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -79,3 +80,12 @@ def test_build_publico_real_sin_problemas(tmp_path):
     assert salida["problemas"] == []
     assert codigo == 0
     assert salida["ficheros"] > 400
+
+
+def test_el_empaquetado_rechaza_caracteres_rotos(tmp_path):
+    bueno, roto = tmp_path / "bien.mjs", tmp_path / "mal.css"
+    bueno.write_text("// explicación · último", encoding="utf-8")
+    roto.write_text("/* puntuaci\ufffdn */", encoding="utf-8")
+    empaquetar_web.verificar_sin_caracteres_rotos([bueno])
+    with pytest.raises(ValueError, match="mal.css"):
+        empaquetar_web.verificar_sin_caracteres_rotos([bueno, roto])

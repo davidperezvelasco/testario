@@ -332,6 +332,18 @@ def minificar_con_esbuild(objetivo: Path, nombre: str):
     temporal.replace(objetivo)
 
 
+def verificar_sin_caracteres_rotos(rutas):
+    """Falla si algun activo propio de texto lleva U+FFFD (codificacion rota).
+
+    Se mira el original: la minificacion puede escaparlo y ya no se veria.
+    """
+    rotos = [ruta.name for ruta in rutas
+             if ruta.suffix.lower() in {".mjs", ".js", ".css", ".html", ".webmanifest"}
+             and ruta.is_file() and "\ufffd" in ruta.read_text(encoding="utf-8", errors="replace")]
+    if rotos:
+        raise ValueError("Caracteres rotos (U+FFFD) en: " + ", ".join(rotos))
+
+
 def verificar_sin_rastros(datos):
     """Falla si algun JSON publico conserva un rastro interno conocido."""
     fallos = []
@@ -373,6 +385,9 @@ def main():
         raise SystemExit("El indice no es el publico (pdfBase/pdfCollection): "
                          "ejecuta antes 'python -B herramientas/publicar_estudio.py --publica'.")
     app = ROOT / "app"
+    verificar_sin_caracteres_rotos(
+        app / nombre for nombre in [*ASSETS, "estudio.html", "legal.html", "index.html", "404.html"]
+        if not nombre.startswith("vendor/"))
     destino.mkdir(parents=True, exist_ok=True)
     for nombre in [*ASSETS, *SEO_EXTRA]:
         origen = app / nombre

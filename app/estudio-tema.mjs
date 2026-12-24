@@ -272,17 +272,29 @@ export function plegarBusqueda(texto) {
   return { plegado, mapa };
 }
 
-// Cuenta las apariciones no solapadas de la consulta plegada en un texto
-// ya plegado con plegarBusqueda.
-export function contarTexto(plegado, consulta) {
-  if (!consulta) return 0;
-  let total = 0, desde = 0;
-  for (;;) {
-    const i = plegado.indexOf(consulta, desde);
-    if (i < 0) return total;
-    total++;
-    desde = i + consulta.length;
+// Rangos [inicio, fin] del texto original donde aparece la consulta (ya
+// plegada) dentro de un nodo de texto, sin solaparse. Contar y marcar usan
+// esta misma función: el total coincide con las marcas que se pueden recorrer.
+export function rangosBusqueda(texto, consulta) {
+  const rangos = [];
+  if (!consulta) return rangos;
+  const { plegado, mapa } = plegarBusqueda(texto);
+  for (let i = plegado.indexOf(consulta); i >= 0; i = plegado.indexOf(consulta, i + consulta.length)) {
+    const [indice, largo] = mapa[i + consulta.length - 1];
+    if (!rangos.length || mapa[i][0] >= rangos.at(-1)[1]) rangos.push([mapa[i][0], indice + largo]);
   }
+  return rangos;
+}
+
+// Siguiente apartado con coincidencias en el sentido de delta (±1), dando la
+// vuelta; puede ser el propio apartado si es el único. Null si no hay ninguno.
+export function destinoBusqueda(ids, conteos, actual, delta) {
+  const n = ids.length, desde = ids.indexOf(actual);
+  for (let paso = 1; paso <= n; paso++) {
+    const i = desde < 0 ? (delta > 0 ? paso - 1 : n - paso) : (desde + delta * paso + n * paso) % n;
+    if (conteos.get(ids[i]) > 0) return ids[i];
+  }
+  return null;
 }
 
 // Fuente del enunciado visible al pie del control: solo si se lee como una
