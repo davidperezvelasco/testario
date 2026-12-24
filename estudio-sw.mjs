@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v46";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v47";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -46,13 +46,31 @@ self.addEventListener("install", event => {
 const CURRENT_CACHES = [SHELL_CACHE, RUNTIME_CACHE, CONTENT_CACHE, RECORD_CACHE];
 const LAZY_JSON = /^estudio-datos\/(?:pdf-catalogo|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/;
 
-// Poda catálogos perezosos retirados de RUNTIME_CACHE (sin tocar PDF.js,
-// iconos ni índices de texto que puedan pertenecer a packs descargados).
-async function pruneRuntime(manifest) {
-  if (!manifest) return;
-  const keep = new Set(["pdfTopicsFile", "glossaryFile", "downloadsFile", "examsFile"]
-    .map(field => manifest[field]).filter(Boolean)
-    .map(name => new URL("estudio-datos/" + name, BASE).href));
+const PREVIOUS = new URL("estudio-datos/.catalogos-anteriores", BASE).href;
+const lazyPaths = manifest => ["pdfTopicsFile", "glossaryFile", "downloadsFile", "examsFile"]
+  .map(field => manifest[field]).filter(Boolean).map(name => "estudio-datos/" + name);
+const catalogs = manifest => [...lazyPaths(manifest),
+  ...(manifest.examenesFile ? ["estudio-datos/" + manifest.examenesFile] : [])];
+
+// El índice puede revalidarse muchas veces sin cambiar de catálogos.
+async function rememberPrevious(shell, previous, manifest) {
+  if (!previous) return;
+  const paths = catalogs(await previous.json());
+  if (paths.join() !== catalogs(manifest).join()) await shell.put(PREVIOUS, Response.json(paths));
+}
+
+// Solo se poda al abrir la aplicación sin otras pestañas. Una pestaña viva
+// puede seguir usando incluso una edición anterior a las dos últimas.
+async function pruneRuntime() {
+  if (self.registration.installing || self.registration.waiting) return;
+  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  if (clients.some(client => client.url.startsWith(BASE))) return;
+  const shell = await caches.open(SHELL_CACHE);
+  const saved = await shell.match(new URL(MANIFEST, BASE));
+  if (!saved) return;
+  const previous = await shell.match(PREVIOUS);
+  const keep = new Set([...catalogs(await saved.json()), ...(previous ? await previous.json() : [])]
+    .map(path => new URL(path, BASE).href));
   const cache = await caches.open(RUNTIME_CACHE);
   for (const request of await cache.keys()) {
     let relative = "";
@@ -64,14 +82,19 @@ async function pruneRuntime(manifest) {
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
     const names = await caches.keys();
+    const old = names.filter(name => name.startsWith("opofuente-estudio-shell-") && name !== SHELL_CACHE).at(-1);
+    if (old) {
+      try {
+        const shell = await caches.open(SHELL_CACHE), previous = await caches.open(old);
+        const index = new URL(MANIFEST, BASE);
+        const paths = await previous.match(PREVIOUS);
+        if (paths) await shell.put(PREVIOUS, paths);
+        await rememberPrevious(shell, await previous.match(index), await (await shell.match(index)).json());
+      } catch { /* Una edición antigua puede no tener índice. */ }
+    }
     await Promise.all(names
       .filter(name => name.startsWith("opofuente-") && !CURRENT_CACHES.includes(name))
       .map(name => caches.delete(name)));
-    try {
-      const shell = await caches.open(SHELL_CACHE);
-      const saved = await shell.match(new URL(MANIFEST, BASE));
-      if (saved) await pruneRuntime(await saved.clone().json());
-    } catch { /* Sin manifiesto legible: no se poda nada. */ }
     await self.clients.claim();
   })());
 });
@@ -129,23 +152,21 @@ async function saveRuntime(paths, message) {
   if (failed) throw failed.reason;
 }
 
-const saveLazy = manifest => saveRuntime(["pdfTopicsFile", "glossaryFile", "downloadsFile", "examsFile"]
-  .map(field => manifest?.[field]).filter(Boolean).map(name => "estudio-datos/" + name),
-  "No se pudo guardar el catálogo.");
+const saveLazy = manifest => saveRuntime(lazyPaths(manifest), "No se pudo guardar el catálogo.");
 
 // El índice nuevo solo sustituye al guardado cuando sus ficheros perezosos ya
 // están en caché: sin red, índice y ficheros tienen que ser de la misma edición.
-async function keepIndex(cache, request, response) {
+let updating = Promise.resolve();
+function keepIndex(cache, request, response) {
   const copy = response.clone();
-  let manifest;
-  try {
-    manifest = await response.clone().json();
+  // Dos revalidaciones concurrentes deben encadenar la misma pareja de ediciones.
+  updating = updating.then(async () => {
+    const manifest = await copy.clone().json();
     await saveLazy(manifest);
-  } catch {
-    if (await cache.match(request)) return;
-  }
-  await cache.put(request, copy).catch(() => {});
-  if (manifest) await pruneRuntime(manifest).catch(() => {});
+    await rememberPrevious(cache, await cache.match(request), manifest);
+    await cache.put(request, copy);
+  }).catch(() => { /* Sigue disponible la última edición completa. */ });
+  return updating;
 }
 
 async function core(request) {
@@ -220,6 +241,8 @@ self.addEventListener("fetch", event => {
   // Navegar a la raíz, a index.html o a estudio.html con parámetros es abrir la
   // aplicación: sale la copia instalada, sin una entrada por cada dirección.
   if (request.mode === "navigate" && (relative === "estudio.html" || relative === "index.html")) {
+    updating = updating.then(pruneRuntime).catch(() => {});
+    event.waitUntil(updating);
     event.respondWith(shell(new URL("estudio.html", BASE).href));
     return;
   }
@@ -233,7 +256,7 @@ self.addEventListener("fetch", event => {
   }
   if (relative.startsWith("vendor/pdfjs/") || relative.startsWith("estudio-icon/") || relative.startsWith("estudio-icon-")
       || PDFTEXT.test(relative)
-      || /^estudio-datos\/(?:pdf-catalogo|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/.test(relative)) {
+      || LAZY_JSON.test(relative)) {
     event.respondWith(runtime(request, event));
     return;
   }
