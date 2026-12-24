@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v36");
+  const shell = sw.store("opofuente-estudio-shell-v37");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -418,20 +418,25 @@ test("wifi sin salida: questions() usa las descargas, marca el resultado y avisa
 
 test("Continuar: una pregunta que solo falta en las descargas no borra la tanda", async () => {
   const block = await pageBlock('  if (saved && get("resume-practice"))', "\n}\n\nconst option");
-  const resume = async partial => {
-    const button = {}, cleared = [], notices = [];
+  const resume = async (partial, ids = ["a", "x"]) => {
+    const button = {}, cleared = [], notices = [], resumed = [];
     run(block, {
-      saved: { questionIds: ["a", "x"], blocks: ["b1"], index: 0, answers: {} }, get: () => button,
+      saved: { questionIds: ids, blocks: ["b1"], index: 0, answers: {} }, get: () => button,
+      resumeSaved: (saved, rows, retired) => resumed.push([rows.map(q => q.id), retired]),
       fullBank: () => true, questions: async () => Object.assign([{ id: "a" }], partial && { partial }),
       clearSavedPractice: state => cleared.push(state), home() {}, notify: message => notices.push(message),
     }, "let launchVersion = 0, session;");
     await button.onclick();
-    return { cleared, notice: notices.at(-1) };
+    return { cleared, resumed, notice: notices.at(-1) };
   };
   const kept = await resume(true);
-  assert.equal(kept.cleared.length, 0);
+  assert.deepEqual([kept.cleared, kept.resumed], [[], []]);
   assert.match(kept.notice, /Queda guardada/);
-  assert.equal((await resume(false)).cleared.length, 1, "con el banco completo sí está retirada");
+  const some = await resume(false);
+  assert.deepEqual([some.cleared, some.resumed], [[], [[["a"], 1]]], "se quita solo la retirada");
+  const none = await resume(false, ["x", "y"]);
+  assert.equal(none.cleared.length, 1, "si no queda ninguna, se descarta");
+  assert.match(none.notice, /El banco se ha actualizado/);
 });
 
 test("actualización: el armazón no sale de la caché HTTP y creditos.json es opcional", async () => {
@@ -445,7 +450,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v36");
+    const shell = sw.store("opofuente-estudio-shell-v37");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -472,4 +477,168 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
   assert.equal(await (await ok.sw.request(module)).text(), "nuevo");
   const broken = await install(module);
   await assert.rejects(broken.done, /respuesta no válida/);
+});
+
+const byQuestion = (ids, values) => Object.fromEntries(Object.entries(values).map(([i, value]) => [ids[i], value]));
+const six = () => [1, 2, 3, 4, 5, 6].map(n => ({ id: `q${n}`, t: "t", e: `Enunciado ${n}` }));
+
+// Botón «Pregunta similar» con la pregunta 1 en pantalla.
+async function similar(candidate, answers) {
+  const block = await pageBlock('  if (get("variant-next"))', '  if (get("end-practice"))');
+  const { realign } = await import("../app/estudio-recorrido.mjs");
+  const button = {}, notices = [], moves = [], used = [];
+  const s = { questions: six(), index: 0, answers, consulted: { 4: true }, ratings: { 5: 3 } };
+  run(block, {
+    get: () => button, s, session: s, q: s.questions[0], busy: false, realign,
+    questions: async () => six(), notify: message => notices.push(message), move: async index => moves.push(index),
+    variants: (pool, misses, taken) => {
+      used.push(...taken.map(q => q.id));
+      return taken.some(q => q.id === candidate.id) ? [] : [candidate];
+    },
+  });
+  await button.onclick();
+  return { s, notices, moves, used };
+}
+
+test("Pregunta similar: al insertar o mover, cada respuesta sigue en su pregunta", async () => {
+  const ids = six().map(q => q.id), answers = () => ({ 0: 0, 1: 1, 4: 2, 5: 3 });
+  for (const candidate of [{ id: "nueva", t: "t" }, six()[3]]) {
+    const { s, moves, used } = await similar(candidate, answers());
+    const now = s.questions.map(q => q.id);
+    assert.deepEqual(used, ["q1", "q2", "q5", "q6"], "ninguna contestada vuelve a proponerse");
+    assert.deepEqual(now.slice(0, 2), ["q1", candidate.id]);
+    assert.equal(new Set(now).size, now.length);
+    assert.equal(now.length, candidate.id === "nueva" ? 7 : 6);
+    assert.deepEqual(byQuestion(now, s.answers), byQuestion(ids, answers()));
+    assert.deepEqual([byQuestion(now, s.consulted), byQuestion(now, s.ratings)], [{ q5: true }, { q6: 3 }]);
+    assert.deepEqual([s.index, moves], [0, [1]]);
+  }
+  const none = await similar(six()[4], answers());
+  assert.match(none.notices[0], /No queda otra pregunta/);
+  assert.deepEqual([none.s.questions.length, none.s.answers, none.moves], [6, answers(), []]);
+});
+
+// resumeSaved() y startDownloadTest() viven en la página.
+async function resumePage(material) {
+  const block = await pageBlock("// Continúa una tanda guardada", "async function openDownload");
+  const { realign } = await import("../app/estudio-recorrido.mjs");
+  const out = { notices: [], cleared: [] };
+  const api = run(block, {
+    realign, renderSession: () => {}, startClock() {}, notify: message => out.notices.push(message),
+    clearSavedPractice: state => out.cleared.push(state), json: async () => material,
+    packSourceRows: data => data.rows, loadSession() {}, packPractice() {}, studySample() {}, packRows() {},
+  }, "let session, launchVersion = 0;\nreturn { resumeSaved, startDownloadTest, session: () => session };");
+  return { ...api, ...out };
+}
+
+test("Continuar: se quitan las retiradas y respuestas y posición siguen a su pregunta", async () => {
+  const ids = six().map(q => q.id);
+  const saved = index => ({ id: "s", questionIds: ids, index, answers: { 0: 1, 3: 2 }, consulted: { 3: true } });
+  const cases = [["q2", 3, "q4"], ["q4", 3, "q5"], ["q6", 5, "q5"]];
+  for (const [gone, index, current] of cases) {
+    const rows = six().filter(q => q.id !== gone);
+    for (const download of [false, true]) {
+      const page = await resumePage({ rows });
+      if (download) await page.startDownloadTest({ file: "x" }, false, saved(index));
+      else page.resumeSaved(saved(index), rows, 1);
+      const session = page.session(), now = session.questions.map(q => q.id);
+      assert.equal(now.length, 5);
+      assert.equal(now[session.index], current, `${gone}, descarga ${download}`);
+      assert.deepEqual(byQuestion(now, session.answers), gone === "q4" ? { q1: 1 } : { q1: 1, q4: 2 });
+      assert.deepEqual(page.notices, ["Se ha retirado 1 pregunta; continúas con 5."]);
+      assert.equal(page.cleared.length, 0);
+    }
+  }
+  const empty = await resumePage({ rows: [] });
+  await empty.startDownloadTest({ file: "x" }, false, saved(0));
+  assert.equal(empty.cleared.length, 1);
+  assert.match(empty.notices[0], /El conjunto de preguntas ha cambiado/);
+});
+
+// Deja correr las promesas pendientes entre avances del reloj simulado.
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+const outcome = promise => {
+  const state = {};
+  promise.then(value => { state.value = value; }, error => { state.error = error; });
+  return state;
+};
+const streamed = () => {
+  let pipe;
+  const response = new Response(new ReadableStream({ start: controller => { pipe = controller; } }));
+  const send = text => pipe.enqueue(new TextEncoder().encode(text));
+  return { response, send, close: () => pipe.close() };
+};
+
+test("red colgada: sin datos en 10 s falla en español y el siguiente intento vuelve a pedir", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let answer = () => new Promise(() => {});
+  const { json, calls } = await pageJson(blocks(A), () => answer());
+  const stalled = async name => {
+    const state = outcome(json(name));
+    await settle();
+    t.mock.timers.tick(9999);
+    await settle();
+    assert.equal(state.error, undefined);
+    t.mock.timers.tick(1);
+    await settle();
+    assert.match(state.error?.message ?? "", /^No se pudo cargar el material/);
+  };
+  await stalled(`b1-${A}.json`);
+  const half = streamed();
+  half.send("[1,");
+  answer = () => half.response;
+  await stalled(`b1-${A}.json`);
+  assert.equal(calls.length, 2);
+  answer = () => reply([1]);
+  assert.deepEqual(await json(`b1-${A}.json`), [1]);
+});
+
+test("red lenta: mientras llegue algo no se corta, tampoco a las peticiones en fila", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const slow = streamed(), queued = streamed();
+  const { json } = await pageJson(blocks(A), name => name.startsWith("b1-") ? slow.response : queued.response);
+  const first = outcome(json(`b1-${A}.json`)), second = outcome(json(`b2-${A}.json`));
+  for (const piece of ["[1,", "2,", "3,", "4"]) {
+    slow.send(piece);
+    await settle();
+    t.mock.timers.tick(8000);
+    await settle();
+  }
+  slow.send("]");
+  slow.close();
+  queued.send("[5]");
+  queued.close();
+  await settle();
+  assert.deepEqual([first.value, second.value], [[1, 2, 3, 4], [5]]);
+});
+
+test("PDF: con la red caída o muda se abre la copia descargada de otra edición", async () => {
+  const { currentOrSaved } = await import("../app/estudio-pdf.mjs");
+  const current = pdfUrl("bbb"), saved = pdfUrl("aaa");
+  const open = async url => url;
+  const result = (request, fallback = saved) => currentOrSaved(open, current, fallback, 5, request);
+  const hung = (url, { signal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(Error("aborto"))));
+  for (const request of [hung, async () => { throw TypeError("sin red"); }, async () => new Response("", { status: 503 })]) {
+    assert.deepEqual(await result(request), { entry: saved, url: saved, older: true });
+  }
+  assert.deepEqual(await result(async () => new Response("a", { status: 206 })), { entry: current, url: current });
+  assert.deepEqual(await result(hung, ""), { entry: current, url: current }, "sin copia no se consulta la red");
+  const broken = async url => { if (url === current) throw Error("dañado"); return url; };
+  assert.equal((await currentOrSaved(broken, current, saved, 5, async () => new Response("a"))).url, saved);
+});
+
+test("catálogos y textos del PDF llegan a la página mientras se guardan", async () => {
+  const sw = await worker();
+  const body = streamed();
+  globalThis.fetch = async () => body.response;
+  let response, background;
+  sw.handlers.fetch({ request: { method: "GET", cache: "default", url: dataUrl(`glosario-${A}.json`) },
+    respondWith: promise => { response = promise; }, waitUntil: promise => { background = promise; } });
+  const shown = outcome(response);
+  body.send("[]");
+  await settle();
+  assert.ok(shown.value, "no espera a que termine la descarga");
+  body.close();
+  assert.equal(await shown.value.text(), "[]");
+  await background;
 });

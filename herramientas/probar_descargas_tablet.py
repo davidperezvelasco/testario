@@ -4,7 +4,7 @@ import argparse
 import json
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from urllib.parse import urljoin
 
 from playwright.sync_api import expect, sync_playwright
@@ -17,11 +17,17 @@ class TestServer(PublishedFiles):
     removed = set()
     replaced = {}
     dropped = set()
+    held = set()
+    release = Event()
 
     def log_message(self, *_):
         pass
 
     def do_GET(self):
+        if self.path.split("?", 1)[0] in self.held:
+            self.release.wait(90)  # Conexión abierta que no contesta.
+            self.close_connection = True
+            return
         if self.path.split("?", 1)[0] in self.dropped:
             self.close_connection = True  # Sin respuesta: fallo de red.
             return
@@ -533,6 +539,55 @@ def flaky_practice(browser, url):
     context.close()
 
 
+def hung_network(browser, url):
+    """Red muda: se practica el tema descargado y se abre su PDF de otra edición."""
+    context = browser.new_context(viewport={"width": 1100, "height": 680})
+    page = context.new_page()
+    manifest = context.request.get(urljoin(url, "estudio-datos/indice.json")).json()
+    page.goto(url)
+    open_downloads(page)
+    save(page, "tema-b1-t01", "tema", "constitución")
+    # La copia guardada pasa a ser de una edición anterior (otra ?v).
+    page.evaluate("""async () => {
+        const content = await caches.open('opofuente-descargas-v1');
+        const index = await caches.open('opofuente-descargas-indice-v1');
+        for (const key of await index.keys()) {
+            const record = await (await index.match(key)).json();
+            for (const asset of record.assets) {
+                if (!asset.url.includes('.pdf?v=')) continue;
+                const old = asset.url.replace(/v=.*/, 'v=0000');
+                await content.put(old, await content.match(asset.url));
+                await content.delete(asset.url);
+                asset.url = old;
+            }
+            await index.put(key, new Response(JSON.stringify(record)));
+        }
+    }""")
+    TestServer.release.clear()
+    TestServer.held.update("/estudio-datos/" + block["file"] for block in manifest["blocks"])
+    TestServer.held.update(f"/biblioteca/pdf/{folder}/b1-t01.pdf" for folder in ("tai-2026", "lecturas"))
+    try:
+        page.reload()
+        open_downloads(page)
+        page.locator("#show-saved").click()
+        page.locator('#download-saved [data-pack-card="tema-b1-t01"] [data-pack-action="pdf"]').click()
+        reader = page.locator("dialog.pdf-reader study-pdf")
+        expect(reader.locator("canvas").first).to_be_visible(timeout=40000)
+        expect(reader.locator(".pdf-resume p")).to_contain_text("edición anterior")
+        reader.locator("[data-close]").click()
+        open_view(page, "library")
+        page.locator('[data-pdf-block="0"]').click()
+        page.locator('.pdf-topic:has([data-practice="b1-t01"]) details.topic-more summary').click()
+        page.locator('[data-practice="b1-t01"]').click()
+        page.get_by_role("button", name="15 nuevas", exact=True).click()
+        expect(page.locator(".session-position")).to_have_text("1 / 15", timeout=40000)
+        expect(page.locator("#notification")).to_contain_text("descargas")
+    finally:
+        TestServer.held.clear()
+        TestServer.release.set()
+    context.close()
+
+
 def leave_exam(browser, url):
     page = browser.new_page(viewport={"width": 1100, "height": 680})
     page.goto(url)
@@ -725,6 +780,7 @@ def main():
             retired_pack(browser, local)
             offline_practice(browser, local)
             flaky_practice(browser, local)
+            hung_network(browser, local)
             leave_exam(browser, local)
             repository_case(browser, local)
             guided_study(browser, local, args.capturas)

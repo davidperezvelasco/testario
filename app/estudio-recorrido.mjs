@@ -18,3 +18,15 @@ export function questionCoverage(rows, topicFor, sectionFor) {
   }
   return counts;
 }
+
+// Respuestas, consultas y valoraciones van por posición: al insertar, mover o
+// quitar preguntas tienen que seguir a la suya por ID. Si la actual se ha
+// quitado, la posición pasa a la siguiente que quede.
+export function realign({ ids, index, answers, consulted, ratings }, rows) {
+  const places = new Map(rows.map((question, i) => [question.id, i]));
+  const follow = values => Object.fromEntries(Object.entries(values ?? {})
+    .filter(([i]) => places.has(ids[i])).map(([i, value]) => [places.get(ids[i]), value]));
+  const earlier = ids.slice(0, index).filter(id => places.has(id)).length;
+  return { questions: rows, index: places.get(ids[index]) ?? Math.max(0, Math.min(earlier, rows.length - 1)),
+    answers: follow(answers), consulted: follow(consulted), ratings: follow(ratings) };
+}

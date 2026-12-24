@@ -1,7 +1,7 @@
 import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
 import { enableDownloads, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
-import { pendingQuestions, questionCoverage, questionKey } from "./estudio-recorrido.mjs";
+import { pendingQuestions, questionCoverage, questionKey, realign } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import "./estudio-atras.mjs";
 
@@ -155,9 +155,46 @@ async function renamed(file) {
   return find();
 }
 
+// Espera máxima sin recibir datos, no duración total: lo que llega por
+// cualquier petición renueva el plazo de todas (pueden ir en fila).
+const STALL_MS = 10000;
+const waiting = new Set();
+const received = () => waiting.forEach(arm => arm());
+// fetch() con el cuerpo ya leído; si la red se queda muda, falla como caída.
+async function fetchData(address, options) {
+  const controller = new AbortController();
+  let timer, expire;
+  const expired = new Promise((_, reject) => { expire = reject; });
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { expire(new TypeError("Sin datos")); controller.abort(); }, STALL_MS);
+  };
+  const wait = promise => Promise.race([promise, expired]);
+  waiting.add(arm);
+  arm();
+  try {
+    const response = await wait(fetch(address, { ...options, signal: controller.signal }));
+    received();
+    if (!response.ok || !response.body) return response;
+    const reader = response.body.getReader(), chunks = [];
+    for (;;) {
+      const { done, value } = await wait(reader.read());
+      if (done) break;
+      chunks.push(value);
+      received();
+    }
+    return new Response(new Blob(chunks), { status: response.status, headers: response.headers });
+  } finally {
+    waiting.delete(arm);
+    clearTimeout(timer);
+  }
+}
+
 function json(file, cache = true) {
   if (cache && cached.has(file)) return cacheHit(file);
-  const request = name => fetch(new URL(name, url), cache ? {} : { cache: "no-cache" });
+  // El índice queda fuera: el service worker lo retiene hasta guardar sus
+  // ficheros y la página no vería llegar nada.
+  const request = name => (name === "indice.json" ? fetch : fetchData)(new URL(name, url), cache ? {} : { cache: "no-cache" });
   const promise = request(file).then(async response => {
     // Tras publicar, un índice anterior puede nombrar ficheros ya retirados:
     // un único reintento con el nombre nuevo. Sin red no se llega aquí.
@@ -591,15 +628,14 @@ async function home() {
       complete &&= fullBank();
       if (stamp !== launchVersion) return;
       const rows = byId ? saved.questionIds.map(id => byId.get(id)) : saved.questions;
-      if (rows.some(q => !q)) {
-        if (!complete) return notify("Sin conexión faltan preguntas de esta tanda. Queda guardada: continúa cuando vuelvas a tener red.");
+      const kept = rows.filter(Boolean);
+      if (kept.length < rows.length && !complete) return notify("Sin conexión faltan preguntas de esta tanda. Queda guardada: continúa cuando vuelvas a tener red.");
+      if (!kept.length) {
         clearSavedPractice(saved);
         home();
         return notify("El banco se ha actualizado. Empieza otra tanda para continuar desde tu progreso.");
       }
-      session = { ...saved, questions: rows };
-      renderSession(true, Number.isInteger(saved.answers[saved.index]));
-      if (session.timed) startClock();
+      resumeSaved(saved, kept, rows.length - kept.length);
     } catch (error) { if (stamp === launchVersion) notify(error.message); }
   };
 }
@@ -1914,6 +1950,12 @@ function pdfUrl(topic, page = 1) {
   return file.href;
 }
 
+// Copia descargada de otra edición: el lector la usa si la actual no llega.
+function pdfFallback(topic, file) {
+  const saved = savedPdfAsset(topic);
+  return saved && saved.search !== new URL(file).search ? saved.href : "";
+}
+
 function collectionPdf(kind, page, label, title) {
   return `<button type="button" class="quiet" data-collection-pdf="${esc(kind)}" data-collection-page="${page}"
     data-collection-title="${esc(title)}">${esc(label)}</button>`;
@@ -1945,7 +1987,7 @@ async function openPdf(topic, page = 1, { position, onClose, offset = 0, resume 
   dialog.className = "pdf-reader";
   dialog.setAttribute("aria-label", topic.title);
   const indiceTexto = topic.textFile ? ` data-text-index="./estudio-datos/${esc(topic.textFile)}"` : "";
-  dialog.innerHTML = `<study-pdf data-pdf="${esc(file)}" data-start="${place?.page ?? page}" data-offset="${place?.offset ?? offset}" ${place ? "data-resume" : ""}${indiceTexto}></study-pdf>`;
+  dialog.innerHTML = `<study-pdf data-pdf="${esc(file)}" data-fallback="${esc(pdfFallback(topic, file))}" data-start="${place?.page ?? page}" data-offset="${place?.offset ?? offset}" ${place ? "data-resume" : ""}${indiceTexto}></study-pdf>`;
   document.body.append(dialog);
   const viewer = dialog.querySelector("study-pdf");
   viewer.restorePosition(position);
@@ -2066,7 +2108,8 @@ function bindQuestionPdf(q, auto = false, trigger = get("answer-pdf")) {
       const zoom = readingState?.pdfZoom ?? 1;
       reader.dataset.target = target;
       const indiceTexto = topic.textFile ? ` data-text-index="./estudio-datos/${esc(topic.textFile)}"` : "";
-      reader.innerHTML = `<study-pdf data-pdf="${esc(pdfUrl(topic))}" data-start="${start}" data-offset="${section?.offset ?? 0}" data-zoom="${zoom}" ${text ? "data-text" : ""}${indiceTexto}></study-pdf>`;
+      const file = pdfUrl(topic);
+      reader.innerHTML = `<study-pdf data-pdf="${esc(file)}" data-fallback="${esc(pdfFallback(topic, file))}" data-start="${start}" data-offset="${section?.offset ?? 0}" data-zoom="${zoom}" ${text ? "data-text" : ""}${indiceTexto}></study-pdf>`;
       const viewer = reader.querySelector("study-pdf");
       viewer.restorePosition(closedPosition);
       viewer.configure({
@@ -3199,17 +3242,20 @@ function renderSession(focus = true, afterAnswer = false) {
     trigger.disabled = true;
     try {
       const pool = s.packId ? s.questions : await questions(undefined, q.t ? [q.t] : undefined);
-      if (session !== s || s.index !== index) return;
-      const used = s.questions.slice(0, index + 1);
+      if (session !== s || s.index !== index || busy) return;
+      // Tampoco las respondidas más adelante saltando con la hoja.
+      const used = s.questions.filter((_, i) => i <= index || Number.isInteger(s.answers[i]));
       const [next] = variants(pool, [q], used, 1);
       if (!next) {
         notify("No queda otra pregunta explicada de este tema.");
         return;
       }
       const key = next.studyKey || next.id;
-      const position = s.questions.findIndex((item, i) => i > index && (item.studyKey || item.id) === key);
-      if (position >= 0) s.questions.splice(position, 1);
-      s.questions.splice(index + 1, 0, next);
+      const rows = [...s.questions];
+      const position = rows.findIndex((item, i) => i > index && (item.studyKey || item.id) === key);
+      if (position >= 0) rows.splice(position, 1);
+      rows.splice(index + 1, 0, next);
+      Object.assign(s, realign({ ...s, ids: s.questions.map(item => item.id) }, rows));
       await move(index + 1);
     } catch (error) { notify(error.message); }
     finally { trigger.disabled = false; }
@@ -3739,6 +3785,16 @@ function packRow(pack, saved = false, hasMisses = false) {
   </article>`;
 }
 
+// Continúa una tanda guardada con las preguntas que sigan en la edición actual.
+function resumeSaved(saved, rows, retired) {
+  session = { ...saved, questions: rows,
+    ...(retired && realign({ ...saved, ids: saved.questionIds ?? saved.questions.map(q => q?.id) }, rows)) };
+  renderSession(true, Number.isInteger(session.answers[session.index]));
+  if (session.timed) startClock();
+  if (retired) notify(`${retired === 1 ? "Se ha retirado 1 pregunta" : `Se han retirado ${retired} preguntas`}; continúas con ${rows.length}.`);
+}
+// fin de resumeSaved()
+
 async function startDownloadTest(pack, short = false, previous = packPractice(pack, short)) {
   if (!previous) return loadSession("study", async () => {
     const data = await json(pack.file);
@@ -3751,14 +3807,13 @@ async function startDownloadTest(pack, short = false, previous = packPractice(pa
     if (launchVersion !== stamp) return;
     const source = packSourceRows(material);
     const byId = new Map(source.map(q => [q.id, q]));
-    const questions = previous.questionIds.map(id => byId.get(id));
-    if (questions.some(q => !q)) {
+    const questions = previous.questionIds.map(id => byId.get(id)).filter(Boolean);
+    if (!questions.length) {
       clearSavedPractice(previous);
       notify("El conjunto de preguntas ha cambiado. Empieza una nueva tanda para esta edición.");
       return;
     }
-    session = { ...previous, packFile: pack.file, questions, material };
-    renderSession(true, Number.isInteger(session.answers[session.index]));
+    resumeSaved({ ...previous, packFile: pack.file, material }, questions, previous.questionIds.length - questions.length);
   } catch (error) {
     if (launchVersion === stamp) notify(error.message);
   }

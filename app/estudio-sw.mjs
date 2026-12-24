@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v36";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v37";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -114,7 +114,7 @@ async function shell(request) {
 
 // Recursos pesados que no deben frenar la instalación (PDF.js, legal, iconos
 // grandes): se guardan la primera vez que se usan y luego salen de caché.
-async function runtime(request) {
+async function runtime(request, event) {
   const cache = await caches.open(RUNTIME_CACHE);
   const saved = await cache.match(request);
   if (saved) return saved;
@@ -124,7 +124,8 @@ async function runtime(request) {
   const downloaded = await content.match(request);
   if (downloaded) return downloaded;
   const response = await fetch(request);
-  if (response.ok) await cache.put(request, response.clone());
+  // Se entrega mientras se guarda: la página tiene que ver llegar los datos.
+  if (response.ok) event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
   return response;
 }
 
@@ -166,7 +167,7 @@ self.addEventListener("fetch", event => {
   if (relative === "legal.html" || relative.startsWith("vendor/pdfjs/") || relative.startsWith("estudio-icon/") || relative.startsWith("estudio-icon-")
       || PDFTEXT.test(relative)
       || /^estudio-datos\/(?:pdf-catalogo|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/.test(relative)) {
-    event.respondWith(runtime(request));
+    event.respondWith(runtime(request, event));
     return;
   }
   if (!relative.startsWith("estudio-datos/") && !target.pathname.endsWith(".pdf")) return;

@@ -148,6 +148,28 @@ async function acquireDocument(url, pdf) {
   }
 }
 
+// ¿Contesta la red? Basta con las cabeceras: se pide un byte y se suelta.
+async function reachable(url, ms, request) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  try {
+    const response = await request(url, { headers: { Range: "bytes=0-0" }, signal: controller.signal });
+    if (!response.ok) throw Error("PDF no disponible");
+    response.body?.cancel().catch(() => {});
+  } finally { clearTimeout(timer); }
+}
+
+// Abre la edición actual; si no llega y hay copia descargada de otra, esa.
+export async function currentOrSaved(open, url, saved, ms = 10000, request = fetch) {
+  if (!saved) return { entry: await open(url), url };
+  try {
+    await reachable(url, ms, request);
+    return { entry: await open(url), url };
+  } catch {
+    return { entry: await open(saved), url: saved, older: true };
+  }
+}
+
 if (typeof window !== "undefined") {
   // Si la página pasa a la caché de «atrás/adelante» el visor sigue vivo.
   window.addEventListener("pagehide", event => { if (!event.persisted && lastDoc) { const entry = lastDoc; lastDoc = null; destroyEntry(entry); } });
@@ -530,8 +552,10 @@ class StudyPdf extends HTMLElement {
     try {
       const pdf = await loadLibrary();
       if (!this.isConnected) return;
-      const entry = await acquireDocument(this.dataset.pdf, pdf);
+      const { entry, url, older } = await currentOrSaved(address => acquireDocument(address, pdf),
+        this.dataset.pdf, this.dataset.fallback);
       if (!this.isConnected) { releaseEntry(entry); return; }
+      if (older) this.useSavedCopy(url);
       this.pdfEntry = entry;
       this.loading = entry.loading;
       this.document = entry.doc;
@@ -545,6 +569,8 @@ class StudyPdf extends HTMLElement {
       this.page = Math.min(this.page, this.document.numPages);
       this.switchLayout(this.initialPosition);
       if (this.hasAttribute("data-resume")) this.announceResume();
+      if (older) this.querySelector(".pdf-resume p").textContent =
+        "Sin acceso a la edición actual: es tu copia descargada, de una edición anterior.";
       this.loadOutline().catch(() => {});
     } catch {
       if (!this.isConnected) return;
@@ -573,6 +599,14 @@ class StudyPdf extends HTMLElement {
         }
       };
     }
+  }
+
+  // El índice de texto y los enlaces eran de la edición que no ha llegado.
+  useSavedCopy(url) {
+    this.dataset.pdf = url;
+    delete this.dataset.textIndex;
+    const download = this.querySelector("[data-download]");
+    if (download) download.href = new URL(url.split("#")[0], this.ownerDocument.baseURI).href;
   }
 
   // La región de estado ya está en el documento: el texto nuevo se anuncia.
