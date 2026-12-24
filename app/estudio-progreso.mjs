@@ -37,6 +37,28 @@ function read(store, method, key) {
   });
 }
 
+// Días de estudio: una clave por día en settings, así unir copias es unir conjuntos.
+const madridDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid", dateStyle: "short" });
+export const studyDay = (time = Date.now()) => madridDay.format(new Date(time));
+const putDay = (tx, day) => tx.objectStore("settings").put(day, `day:${day}`);
+export const allStudyDays = () => read("settings", "getAll", IDBKeyRange.bound("day:", "day:\uffff"));
+
+// Días deducibles de las fechas guardadas: cada registro solo conserva la última.
+function knownDays(cards, exams, guided) {
+  const times = [...cards.map(card => card.updated), ...exams.map(exam => exam.date),
+    ...guided.flatMap(row => [row.updated, ...(row.history ?? []).map(run => run.date)])];
+  return [...new Set(times.filter(time => time > 0 && Number.isFinite(+new Date(time))).map(studyDay))];
+}
+
+export async function seedStudyDays() {
+  if (await read("settings", "get", "daysSeeded")) return;
+  const days = knownDays(...await Promise.all([allCards(), allExams(), allGuidedStudies()]));
+  await transaction("settings", "readwrite", tx => {
+    for (const day of days) putDay(tx, day);
+    tx.objectStore("settings").put(true, "daysSeeded");
+  });
+}
+
 export const allCards = () => read("cards", "getAll");
 export const allExams = () => read("exams", "getAll");
 export const activeExam = () => read("settings", "get", "activeExam");
@@ -68,7 +90,8 @@ function editGuided(id, stores, change) {
 }
 
 export function storeGuidedPosition(id, section, offset, complete = false, current = true) {
-  return editGuided(id, [], row => {
+  return editGuided(id, [], (row, tx) => {
+    putDay(tx, studyDay());
     if (current) row.section = section;
     row.positions[section] = Math.max(0, Math.round(offset));
     if (complete && !row.read.includes(section)) row.read.push(section);
@@ -93,6 +116,7 @@ export function storeGuidedAnswer(id, key, attempt, index, q, choice) {
     const correct = choice === q.c;
     const updated = answerGuided({ id: attempt.id, index, choice, correct, now: +now }, row.active[key]);
     if (!updated) return null;
+    putDay(tx, studyDay(now));
     if (updated.answers.length === updated.items.length) {
       row.history.push(guidedSummary(updated, +now));
       delete row.active[key];
@@ -139,6 +163,8 @@ export async function storeExam(exam, starting = false) {
       if (starting ? Boolean(current) : current?.id !== exam.id || current?.revision !== exam.revision) return;
       const next = { ...exam, revision: (exam.revision ?? 0) + 1 };
       settings.put(next, "activeExam");
+      // Responder cuenta como estudiar ese día; navegar o pausar, no.
+      if (!starting && JSON.stringify(current.answers) !== JSON.stringify(exam.answers)) putDay(tx, studyDay());
       set(next);
     };
   });
@@ -170,8 +196,8 @@ function recordAnswer(card, correct, rating, now, clearDoubt = false, assisted =
 
 export const needsRetry = card => card?.last === false || card?.missRecovery === 1;
 
-function edit(p, change) {
-  return transaction("cards", "readwrite", (tx, set) => {
+function edit(p, change, studied = false) {
+  return transaction(studied ? ["cards", "settings"] : "cards", "readwrite", (tx, set) => {
     const store = tx.objectStore("cards");
     const read = store.get(p.id);
     read.onsuccess = () => {
@@ -179,6 +205,7 @@ function edit(p, change) {
         const card = change(read.result ?? empty(p.id, p.b));
         card.block = p.b;
         store.put(card);
+        if (studied) putDay(tx, studyDay(card.updated));
         set(card);
       } catch {
         tx.abort();
@@ -188,7 +215,7 @@ function edit(p, change) {
 }
 
 export function answer(p, correct, rating = correct ? Rating.Good : Rating.Again, clearDoubt = false, assisted = false) {
-  return edit(p, card => recordAnswer(card, correct, rating, new Date(), clearDoubt, assisted));
+  return edit(p, card => recordAnswer(card, correct, rating, new Date(), clearDoubt, assisted), true);
 }
 
 export function flag(p, field) {
@@ -265,9 +292,9 @@ async function allCaseDrafts() {
 }
 
 export async function exportProgress() {
-  const [cards, exams, cases, guided, drafts] = await Promise.all(
-    [allCards(), allExams(), allCaseCompletions(), allGuidedStudies(), allCaseDrafts()]);
-  return { format: "opofuente", version: 1, cards, exams, cases, guided, drafts };
+  const [cards, exams, cases, guided, drafts, days] = await Promise.all(
+    [allCards(), allExams(), allCaseCompletions(), allGuidedStudies(), allCaseDrafts(), allStudyDays()]);
+  return { format: "opofuente", version: 1, cards, exams, cases, guided, drafts, days };
 }
 
 function validDate(value) {
@@ -320,8 +347,14 @@ export function importProgress(data) {
       Object.entries(drafts).some(([id, text]) => !validCaseId(id) || !validDraft(text))) {
     throw Error("El archivo contiene un borrador de supuesto inválido.");
   }
+  // Las copias antiguas no traen días: se deducen de sus fechas.
+  const days = data.days ?? knownDays(cards, exams, guided);
+  if (!Array.isArray(days) || !days.every(day => typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day))) {
+    throw Error("El archivo contiene un día de estudio inválido.");
+  }
   return transaction(["cards", "exams", "settings"], "readwrite", tx => {
     const settings = tx.objectStore("settings");
+    for (const day of days) putDay(tx, day);
     // Un borrador local nunca se sustituye: solo se añaden los que faltan.
     for (const [id, text] of Object.entries(drafts)) {
       if (!text.trim()) continue;

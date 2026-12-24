@@ -454,8 +454,9 @@ test("U8: la vista agrupa la ruta, atenúa negritas y reordena el resultado", as
   assert.match(vista, /data-buscar>Buscar en el tema<\/button>/);
   assert.match(vista, /opofuente-lectura-letra-v1/);
   assert.match(vista, /class="gt-buscar" hidden/);
-  assert.match(vista, /if \(busqueda\) cerrarBuscadorYa\(\);/);
-  assert.match(vista, /enfoqueCtx \? cerrarBuscadorYa\(\) : cerrarBuscador\(\)/);
+  assert.match(vista, /if \(busqueda\) \{ cerrarBuscador\(\); return; \}/);
+  // El historial lo lleva solo estudio-atras.mjs.
+  assert.doesNotMatch(vista, /history\.(pushState|back)|popstate/);
   assert.match(css, /\.gt \.prose\.gt-letra-2 \{ font-size: 1\.38rem \}/);
   assert.match(css, /mark\.gt-hallazgo\.actual/);
 });

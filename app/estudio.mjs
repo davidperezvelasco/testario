@@ -1,9 +1,9 @@
 import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
 import { enableDownloads, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
-import { pendingQuestions, questionCoverage, questionKey, realign } from "./estudio-recorrido.mjs";
+import { pendingQuestions, questionCoverage, questionKey, realign, studyStreak } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
-import "./estudio-atras.mjs";
+import { seguirHistorial } from "./estudio-atras.mjs";
 
 const main = document.querySelector("main");
 const breadcrumb = document.querySelector("#breadcrumb");
@@ -407,21 +407,19 @@ function metrics(entries) {
 }
 
 /* Semana de estudio (U2a en Inicio; U4-C la traslada a Mi progreso). */
-function weekPanel(extraDays = []) {
-  const now = new Date();
+function weekPanel(days = []) {
   const dayNames = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
-  const mondayOffset = (now.getDay() + 6) % 7;
-  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset);
-  const activeDays = new Set([...cards.values()].map(card => card.updated).concat(extraDays).filter(Boolean)
-    .map(ts => madridDay.format(new Date(ts))));
+  const todayStr = madridDay.format(new Date());
+  // Calendario del día de Madrid a mediodía UTC: sin saltos por huso ni cambio de hora.
+  const today = new Date(`${todayStr}T12:00:00Z`);
+  const mondayOffset = (today.getUTCDay() + 6) % 7;
+  const activeDays = new Set(days);
   const week = Array.from({ length: 7 }, (_, i) => {
-    const date = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + i);
-    return { label: dayNames[i], day: date.getDate(), done: activeDays.has(madridDay.format(date)), today: i === mondayOffset };
+    const date = new Date(today);
+    date.setUTCDate(today.getUTCDate() - mondayOffset + i);
+    return { label: dayNames[i], day: date.getUTCDate(), done: activeDays.has(date.toISOString().slice(0, 10)), today: i === mondayOffset };
   });
-  let streak = 0;
-  for (let i = mondayOffset; i >= 0 && week[i].done; i--) streak++;
-  if (!streak) for (let i = mondayOffset - 1; i >= 0 && week[i].done; i--) streak++;
-  const todayStr = madridDay.format(now);
+  const streak = studyStreak(activeDays, todayStr);
   const todayCount = [...cards.values()].filter(card => card.updated && madridDay.format(new Date(card.updated)) === todayStr).length;
   const icoCheck = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>`;
   return `<section class="panel pad gap" id="semana">
@@ -1237,31 +1235,45 @@ function startQuickCards() {
   });
 }
 
+// Preguntas de los supuestos guardados para usar sin conexión.
+async function downloadedCaseQuestions() {
+  const packs = await Promise.all([...savedDownloads.values()].filter(item => item.kind === "caso")
+    .map(item => json(item.file).catch(() => null)));
+  return packs.flatMap(pack => pack?.case?.questions ?? []);
+}
+
 function startReview(items, title) {
   return loadSession("review", async () => {
-    const blocks = items.every(c => directory.blocks.some(b => b.id === c.block)) ? [...new Set(items.map(c => c.block))] : undefined;
-    const bank = await questions(blocks);
-    let partial = bank.partial;
-    const pool = bank.filter(gradable);
-    if (items.some(c => c.block === "casos")) {
-      // Sin el fichero de supuestos se repasa el resto.
-      const cases = await json(directory.caseFile).catch(error => {
-        if (!pool.length) throw error;
-        partial = true;
-        return [];
-      });
-      pool.push(...cases.flatMap(c => c.questions).filter(gradable));
-    }
-    const references = new Map(pool.map(p => [p.id, p]));
-    if (blocks && items.some(c => !references.has(c.id))) {
-      const rest = await questions();
-      partial ||= rest.partial;
-      for (const p of rest.filter(gradable)) references.set(p.id, p);
-    }
+    const references = new Map();
+    let partial = false;
+    const missing = () => items.filter(c => !references.has(c.id)).length;
+    // Cada origen solo se pide si aún faltan preguntas; si falla, se repasa el resto.
+    const add = async load => {
+      if (!missing()) return;
+      try {
+        const rows = await load();
+        partial ||= Boolean(rows.partial);
+        for (const p of rows) if (gradable(p)) references.set(p.id, p);
+      } catch { partial = true; }
+    };
+    const blocks = [...new Set(items.map(c => c.block))].filter(id => directory.blocks.some(b => b.id === id));
+    if (blocks.length) await add(() => questions(blocks));
+    // Los supuestos traen preguntas de cualquier bloque que no están en el banco.
+    await add(() => json(directory.caseFile).then(cases => cases.flatMap(c => c.questions), async () => {
+      const rows = await downloadedCaseQuestions();
+      rows.partial = true;
+      return rows;
+    }));
+    // Último recurso: el banco completo (preguntas movidas o tarjetas sin bloque).
+    await add(() => questions());
+    const lost = missing();
+    partial ||= lost > 0 && !fullBank();
+    const notice = lost ? `${lost === 1 ? "No se ha podido cargar 1 pregunta" : `No se han podido cargar ${number.format(lost)} preguntas`}${
+      partial ? ": comprueba la conexión." : ` porque ya no ${lost === 1 ? "está" : "están"} en esta edición.`}` : "";
     const rows = items.sort((a, b) => Number(b.doubt) - Number(a.doubt) ||
       Number(a.card?.due ?? 0) - Number(b.card?.due ?? 0))
       .map(c => references.get(c.id)).filter(Boolean).slice(0, 50);
-    return { title, partial, rows };
+    return { title, partial, rows, notice };
   });
 }
 
@@ -2539,9 +2551,9 @@ function avisoCopia() {
 async function progressView() {
   setMain("progress", heading("Mi progreso") + '<p role="status">Cargando historial…</p>');
   try {
-    const [exams, completions, estudios] = await Promise.all([
+    const [exams, completions, estudios, dias] = await Promise.all([
       progress.allExams(), progress.allCaseCompletions(),
-      progress.allGuidedStudies().catch(() => []),
+      progress.allGuidedStudies().catch(() => []), progress.allStudyDays().catch(() => []),
     ]);
     if (activeView !== "progress") return;
     const all = [...cards.values()];
@@ -2584,7 +2596,7 @@ async function progressView() {
         ${metrics([["Apartados leídos", number.format(leidos)],
           ["Controles completados", number.format(controles)], ["Fallos por revisar", number.format(fallos)]])}
       </section>
-      ${weekPanel(filas.map(row => row.updated))}${detalle}
+      ${weekPanel(dias)}${detalle}
       <section class="panel">
         <h2>Copia de seguridad</h2>
         ${hasDetail ? avisoCopia() : ""}
@@ -2718,9 +2730,20 @@ const abrirGuiado = (...args) => ensureLazy(["pdfTopics"]).catch(() => {}).then(
 const pages = { home, guided: () => guided.catalog(), study: studySetup, exam: examSetup, agenda, review: reviewSetup,
   cases: caseSetup, library, priorities: priorityView, progress: progressView, downloads: downloadsView };
 
+// Salir de un repaso no pierde la última respuesta aún sin valorar.
+async function rateLeftAnswer() {
+  const s = session;
+  if (!Number.isInteger(s.answers[s.index]) || s.ratings[s.index]) return;
+  await rate(s.answers[s.index] === s.questions[s.index].c ? progress.Rating.Good : progress.Rating.Again, false);
+}
+
 async function go(view) {
   if (session?.mode === "exam") return leaveExam(view);
   const version = ++launchVersion;
+  if (session?.mode === "review") {
+    await rateLeftAnswer();
+    if (version !== launchVersion) return;
+  }
   session = null;
   result = null;
   setSesion(null);
@@ -2745,14 +2768,9 @@ async function go(view) {
   pages[view]();
 }
 
-async function exitSession() {
+function exitSession() {
   const s = session;
   if (!s || busy) return;
-  if (s.mode === "review" && Number.isInteger(s.answers[s.index]) && !s.ratings[s.index] &&
-      gradable(s.questions[s.index])) {
-    await rate(s.answers[s.index] === s.questions[s.index].c ? progress.Rating.Good : progress.Rating.Again, false);
-    if (session !== s) return;
-  }
   savePractice(s);
   go("home");
 }
@@ -2800,7 +2818,7 @@ async function loadSession(mode, load) {
     if (launchVersion !== stamp) return;
     if (!data.rows.length) {
       restore();
-      notify(data.partial ? "Tus descargas no tienen preguntas para esta selección. Comprueba la conexión." :
+      notify(data.notice ? data.notice : data.partial ? "Tus descargas no tienen preguntas para esta selección. Comprueba la conexión." :
         data.newOnly ? "Has respondido todas las preguntas de esta selección. Tienes los repasos en Repaso." :
         "No hay preguntas disponibles para esta selección.");
       return;
@@ -2830,6 +2848,7 @@ async function loadSession(mode, load) {
     session = next;
     renderSession();
     if (mode === "exam" || next.timed) startClock();
+    if (data.notice) notify(data.notice);
   } catch (error) {
     if (launchVersion !== stamp) return;
     restore();
@@ -4106,6 +4125,8 @@ async function init() {
   // necesitan lo esperan con ensureLazy (go/loadSession).
   blockNames = Object.fromEntries(directory.blocks.map(b => [b.id, b.name.split(" · ")[0]]));
   await progress.migrateLegacy();
+  // Antes de que una respuesta nueva sustituya las fechas que ya había.
+  await progress.seedStudyDays().catch(() => {});
   await refreshCards();
   const precalentarPdf = event => {
     if (event.target.closest?.("[data-pdf],[data-case-pdf],[data-summary],[data-reading]")) loadPdfViewer().catch(() => {});
@@ -4217,6 +4238,7 @@ async function init() {
   const primaryNav = get("primary-nav");
   if (primaryNav) primaryNav.inert = false;
   document.querySelectorAll('[data-view="progress"]').forEach(btn => { btn.disabled = false; });
+  seguirHistorial();
 }
 
 init().catch(error => {

@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v37");
+  const shell = sw.store("opofuente-estudio-shell-v38");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -450,7 +450,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v37");
+    const shell = sw.store("opofuente-estudio-shell-v38");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -642,3 +642,61 @@ test("catálogos y textos del PDF llegan a la página mientras se guardan", asyn
   assert.equal(await shown.value.text(), "[]");
   await background;
 });
+
+async function reviewRun(items, { banks = { b1: [], b4: [] }, cases = [], saved = [], online = true } = {}) {
+  const review = await pageBlock("// Preguntas de los supuestos guardados", "function reviewSetup");
+  const asked = [];
+  let loaded;
+  run(review, {
+    directory: { blocks: Object.keys(banks).map(id => ({ id })), caseFile: "casos.json" },
+    savedDownloads: new Map(saved.map(pack => [pack.id, pack])),
+    number: new Intl.NumberFormat("es-ES"), gradable: p => Number.isInteger(p.c), fullBank: () => online,
+    loadSession: (mode, load) => { loaded = load(); },
+    questions: async blocks => {
+      const wanted = blocks ?? Object.keys(banks);
+      asked.push(blocks ? blocks.join() : "banco");
+      return wanted.flatMap(id => banks[id]);
+    },
+    json: async file => {
+      asked.push(file);
+      const pack = saved.find(item => item.file === file);
+      if (pack) return pack.data;
+      if (cases instanceof Error) throw cases;
+      return cases;
+    },
+    items,
+  }, `startReview(items, "Repaso");`);
+  const data = await loaded;
+  return { ids: data.rows.map(q => q.id), notice: data.notice, partial: data.partial, asked };
+}
+
+const q = id => ({ id, c: 0 });
+const tarjeta = (id, block, due = 0) => ({ id, block, doubt: false, card: { due } });
+
+test("Repaso: las preguntas que solo están en supuestos se cargan de caseFile", async () => {
+  const banks = { b1: [q("t1")], b4: [] }, cases = [{ questions: [q("s-c1"), q("s-casos")] }];
+  const alone = await reviewRun([tarjeta("s-c1", "c1")], { banks, cases });
+  assert.deepEqual([alone.ids, alone.asked, alone.notice], [["s-c1"], ["casos.json"], ""]);
+  const mixed = await reviewRun([tarjeta("s-casos", "casos", 2), tarjeta("t1", "b1", 1), tarjeta("s-c1", "b1", 3)], { banks, cases });
+  assert.deepEqual(mixed.ids, ["t1", "s-casos", "s-c1"], "mismo orden por vencimiento");
+  assert.deepEqual(mixed.asked, ["b1", "casos.json"]);
+});
+
+test("Repaso: el banco completo es el último recurso y lo que falta se avisa", async () => {
+  const lost = await reviewRun([tarjeta("t1", "b1"), tarjeta("retirada", "b1")], { banks: { b1: [q("t1")], b4: [] } });
+  assert.deepEqual([lost.ids, lost.asked], [["t1"], ["b1", "casos.json", "banco"]]);
+  assert.equal(lost.notice, "No se ha podido cargar 1 pregunta porque ya no está en esta edición.");
+  const many = Array.from({ length: 60 }, (_, i) => q(`t${i}`));
+  const limit = await reviewRun(many.map((p, i) => tarjeta(p.id, "b1", i)), { banks: { b1: many } });
+  assert.deepEqual([limit.ids.length, limit.asked], [50, ["b1"]]);
+});
+
+test("Repaso sin caseFile: supuestos descargados y aviso de conexión", async () => {
+  const saved = [{ id: "caso-x", kind: "caso", file: "pack.json", data: { case: { questions: [q("s1")] } } }];
+  const result = await reviewRun([tarjeta("s1", "b4", 1), tarjeta("s2", "b4", 2), tarjeta("t1", "b1", 3)],
+    { banks: { b1: [q("t1")], b4: [] }, cases: TypeError("sin red"), saved, online: false });
+  assert.deepEqual(result.ids, ["s1", "t1"]);
+  assert.equal(result.partial, true);
+  assert.equal(result.notice, "No se ha podido cargar 1 pregunta: comprueba la conexión.");
+});
+

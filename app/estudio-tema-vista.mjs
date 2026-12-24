@@ -58,9 +58,8 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
     setSesion("enfoque");
     mostrarBarraEnfoque(!avisoEnfoque);
     avisoEnfoque = true;
-    history.pushState({ gtEnfoque: true }, "");
   }
-  function salirEnfoque(consumirHistorial = true) {
+  function salirEnfoque() {
     if (!enfoqueCtx) return;
     const { host } = enfoqueCtx;
     enfoqueCtx = null;
@@ -68,20 +67,11 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
     host.querySelector(".gt-enfoque-bar")?.classList.remove("visible");
     guardarEnfoque(false);
     setSesion("lectura");
-    if (consumirHistorial) history.back();
   }
-  // Atrás y Escape cierran en pila (U8, ember 8): primero Enfoque (su
-  // entrada es la última) y después el buscador del tema.
-  window.addEventListener("popstate", () => {
-    if (enfoqueCtx) { salirEnfoque(false); return; }
-    if (busqueda) cerrarBuscadorYa();
-  });
+  // Escape cierra en pila (U8, ember 8); Atrás lo resuelve estudio-atras.mjs.
   document.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
-    // El buscador se cierra con Escape igual que con Atrás; con Enfoque
-    // abierto se limpia sin tocar el historial (su entrada queda huérfana y
-    // un Atrás posterior la consume sin efecto visible).
-    if (busqueda) { enfoqueCtx ? cerrarBuscadorYa() : cerrarBuscador(); return; }
+    if (busqueda) { cerrarBuscador(); return; }
     // La hoja de glosario (fija, fuera del flujo) se cierra con Escape también
     // fuera de Enfoque; en Enfoque se cierra antes que ninguna otra ayuda.
     const cerrarGloss = document.querySelector(".gt-gloss > button");
@@ -417,20 +407,10 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
     const claves = (section.essential ?? []).map(item => item?.text ?? "").join(" ");
     return `${section.title ?? ""}\n${plano}\n${claves}`.replace(/\s+/g, " ");
   }
-  // Limpieza real del buscador (la llama el popstate de Atrás y el cierre
-  // tras history.back): desmarca, oculta la barra y restaura el scroll.
-  function cerrarBuscadorYa() {
+  // Cierre del buscador: desmarca, oculta la barra y restaura el scroll.
+  function cerrarBuscador() {
     try { busqueda?.cerrar?.(); } catch {}
     busqueda = null;
-  }
-  // Cierre del buscador: si abrió su entrada en el historial, Atrás hace el
-  // trabajo (el popstate limpia); si no, se limpia directamente.
-  function cerrarBuscador() {
-    if (!busqueda) return;
-    if (busqueda.empujada) {
-      try { history.back(); return; } catch {}
-    }
-    cerrarBuscadorYa();
   }
   function latest(state, kind, section) {
     const history = state?.history ?? [];
@@ -1157,7 +1137,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         host.querySelector("details.gt-reader-more")?.removeAttribute("open");
         const sidApertura = lecturaActual?.sid;
         const scrollGuardado = window.scrollY;
-        busqueda = { query: busqueda?.query ?? "", empujada: busqueda?.empujada ?? false,
+        busqueda = { query: busqueda?.query ?? "",
           marcas: [], actual: -1, total: 0, conteos: new Map(), salto: busqueda?.salto ?? null, cerrar: null };
         busqueda.cerrar = () => {
           if (!host.isConnected) return;
@@ -1165,10 +1145,6 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           barra.hidden = true;
           if (lecturaActual?.sid === sidApertura) window.scrollTo(0, scrollGuardado);
         };
-        if (!busqueda.empujada) {
-          busqueda.empujada = true;
-          try { history.pushState({ gtBuscar: true }, ""); } catch {}
-        }
         barra.hidden = false;
         entrada.value = busqueda.query;
         entrada.oninput = () => {

@@ -62,3 +62,109 @@ test("Atrás ignora controles ocultos o inertes y vuelve a Inicio desde otra pes
   assert.equal(atras(), true);
   assert.deepEqual(log, ["inicio"]);
 });
+
+test("Atrás cierra el buscador del tema antes que la vista", async () => {
+  const log = [];
+  const atras = await entorno({
+    "[data-cerrar-buscar]": el("buscador", { log }),
+    '[data-guided="overview"]': el("indice", { log }),
+  });
+  assert.equal(atras(), true);
+  assert.deepEqual(log, ["buscador"]);
+});
+
+// Navegador: pila de entradas, vista actual y capas abiertas sobre ella.
+async function navegador({ hostname = "example.test", estado = null } = {}) {
+  const pila = [null, ...(estado ? [estado] : [])];
+  let posicion = pila.length - 1, popstate, salidas = 0;
+  const capas = [], log = [], cola = [];
+  const history = {
+    get state() { return pila[posicion]; },
+    pushState(state) { pila.splice(++posicion, Infinity, state); },
+    back() {
+      cola.push(() => {
+        if (!posicion) { salidas++; return; }
+        popstate({ state: pila[--posicion] });
+      });
+    },
+  };
+  const inicio = { actual: true, getAttribute: () => inicio.actual ? "page" : null,
+    click: () => { log.push("inicio"); inicio.actual = true; } };
+  const capa = (selector, nombre) => {
+    const quitar = () => { capas.splice(capas.indexOf(item), 1); log.push(nombre); };
+    const item = { selector, el: { ...el(nombre, { log }), click: quitar, close: quitar } };
+    capas.push(item);
+  };
+  let observar;
+  globalThis.window = { history, location: { hostname },
+    addEventListener: (type, fn) => { popstate = fn; },
+    MutationObserver: class { constructor(fn) { observar = fn; } observe() {} } };
+  const buscar = selector => capas.find(item => item.selector === selector)?.el ?? null;
+  globalThis.document = {
+    body: {},
+    querySelector: s => s === '.navitem[data-view="home"]' ? inicio : buscar(s),
+    querySelectorAll: s => buscar(s) ? [buscar(s)] : [],
+    getElementById: () => null,
+  };
+  const modulo = await import(`../app/estudio-atras.mjs?${Math.random()}`);
+  const asentar = async () => {
+    for (let i = 0; i < 6; i++) {
+      await new Promise(resolve => setTimeout(resolve, 1));
+      cola.splice(0).forEach(run => run());
+    }
+  };
+  modulo.seguirHistorial();
+  await asentar();
+  return {
+    log, capa, asentar, inicio,
+    get entradas() { return posicion; },
+    get salidas() { return salidas; },
+    // Cambio hecho por la app (un toque): el observador lo recoge.
+    async cambiar(fn) { fn(); observar?.(); await asentar(); },
+    async atrasNavegador() { history.back(); await asentar(); },
+  };
+}
+
+test("web: Atrás cierra capas y vista, y desde Inicio sale con una pulsación", async () => {
+  const web = await navegador();
+  assert.equal(web.entradas, 0, "en Inicio no se añade nada");
+  await web.cambiar(() => { web.inicio.actual = false; });
+  await web.cambiar(() => web.capa("#close-question-pdf", "pdf"));
+  await web.cambiar(() => web.capa("dialog[open]", "dialogo"));
+  assert.equal(web.entradas, 1, "una sola guarda");
+  for (const paso of ["dialogo", "pdf", "inicio"]) {
+    await web.atrasNavegador();
+    assert.equal(web.log.at(-1), paso);
+  }
+  assert.deepEqual(web.log, ["dialogo", "pdf", "inicio"]);
+  assert.equal(web.entradas, 0);
+  await web.atrasNavegador();
+  assert.equal(web.salidas, 1);
+});
+
+test("web: Enfoque y buscador se cierran en orden", async () => {
+  const web = await navegador();
+  await web.cambiar(() => {
+    web.inicio.actual = false;
+    web.capa("[data-cerrar-buscar]", "buscador");
+    web.capa('[data-guided="unfocus"]', "enfoque");
+  });
+  await web.atrasNavegador();
+  await web.atrasNavegador();
+  assert.deepEqual(web.log, ["enfoque", "buscador"]);
+});
+
+test("web: volver a Inicio tocando retira la guarda, también tras recargar", async () => {
+  const web = await navegador();
+  await web.cambiar(() => { web.inicio.actual = false; });
+  await web.cambiar(() => { web.inicio.actual = true; });
+  assert.deepEqual([web.entradas, web.log], [0, []]);
+  const recargada = await navegador({ estado: { testarioAtras: true } });
+  assert.deepEqual([recargada.entradas, recargada.log, recargada.salidas], [0, [], 0]);
+});
+
+test("la app Android no toca el historial", async () => {
+  const app = await navegador({ hostname: "appassets.androidplatform.net" });
+  await app.cambiar(() => { app.inicio.actual = false; });
+  assert.equal(app.entradas, 0);
+});

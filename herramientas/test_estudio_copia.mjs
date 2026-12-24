@@ -102,6 +102,76 @@ test("copia: las antiguas sin borradores siguen valiendo y uno inválido no camb
   assert.equal(await progress.caseDraft("ok"), undefined);
 });
 
+const miss = { id: "q1", b: "b1", o: ["a", "b"], c: 0 };
+
+test("racha: cuenta hacia atrás sin límite semanal, con año y cambio de hora", async () => {
+  const { studyStreak } = await import("../app/estudio-recorrido.mjs");
+  const run = (from, length) => Array.from({ length }, (_, i) =>
+    new Date(Date.parse(`${from}T12:00:00Z`) + i * 86_400_000).toISOString().slice(0, 10));
+  const days = run("2026-12-07", 14); // termina el domingo 20
+  assert.equal(studyStreak(days, "2026-12-20"), 14);
+  assert.equal(studyStreak(days, "2026-12-21"), 14, "el lunes sin estudiar aún conserva la racha");
+  assert.equal(studyStreak([...days, "2026-12-21"], "2026-12-21"), 15);
+  assert.equal(studyStreak(days, "2026-12-22"), 0, "un día completo sin estudiar la reinicia");
+  assert.equal(studyStreak(run("2026-12-30", 4), "2027-01-02"), 4);
+  assert.equal(studyStreak(run("2026-03-27", 4), "2026-03-30"), 4);
+  assert.equal(studyStreak(run("2026-10-23", 4), "2026-10-26"), 4);
+  assert.equal(progress.studyDay(Date.parse("2026-12-24T22:59:00Z")), "2026-12-24");
+  assert.equal(progress.studyDay(Date.parse("2026-12-24T23:00:00Z")), "2026-12-25", "medianoche en Madrid");
+});
+
+test("días: responder la misma pregunta dos días seguidos conserva ambos", async context => {
+  await progress.allCards();
+  reset();
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-23T10:00:00Z") });
+  await progress.answer(miss, false);
+  context.mock.timers.setTime(Date.parse("2026-12-24T10:00:00Z"));
+  await progress.answer(miss, true);
+  await progress.flag(miss, "doubt");
+  assert.deepEqual(await progress.allStudyDays(), ["2026-12-23", "2026-12-24"]);
+  context.mock.timers.setTime(Date.parse("2026-12-25T10:00:00Z"));
+  await progress.flag(miss, "doubt");
+  await progress.storeGuidedPosition("b1-t01", "s1", 0);
+  assert.equal((await progress.allStudyDays()).at(-1), "2026-12-25", "leer también cuenta");
+});
+
+test("días: en un simulacro cuenta responder, no navegar ni pausar", async context => {
+  await progress.allCards();
+  reset();
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-23T10:00:00Z") });
+  let exam = await progress.storeExam({ id: "e", answers: {} }, true);
+  exam = await progress.storeExam({ ...exam, index: 1 });
+  assert.deepEqual(await progress.allStudyDays(), []);
+  await progress.storeExam({ ...exam, answers: { 1: 0 } });
+  assert.deepEqual(await progress.allStudyDays(), ["2026-12-23"]);
+});
+
+test("días: se inician una vez con las fechas existentes y viajan en la copia", async () => {
+  await progress.allCards();
+  reset();
+  const at = day => Date.parse(`${day}T10:00:00Z`);
+  stores.get("cards").data.set("q1", { id: "q1", block: "b1", updated: at("2026-12-20"), attempts: 1, hits: 1, last: true, doubt: false, errata: false });
+  stores.get("cards").data.set("q0", { id: "q0", updated: 0 });
+  stores.get("exams").data.set("e", { id: "e", date: at("2026-12-19") });
+  await progress.seedStudyDays();
+  assert.deepEqual(await progress.allStudyDays(), ["2026-12-19", "2026-12-20"]);
+  stores.get("exams").data.set("f", { id: "f", date: at("2026-12-01") });
+  await progress.seedStudyDays();
+  assert.equal((await progress.allStudyDays()).length, 2, "la siembra no se repite");
+
+  stores.get("exams").data.clear();
+  const data = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  assert.deepEqual(data.days, ["2026-12-19", "2026-12-20"]);
+  await progress.importProgress({ ...backup(), days: ["2026-12-18", "2026-12-20"] });
+  assert.deepEqual(await progress.allStudyDays(), ["2026-12-18", "2026-12-19", "2026-12-20"]);
+  // Copia antigua, sin el campo: los días salen de sus fechas.
+  await progress.importProgress({ ...backup(), cards: [{ ...data.cards.find(card => card.id === "q1"), updated: at("2026-12-10") }] });
+  assert.equal((await progress.allStudyDays())[0], "2026-12-10");
+  for (const days of ["2026-12-18", [1], ["ayer"]]) {
+    assert.throws(() => progress.importProgress({ ...backup(), days }), /día de estudio inválido/);
+  }
+});
+
 test("visor PDF: solo enlaza web y correo; el enlace interno se nombra con su texto", async () => {
   let Viewer;
   globalThis.HTMLElement = class {};

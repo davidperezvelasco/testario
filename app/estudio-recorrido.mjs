@@ -30,3 +30,14 @@ export function realign({ ids, index, answers, consulted, ratings }, rows) {
   return { questions: rows, index: places.get(ids[index]) ?? Math.max(0, Math.min(earlier, rows.length - 1)),
     answers: follow(answers), consulted: follow(consulted), ratings: follow(ratings) };
 }
+
+// Días seguidos de estudio («AAAA-MM-DD»); si hoy aún no se ha estudiado, cuenta desde ayer.
+export function studyStreak(days, today) {
+  const done = new Set(days);
+  const date = new Date(`${today}T12:00:00Z`);
+  const key = () => date.toISOString().slice(0, 10);
+  if (!done.has(key())) date.setUTCDate(date.getUTCDate() - 1);
+  let streak = 0;
+  for (; done.has(key()); date.setUTCDate(date.getUTCDate() - 1)) streak++;
+  return streak;
+}
