@@ -31,6 +31,19 @@ export function realign({ ids, index, answers, consulted, ratings }, rows) {
     answers: follow(answers), consulted: follow(consulted), ratings: follow(ratings) };
 }
 
+// De un simulacro entregado solo se guardan IDs, respuestas y bloques: los
+// textos salen del banco al abrir la corrección.
+export function examSheet({ questions, answers }) {
+  return { ids: questions.map(question => question.id), answers: { ...answers },
+    blocks: [...new Set(questions.map(question => question.b).filter(Boolean))] };
+}
+
+export function examRecord({ ids, answers }, bank) {
+  const byId = new Map(bank.map(question => [question.id, question]));
+  const rows = ids.map(id => byId.get(id)).filter(Boolean);
+  return { questions: rows, answers: realign({ ids, index: 0, answers }, rows).answers, missing: ids.length - rows.length };
+}
+
 // Días seguidos de estudio («AAAA-MM-DD»); si hoy aún no se ha estudiado, cuenta desde ayer.
 export function studyStreak(days, today) {
   const done = new Set(days);

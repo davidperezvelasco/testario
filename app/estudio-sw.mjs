@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v39";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v40";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -194,6 +194,12 @@ self.addEventListener("fetch", event => {
   // sin extensión: se mapean a sus ficheros reales del armazón.
   if (relative === "") relative = "estudio.html";
   else if (relative === "legal") relative = "legal.html";
+  // Navegar a la raíz, a index.html o a estudio.html con parámetros es abrir la
+  // aplicación: sale la copia instalada, sin una entrada por cada dirección.
+  if (request.mode === "navigate" && (relative === "estudio.html" || relative === "index.html")) {
+    event.respondWith(shell(new URL("estudio.html", BASE).href));
+    return;
+  }
   if (relative === MANIFEST) {
     event.respondWith(fresh(request, event));
     return;

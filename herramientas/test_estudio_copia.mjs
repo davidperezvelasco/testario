@@ -205,3 +205,33 @@ test("visor PDF: solo enlaza web y correo; el enlace interno se nombra con su te
     ["Ir al apartado enlazado en el PDF", "Ir al apartado enlazado de la página 3"],
   ]);
 });
+
+test("simulacro entregado: conserva IDs, respuestas y blancos, y viaja igual en la copia", async () => {
+  const { examSheet, examRecord } = await import("../app/estudio-recorrido.mjs");
+  await progress.allCards();
+  reset();
+  const questions = [{ id: "p", b: "b1", c: 0, e: "texto" }, { id: "q", b: "b2", c: 1 }, { id: "r", b: "b1", c: 2 }];
+  const exam = await progress.storeExam({ id: "s", questions, answers: { 0: 0, 1: 3 } }, true);
+  const summary = { id: "s", title: "Simulacro", date: Date.now(), correct: 1, wrong: 1, blank: 1, denom: 3, score: 2 / 3 };
+  await progress.finishExam(exam, { ...summary, ...examSheet(exam) });
+  const [saved] = await progress.allExams();
+  assert.deepEqual(saved, { ...summary, ids: ["p", "q", "r"], answers: { 0: 0, 1: 3 }, blocks: ["b1", "b2"] });
+  assert.deepEqual(examRecord(saved, questions), { questions, answers: { 0: 0, 1: 3 }, missing: 0 });
+
+  const data = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  reset();
+  await progress.importProgress(data);
+  assert.deepEqual(await progress.allExams(), [saved]);
+  // Las copias antiguas solo traen la nota.
+  await progress.importProgress({ ...backup(), exams: [{ ...summary, id: "antiguo" }] });
+  assert.equal((await progress.allExams()).length, 2);
+
+  reset();
+  const sheet = { ids: ["p", "q"], answers: { 0: 1 }, blocks: ["b1"] };
+  for (const broken of [{ answers: { 2: 0 } }, { answers: { x: 0 } }, { answers: { 0: "1" } }, { answers: { 0: -1 } },
+    { answers: [1] }, { answers: undefined }, { ids: undefined }, { ids: [] }, { ids: [1, 2] }, { blocks: "b1" }]) {
+    assert.throws(() => progress.importProgress({ ...backup(), cards: data.cards,
+      exams: [{ ...summary, ...sheet, ...broken }] }), /simulacro inválido/, JSON.stringify(broken));
+  }
+  assert.deepEqual([await progress.allCards(), await progress.allExams()], [[], []], "nada cambia");
+});

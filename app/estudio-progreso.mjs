@@ -301,6 +301,18 @@ function validDate(value) {
   return (typeof value === "string" || value instanceof Date) && Number.isFinite(+new Date(value));
 }
 
+// La hoja de un simulacro es opcional (las copias antiguas no la traen), pero
+// si viene, cada respuesta tiene que caer en una pregunta de la lista.
+function validExamSheet({ ids, answers, blocks }) {
+  if (ids === undefined && answers === undefined && blocks === undefined) return true;
+  const text = value => typeof value === "string" && value.length > 0;
+  return Array.isArray(ids) && ids.length > 0 && ids.every(text) &&
+    Boolean(answers) && typeof answers === "object" && !Array.isArray(answers) &&
+    Object.entries(answers).every(([index, choice]) => /^(0|[1-9]\d*)$/.test(index) && Number(index) < ids.length &&
+      Number.isInteger(choice) && choice >= 0 && choice < 10) &&
+    (blocks === undefined || (Array.isArray(blocks) && blocks.every(text)));
+}
+
 function validatedCard(row) {
   if (!row || typeof row.id !== "string" || !row.id || typeof row.block !== "string" ||
       !Number.isFinite(row.updated) || row.updated < 0 ||
@@ -330,7 +342,7 @@ export function importProgress(data) {
   const exams = data.exams.map(row => {
     if (!row || typeof row.id !== "string" || typeof row.title !== "string" ||
         ["date", "correct", "wrong", "blank", "score", "denom"].some(key => !Number.isFinite(row[key])) ||
-        ![0, 2, 3, 4].includes(row.denom)) throw Error("El archivo contiene un simulacro inválido.");
+        ![0, 2, 3, 4].includes(row.denom) || !validExamSheet(row)) throw Error("El archivo contiene un simulacro inválido.");
     return row;
   });
   const cases = Object.entries(data.cases ?? {});

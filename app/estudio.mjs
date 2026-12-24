@@ -1,7 +1,7 @@
 import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
 import { enableDownloads, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
-import { pendingQuestions, questionCoverage, questionKey, realign, studyStreak } from "./estudio-recorrido.mjs";
+import { examRecord, examSheet, pendingQuestions, questionCoverage, questionKey, realign, studyStreak } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
 
@@ -2645,8 +2645,9 @@ async function progressView() {
         ${metrics([
           ["Consultas de apuntes", number.format(assisted)], ["Supuestos resueltos", `${resolved} de ${directory.cases.length + directory.openCases.length}`]])}
         ${rows.length ? `<section class="panel progress-exams"><h2>Últimos simulacros</h2>
-          <ul>${rows.map(row => `<li>${esc(row.title)} · ${new Date(row.date).toLocaleDateString("es-ES")} ·
-          ${score.format(row.score)} de ${number.format(row.correct + row.wrong + row.blank)} puntos netos</li>`).join("")}</ul></section>` : ""}
+          <ul>${rows.map((row, i) => `<li>${esc(row.title)} · ${new Date(row.date).toLocaleDateString("es-ES")} ·
+          ${score.format(row.score)} de ${number.format(row.correct + row.wrong + row.blank)} puntos netos
+          ${row.ids?.length ? `<button type="button" class="button quiet" data-exam-record="${i}">Ver corrección</button>` : ""}</li>`).join("")}</ul></section>` : ""}
       </details>` : "";
     setMain("progress", heading("Mi progreso") + `<div class="of-extras">
       <section class="panel">
@@ -2664,6 +2665,9 @@ async function progressView() {
           <input type="file" accept=".json,application/json" id="import-file" hidden></div>
       </section>
       </div>`, false);
+    main.querySelectorAll("[data-exam-record]").forEach(btn => {
+      btn.onclick = () => openExamRecord(rows[Number(btn.dataset.examRecord)]);
+    });
     const selectorPrograma = get("progress-program");
     if (selectorPrograma) {
       selectorPrograma.value = programa;
@@ -2745,6 +2749,47 @@ async function progressView() {
     };
   } catch (error) { notify(error.message); }
 }
+
+// Corrección de un simulacro ya entregado. Solo lee: la nota guardada manda.
+async function openExamRecord(row) {
+  const stamp = ++launchVersion;
+  notify("Cargando la corrección…");
+  try {
+    try { await ensureLazy(["glossary", "exams", "downloads", "pdfTopics"]); } catch { /* Sin glosario ni etiquetas. */ }
+    let complete = fullBank();
+    const load = async blocks => {
+      const rows = await questions(blocks);
+      complete &&= !rows.partial;
+      return rows;
+    };
+    let record = examRecord(row, await load(row.blocks?.length ? row.blocks : undefined));
+    // Una pregunta puede haber cambiado de bloque desde el simulacro.
+    if (record.missing && complete && row.blocks?.length) record = examRecord(row, await load());
+    complete &&= fullBank();
+    if (stamp !== launchVersion) return;
+    if (!record.questions.length) {
+      return notify(complete ? "Las preguntas de este simulacro ya no están en esta edición." :
+        "Sin conexión no se pueden cargar las preguntas de este simulacro. Sigue guardado.");
+    }
+    result = { ...record, mode: "exam", title: row.title, summary: row, archived: { complete } };
+    showResult();
+    window.scrollTo(0, 0);
+  } catch (error) { if (stamp === launchVersion) notify(error.message); }
+}
+
+// Avisos de una corrección guardada: qué falta y si ya no cuadra con la nota.
+function archivedNotes({ archived, missing, questions, answers, summary }) {
+  if (!archived) return "";
+  const count = test => questions.filter((q, i) => gradable(q) && test(q, answers[i])).length;
+  const changed = !missing && (count((q, a) => a === q.c) !== summary.correct ||
+    count((q, a) => Number.isInteger(a) && a !== q.c) !== summary.wrong);
+  const one = missing === 1, lost = one ? "1 pregunta" : `${number.format(missing)} preguntas`;
+  return `<p role="note">Simulacro del ${new Date(summary.date).toLocaleDateString("es-ES")}: la nota es la de ese día.${
+    missing ? archived.complete ? ` ${one ? "Falta" : "Faltan"} ${lost} que ya no ${one ? "está" : "están"} en esta edición; se muestra el resto.` :
+      ` No se han podido cargar ${lost}: comprueba la conexión.` : ""}${
+    changed ? " El banco ha cambiado desde entonces y la hoja puede no coincidir con la nota." : ""}</p>`;
+}
+// fin de archivedNotes()
 
 async function refreshCards() {
   cards = new Map((await progress.allCards()).map(c => [c.id, c]));
@@ -3562,7 +3607,7 @@ async function finishSession() {
     denom: s.denom, score: correct - (s.denom ? wrong / s.denom : 0) };
   try {
     if (s.mode === "exam") {
-      await progress.finishExam(s, summary);
+      await progress.finishExam(s, { ...summary, ...examSheet(s) });
       clearInterval(countdown);
       await refreshCards();
     }
@@ -3649,6 +3694,7 @@ function showResult() {
   ].filter(Boolean).slice(0, 2);
   setMain("results", heading(exam ? "Resultado del simulacro" : "Sesión terminada", esc(title)) + `
     <section class="panel result-panel ${mode === "study" || mode === "review" ? "pr-result" : ""}">
+      ${archivedNotes(result)}
       ${metrics([["Aciertos", r.correct], ["Fallos", r.wrong], ["En blanco", r.blank]])}
       ${answered ? `<p class="result-rate"><strong>${score.format(100 * r.correct / answered)} %</strong> de aciertos entre las respondidas</p>` : ""}
       ${!missed.length && blanks.length ? `<p>Sin fallos. Dejaste ${blanks.length} ${blanks.length === 1 ? "pregunta" : "preguntas"} en blanco.</p>` : ""}
@@ -3875,17 +3921,24 @@ function resumeSaved(saved, rows, retired) {
 }
 // fin de resumeSaved()
 
+// El pack de bloque es el fichero entero del bloque: solo entra lo que usaría
+// Tests. Temas y supuestos van tal cual.
+const packTestRows = (pack, rows) => pack.kind === "bloque" ? rows.filter(inStudyBank) : rows;
+const historicLast = (pack, rows) => pack.kind !== "bloque" ? rows :
+  [...rows].sort((a, b) => Number(a.vigencia === "historica") - Number(b.vigencia === "historica"));
+
 async function startDownloadTest(pack, short = false, previous = packPractice(pack, short)) {
   if (!previous) return loadSession("study", async () => {
     const data = await json(pack.file);
+    const rows = packTestRows(pack, packRows(data));
     return { title: pack.title, pack, material: data, short,
-      rows: short ? studySample(packRows(data), 15, true) : packRows(data) };
+      rows: historicLast(pack, short ? studySample(rows, 15, true) : rows) };
   });
   const stamp = ++launchVersion;
   try {
     const material = await json(pack.file);
     if (launchVersion !== stamp) return;
-    const source = packSourceRows(material);
+    const source = packTestRows(pack, packSourceRows(material));
     const byId = new Map(source.map(q => [q.id, q]));
     const questions = previous.questionIds.map(id => byId.get(id)).filter(Boolean);
     if (!questions.length) {
@@ -3906,7 +3959,7 @@ async function openDownload(pack, action) {
     const version = launchVersion;
     const material = await json(pack.file);
     if (version !== launchVersion) return;
-    const rows = packSourceRows(material).filter(q => progress.needsRetry(cards.get(q.id)));
+    const rows = packTestRows(pack, packSourceRows(material)).filter(q => progress.needsRetry(cards.get(q.id)));
     if (!rows.length) return notify("No hay preguntas falladas pendientes en esta descarga.");
     return loadSession(material.case ? "cases" : "study", async () => ({
       title: `Falladas · ${pack.title}`, rows, pack, material, retry: true,

@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v39");
+  const shell = sw.store("opofuente-estudio-shell-v40");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -450,7 +450,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v39");
+    const shell = sw.store("opofuente-estudio-shell-v40");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -893,4 +893,127 @@ test("durante una descarga colgada se puede listar y borrar otra sin tocar sus a
   assert.equal(state.value?.ok, false);
   await sw.list();
   assert.deepEqual(sw.content(), [chunkUrl(A)], "la siguiente lista libera lo borrado");
+});
+
+test("sin red, la raíz, index.html y estudio.html con parámetros abren la aplicación instalada", async () => {
+  const sw = await worker();
+  const online = globalThis.fetch;
+  globalThis.fetch = async (request, init) => {
+    const url = keyOf(request);
+    if (sw.net.offline) throw TypeError("sin red");
+    return url === INDEX ? online(request, init) : new Response(url);
+  };
+  const shell = sw.store("opofuente-estudio-shell-v40");
+  shell.add = async request => shell.put(request, await fetch(request));
+  shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
+  let done;
+  sw.handlers.install({ waitUntil: promise => { done = promise; } });
+  await done;
+  sw.net.offline = true;
+  const entries = shell.data.size;
+  const open = async (url, mode = "navigate") => {
+    let response;
+    sw.handlers.fetch({ request: { method: "GET", mode, cache: "default", url }, respondWith: promise => { response = promise; },
+      waitUntil() {} });
+    return response && (await response).text();
+  };
+  for (const path of ["", "index.html", "estudio.html", "estudio.html?utm_source=x", "estudio.html?utm_source=y", "?utm_medium=z"]) {
+    assert.equal(await open(BASE + path), BASE + "estudio.html", path || "raíz");
+  }
+  assert.equal(shell.data.size, entries, "ninguna entrada por dirección o parámetro");
+  // Lo que no es abrir la aplicación sigue como antes.
+  assert.equal(await open(BASE + "index.html", "cors"), undefined);
+});
+
+// Tests descargados por bloque.
+const blockRows = () => [
+  { id: "vieja", c: 0, vigencia: "historica", year: 2030 }, { id: "sin-clave" }, { id: "dudosa", c: 1, keyState: "sin_verificar" },
+  { id: "fuera", c: 1, outsideProgram: true }, { id: "a", c: 0 }, { id: "b", c: 1 },
+];
+async function packPage(rows, cards = new Map()) {
+  const block = await pageBlock("// Continúa una tanda guardada", "async function openDownload");
+  const open = await pageBlock("async function openDownload", "const downloadPreferences");
+  const filters = await pageBlock("const gradable =", "const button =");
+  const { realign } = await import("../app/estudio-recorrido.mjs");
+  const out = { loaded: [], notices: [] };
+  const api = run(filters + block + open, {
+    realign, renderSession() {}, startClock() {}, notify: message => out.notices.push(message), clearSavedPractice() {},
+    json: async () => ({ rows }), packRows: data => data.rows, packSourceRows: data => data.rows, packPractice() {},
+    studySample: (list, count) => list.slice(0, count), loadSession: async (mode, load) => out.loaded.push(await load()),
+    cards, progress: { needsRetry: card => Boolean(card) },
+  }, "let session, launchVersion = 0;\nreturn { startDownloadTest, openDownload, session: () => session };");
+  return { ...api, ...out };
+}
+
+test("bloque descargado: completo, corto y falladas solo con preguntas aptas; las históricas al final", async () => {
+  const failed = new Map(blockRows().map(q => [q.id, {}]));
+  const page = await packPage(blockRows(), failed);
+  const block = { id: "bloque-c1", kind: "bloque", file: "x" };
+  await page.startDownloadTest(block, false, null);
+  await page.startDownloadTest(block, true, null);
+  await page.openDownload(block, "missed");
+  const ids = data => data.rows.map(q => q.id);
+  assert.deepEqual(ids(page.loaded[0]), ["a", "b", "vieja"]);
+  assert.deepEqual(ids(page.loaded[1]), ["a", "b", "vieja"]);
+  assert.deepEqual(ids(page.loaded[2]), ["vieja", "a", "b"]);
+  // Temas y supuestos no cambian.
+  await page.startDownloadTest({ id: "tema-x", kind: "tema", file: "x" }, false, null);
+  assert.deepEqual(ids(page.loaded[3]), blockRows().map(q => q.id));
+});
+
+test("bloque descargado: al continuar se retiran las no aptas y las respuestas siguen a su pregunta", async () => {
+  const page = await packPage(blockRows());
+  const questionIds = blockRows().map(q => q.id);
+  await page.startDownloadTest({ kind: "bloque", file: "x" }, false,
+    { questionIds, index: 3, answers: { 0: 1, 1: 0, 4: 2 } });
+  const session = page.session();
+  assert.deepEqual(session.questions.map(q => q.id), ["vieja", "a", "b"]);
+  assert.deepEqual(byQuestion(session.questions.map(q => q.id), session.answers), { vieja: 1, a: 2 });
+  assert.equal(session.questions[session.index].id, "a");
+  assert.deepEqual(page.notices, ["Se han retirado 3 preguntas; continúas con 3."]);
+});
+
+// «Ver corrección» de un simulacro guardado.
+async function recordPage(row, { banks, online = true } = {}) {
+  const block = await pageBlock("// Corrección de un simulacro ya entregado", "async function refreshCards");
+  const filters = await pageBlock("const gradable =", "const button =");
+  const { examRecord } = await import("../app/estudio-recorrido.mjs");
+  const out = { notices: [], asked: [], shown: null };
+  const api = run(filters + block, {
+    examRecord, ensureLazy: async () => {}, fullBank: () => online, notify: message => out.notices.push(message),
+    questions: async blocks => {
+      out.asked.push(blocks?.join() ?? "banco");
+      return Object.assign((blocks ?? Object.keys(banks)).flatMap(id => banks[id] ?? []), !online && { partial: true });
+    },
+    shown: value => { out.shown = value; }, window: { scrollTo() {} }, number: new Intl.NumberFormat("es-ES"),
+  }, "let launchVersion = 0, result;\nconst showResult = () => shown(result);\nreturn { openExamRecord, archivedNotes };");
+  await api.openExamRecord(row);
+  return { ...out, notes: out.shown ? api.archivedNotes(out.shown) : "" };
+}
+
+test("corrección guardada: entera, con una retirada, con cobertura parcial y sin preguntas", async () => {
+  const q = id => ({ id, b: "b1", c: 0 });
+  const row = { id: "e", title: "Simulacro", date: Date.parse("2026-12-20T10:00:00Z"), correct: 1, wrong: 1, blank: 1,
+    ids: ["p", "q", "r"], answers: { 0: 0, 1: 2 }, blocks: ["b1"] };
+  const copy = structuredClone(row);
+  const full = await recordPage(row, { banks: { b1: [q("r"), q("q"), q("p")] } });
+  assert.deepEqual(full.shown.questions.map(item => item.id), ["p", "q", "r"]);
+  assert.deepEqual([full.shown.answers, full.shown.summary, full.shown.mode, full.asked], [{ 0: 0, 1: 2 }, copy, "exam", ["b1"]]);
+  assert.doesNotMatch(full.notes, /Faltan|ha cambiado/);
+  // La clave cambió después: se avisa y la nota guardada no se toca.
+  const rekeyed = await recordPage(row, { banks: { b1: [{ ...q("p"), c: 3 }, q("q"), q("r")] } });
+  assert.match(rekeyed.notes, /El banco ha cambiado/);
+  assert.equal(rekeyed.shown.summary.correct, 1);
+  const retired = await recordPage(row, { banks: { b1: [q("q"), q("r")] } });
+  assert.deepEqual([retired.shown.answers, retired.shown.missing, retired.asked], [{ 0: 2 }, 1, ["b1", "banco"]]);
+  assert.match(retired.notes, /Falta 1 pregunta que ya no está en esta edición/);
+  const moved = await recordPage(row, { banks: { b1: [q("p"), q("q")], b2: [q("r")] } });
+  assert.equal(moved.shown.missing, 0);
+  const partial = await recordPage(row, { banks: { b1: [q("p")] }, online: false });
+  assert.deepEqual([partial.shown.questions.length, partial.asked], [1, ["b1"]]);
+  assert.match(partial.notes, /No se han podido cargar 2 preguntas: comprueba la conexión/);
+  const none = await recordPage(row, { banks: {}, online: false });
+  assert.equal(none.shown, null);
+  assert.match(none.notices.at(-1), /Sigue guardado/);
+  assert.deepEqual(row, copy);
 });

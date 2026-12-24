@@ -956,3 +956,11 @@ y el coordinador aplicó todo lo que señaló:
 - **Resúmenes/lecturas**: `pdfVariant()` evita heredar el `textFile` del temario completo; el visor ignora índices con un número de páginas distinto al documento. Sin índice se busca página a página.
 - **GSI**: `merge_program_batches` valida y publica `vigencia` solo si no es `vigente`; los 361 históricos y 52 discrepancias ya están en bloques/packs. Aviso visible tras responder; las históricas van al final en tandas por tema; simulacros intactos.
 - **Verificación**: Node 95/0; pytest 483 + 1 skip; auditar 20.941/0; `probar_publicacion` 0 problemas (aviso GSI de fichas); `verificar_web` 990/319,5 MB 0/0; SW v34 en vivo.
+
+## 24-12-2026: rondas automáticas Opus/Sonnet (hasta agotar Claude)
+
+- `06:29`: `16ce0a3` — repaso de fallos/dudas, red caída con cobertura, simulacros sin banco parcial, actualizaciones sin caché HTTP; SW v36.
+- `06:47`: `b92477c` — realign por ID, preguntas retiradas sin borrar la tanda, red colgada con límite de 10 s, SW v37.
+- `07:07`: `55c2457` — Repaso con supuestos, gestor único de Atrás web, racha en IndexedDB; SW v38.
+- `07:25`: `234b1ee` — avance único de supuestos descargados, descarga colgada con corte, cronómetro al reanudar; SW v39.
+- `07:41`: cambios de tests por bloque, arranque sin red de `/`, corrección guardada de simulacros; SW v40 (tablet gate pasó al repetir).
