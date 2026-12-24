@@ -1,10 +1,10 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v45";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v46";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
 const BASE = self.registration.scope;
 const SHELL = [
-  "estudio.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
+  "estudio.html", "legal.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
   "estudio-tema.mjs", "estudio-tema-vista.mjs", "estudio-pdf.mjs", "estudio-descargas.mjs", "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-maskable-192.png",
   "vendor/ts-fsrs.mjs", "vendor/ts-fsrs.LICENSE",
   "estudio-datos/creditos.json",
@@ -44,6 +44,22 @@ self.addEventListener("install", event => {
 });
 
 const CURRENT_CACHES = [SHELL_CACHE, RUNTIME_CACHE, CONTENT_CACHE, RECORD_CACHE];
+const LAZY_JSON = /^estudio-datos\/(?:pdf-catalogo|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/;
+
+// Poda catálogos perezosos retirados de RUNTIME_CACHE (sin tocar PDF.js,
+// iconos ni índices de texto que puedan pertenecer a packs descargados).
+async function pruneRuntime(manifest) {
+  if (!manifest) return;
+  const keep = new Set(["pdfTopicsFile", "glossaryFile", "downloadsFile", "examsFile"]
+    .map(field => manifest[field]).filter(Boolean)
+    .map(name => new URL("estudio-datos/" + name, BASE).href));
+  const cache = await caches.open(RUNTIME_CACHE);
+  for (const request of await cache.keys()) {
+    let relative = "";
+    try { relative = new URL(request.url).pathname.slice(new URL(BASE).pathname.length); } catch { continue; }
+    if (LAZY_JSON.test(relative) && !keep.has(request.url)) await cache.delete(request);
+  }
+}
 
 self.addEventListener("activate", event => {
   event.waitUntil((async () => {
@@ -51,6 +67,11 @@ self.addEventListener("activate", event => {
     await Promise.all(names
       .filter(name => name.startsWith("opofuente-") && !CURRENT_CACHES.includes(name))
       .map(name => caches.delete(name)));
+    try {
+      const shell = await caches.open(SHELL_CACHE);
+      const saved = await shell.match(new URL(MANIFEST, BASE));
+      if (saved) await pruneRuntime(await saved.clone().json());
+    } catch { /* Sin manifiesto legible: no se poda nada. */ }
     await self.clients.claim();
   })());
 });
@@ -116,12 +137,15 @@ const saveLazy = manifest => saveRuntime(["pdfTopicsFile", "glossaryFile", "down
 // están en caché: sin red, índice y ficheros tienen que ser de la misma edición.
 async function keepIndex(cache, request, response) {
   const copy = response.clone();
+  let manifest;
   try {
-    await saveLazy(await response.clone().json());
+    manifest = await response.clone().json();
+    await saveLazy(manifest);
   } catch {
     if (await cache.match(request)) return;
   }
   await cache.put(request, copy).catch(() => {});
+  if (manifest) await pruneRuntime(manifest).catch(() => {});
 }
 
 async function core(request) {
@@ -207,7 +231,7 @@ self.addEventListener("fetch", event => {
     event.respondWith(shell(request));
     return;
   }
-  if (relative === "legal.html" || relative.startsWith("vendor/pdfjs/") || relative.startsWith("estudio-icon/") || relative.startsWith("estudio-icon-")
+  if (relative.startsWith("vendor/pdfjs/") || relative.startsWith("estudio-icon/") || relative.startsWith("estudio-icon-")
       || PDFTEXT.test(relative)
       || /^estudio-datos\/(?:pdf-catalogo|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/.test(relative)) {
     event.respondWith(runtime(request, event));

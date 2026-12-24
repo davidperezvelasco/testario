@@ -116,6 +116,7 @@ function releaseEntry(entry) {
   if (!entry) return;
   entry.refs = Math.max(0, entry.refs - 1);
   if (entry.refs > 0) return;
+  if (entry !== lastDoc) { destroyEntry(entry); return; }
   clearTimeout(entry.timer);
   entry.timer = setTimeout(() => {
     if (entry.refs === 0) destroyEntry(entry);
@@ -125,10 +126,16 @@ function releaseEntry(entry) {
 async function acquireDocument(url, pdf) {
   const key = new URL(url, document.baseURI).href;
   if (lastDoc?.url === key) {
-    lastDoc.refs++;
-    clearTimeout(lastDoc.timer);
-    await lastDoc.loading.promise;
-    return lastDoc;
+    const entry = lastDoc;
+    entry.refs++;
+    clearTimeout(entry.timer);
+    try {
+      await entry.loading.promise;
+      return entry;
+    } catch (error) {
+      releaseEntry(entry);
+      throw error;
+    }
   }
   if (lastDoc) {
     const prev = lastDoc;

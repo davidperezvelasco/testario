@@ -688,6 +688,7 @@ def repository_case(browser, url):
         page.reload()
         wait_ready(page)
         if view == "home":
+            open_view(page, "home")
             page.locator("#resume-practice").click()
         else:
             if view == "cases":

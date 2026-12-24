@@ -2382,7 +2382,7 @@ function pdfShelf() {
 
 function priorityView() {
   getProgram();
-  const topics = (directory.pdfTopics ?? []).filter(topic => topic.priority && topic.review);
+  const topics = (directory.pdfTopics ?? []).filter(topic => topic.priority);
   const since = topics[0]?.priority.since;
   const changes = {
     "b1-t07": "Reglamento europeo de inteligencia artificial",
@@ -2413,7 +2413,7 @@ function priorityView() {
         <label class="field">Buscar tema<input id="priority-query" type="search" placeholder="Ej. SQL o seguridad"></label>
       </div>
       <details class="priority-method"><summary>Cómo se calculan estas prioridades</summary>
-        <p>La prioridad refleja la frecuencia de cada tema en exámenes oficiales recientes. El orden personal prioriza los temas donde acumulas más fallos o repasos pendientes.</p>
+        <p>La prioridad refleja la frecuencia de cada tema en exámenes oficiales recientes. En GSI se calcula con las preguntas oficiales con clave definitiva (58 temas; la muestra puede variar según la convocatoria). El orden personal prioriza los temas donde acumulas más fallos o repasos pendientes.</p>
       </details>
     </section><div id="priority-list"></div></div>`);
   get("tai-roadmap").onclick = event => {
@@ -2436,10 +2436,12 @@ function priorityView() {
     const term = searchKey(query.value);
     get("tai-roadmap").hidden = program.value !== "tai-2026";
     sort.querySelector('[value="changes"]').disabled = program.value !== "tai-2026";
+    const corte = topics.find(t => t.program === program.value)?.priority?.since ?? since;
+    sort.querySelector('[value="recent"]').textContent = `Más presencia desde ${corte ?? "el corte reciente"}`;
     if (sort.value === "changes" && program.value !== "tai-2026") sort.value = "exams";
     const selected = topics.filter(t => t.program === program.value &&
       (sort.value !== "changes" || changes[t.id]) &&
-      searchKey(`${t.label} ${t.scope} ${t.review.summary} ${t.review.example}`).includes(term));
+      searchKey(`${t.label} ${t.scope} ${t.review?.summary ?? ""} ${t.review?.example ?? ""}`).includes(term));
     const current = t => personal.counts.get(t.id);
     selected.sort((a, b) => {
       const av = current(a), bv = current(b);
@@ -2474,19 +2476,19 @@ function priorityView() {
             <progress max="${maximum}" value="${own.series}" aria-label="${esc(t.label)} en ${own.series} exámenes oficiales"></progress>
           </div></div>
         ${changes[t.id] ? `<p class="program-change"><strong>Programa 2026.</strong> ${esc(changes[t.id])}</p>` : ""}
-        <p>${esc(t.review.summary)}</p>
+        <p>${esc(t.review?.summary ?? (own.series ? "Prioridad calculada con preguntas oficiales de esta oposición; aún no hay ficha de repaso publicada." : "Este tema aún no tiene preguntas oficiales en la muestra."))}</p>
         <ul class="priority-evidence"><li>${own.preguntas} preguntas distintas</li>
-          <li>${recent.series} exámenes desde ${t.priority.since}</li><li>${extra.series} exámenes de referencia</li></ul>
+          <li>${recent.series} exámenes desde ${t.priority.since}</li>${extra.series ? `<li>${extra.series} exámenes de referencia</li>` : ""}</ul>
         ${study ? `<p class="personal-signal">${study.seen} practicadas · ${study.wrong} con último intento fallado · ${study.due} pendientes</p>` : ""}
         <div class="actions">
           <button type="button" class="button primary" data-priority-test="${esc(t.id)}">Practicar tema</button>
           ${directory.pdfBase ? `<button type="button" class="button" data-priority-pdf="${esc(t.id)}">Ver repaso en PDF</button>` : ""}
         </div>
-        <details class="topic-details"><summary>Conceptos y frecuencia</summary><ul class="concept-evidence">
+        ${concepts.length ? `<details class="topic-details"><summary>Conceptos y frecuencia</summary><ul class="concept-evidence">
           ${concepts.map(c => `<li><strong>${esc(c.name)}</strong><span>${c.own.series ?
             `${c.own.series} exámenes oficiales · ${c.own.preguntas} preguntas` :
             c.extra.series ? `${c.extra.series} exámenes de referencia` : "Incluido en el programa"}</span></li>`).join("")}
-        </ul></details></article>`;
+        </ul></details>` : ""}</article>`;
     }).join("") + (selected.length > limit ? `<div class="actions">${button(`Ver más temas (${selected.length - limit})`, "priority-more")}</div>` : "");
   }
   // U8 (deepseek 1): el banco (30,9 MB) no se carga al abrir Qué estudiar:

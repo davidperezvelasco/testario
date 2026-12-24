@@ -976,3 +976,9 @@ y el coordinador aplicó todo lo que señaló:
 - `ronda_auto` 11:53: Claude agotado; `12:15` y `12:34` completaron dos rondas Opus/Sonnet (`87d80c4`, `3d9245c`, SW v42).
 - GPT/Codex `13:05`: auditoría e implementación (`realignCase` para supuestos, instalación SW atómica con catálogo perezoso obligatorio, cronómetro suspendido al ocultar pantalla); SW v43. La prueba de tablet pasó tras corregir esperas de activación del SW y la expectativa de `.session-position` con cronómetro; commit posterior.
 - Claude agotado hasta 17:10 y GPT hasta 17:13; se mantiene la automatización en este hilo.
+
+## 24-12-2026 (cierre con DeepSeek/Helium/Hydrogen/Ember)
+
+- Helium auditó los pendientes; DeepSeek implementó: `legal.html` en SHELL y poda de catálogos perezosos en `RUNTIME_CACHE` (SW v46), entrega local segura de `PDFDocumentProxy` en aperturas concurrentes, y prioridades GSI para los 58 temas con su UI desacoplada de la ficha de repaso.
+- Hydrogen revisó el diff sin bloqueantes; Ember revisó la captura de «Qué estudiar» GSI y se ajustaron textos/evidencia (sin «0 exámenes de referencia», sin repetir el título, nota de muestra GSI).
+- `contactoEmail` sigue vacío: no hay email de Testario en el repo y no se debe inventar; decisión de David. `sol` no está en el catálogo de modelos disponible.

@@ -141,7 +141,10 @@ def cargar_evidencia():
                 agregar("otros_c1", {**q, "reserva": False}, identificador, ruta, fecha=examen["exercise"]["date"])
 
     publicado = leer(APP / "indice.json")
-    fechas = {examen["id"]: examen.get("date") or "" for examen in publicado["exams"]}
+    exams = publicado.get("exams")
+    if exams is None and publicado.get("examsFile"):
+        exams = leer(APP / publicado["examsFile"])
+    fechas = {examen["id"]: examen.get("date") or "" for examen in (exams or [])}
     for bloque in publicado["blocks"]:
         ruta = APP / bloque["file"]
         for q in leer(ruta):
@@ -247,6 +250,50 @@ def escribir_informe(temas, resumen, resultados):
     (ROOT / "informes" / "recurrencia-preguntas.md").write_text("\n".join(lineas) + "\n", encoding="utf-8")
 
 
+def panel_gsi():
+    """Prioridad real de GSI a partir de sus preguntas oficiales con clave definitiva."""
+    prog = leer(PROGRAMAS / "gsi-2026.json")
+    ids = [tema["id"] for tema in prog["temas"]]
+    series_por_tema = {tid: {} for tid in ids}
+    anio_serie = {}
+    for ruta in sorted((APORTES / "preguntas").glob("gsi-2026-*.json")):
+        data = leer(ruta)
+        records = (data if isinstance(data, list) else
+                   [{"id": qid, **row} if isinstance(row, dict) else row for qid, row in data.items()])
+        for q in records:
+            if not isinstance(q, dict) or q.get("keyState") != "definitiva":
+                continue
+            if any(q.get(k) for k in ("anulada", "obsoleta", "reserva", "outsideProgram")):
+                continue
+            tid = q.get("t")
+            if tid not in series_por_tema:
+                continue
+            exam = q.get("exam") if isinstance(q.get("exam"), dict) else {}
+            raw_year = q.get("year") or exam.get("convocatoria") or q.get("y")
+            try:
+                year = int(str(raw_year)[:4])
+            except (TypeError, ValueError):
+                year = 0
+            modalidad = exam.get("modalidad") or ""
+            serie = f"{year}-{modalidad}"
+            if year:
+                anio_serie[serie] = max(anio_serie.get(serie, 0), year)
+            series_por_tema[tid].setdefault(serie, set()).add(normalizar(q.get("e", "")))
+    max_year = max(anio_serie.values(), default=2026)
+    desde = max_year - 3
+    panel = {}
+    for tid in ids:
+        series = series_por_tema[tid]
+
+        def contar_series(filtro):
+            elegidas = [stems for clave, stems in series.items() if filtro(anio_serie.get(clave, 0))]
+            return {"preguntas": len(set().union(*elegidas)) if elegidas else 0, "series": len(elegidas)}
+
+        panel[tid] = {"own": contar_series(lambda y: True), "recent": contar_series(lambda y: y >= desde),
+                      "extra": {"preguntas": 0, "series": 0}, "since": desde, "concepts": []}
+    return panel
+
+
 def main():
     temas = {
         tema["id"]: tema["epigrafe"]
@@ -258,6 +305,7 @@ def main():
         raise ValueError("Cada grupo debe tener datos antes de actualizar el análisis.")
     resumen = {g: contar(evidencias) for g, evidencias in grupos.items()}
     resultados, panel = analizar(temas, grupos)
+    panel.update(panel_gsi())
     guardar_json(BIB / "recursos" / "recurrencia.json",
                  {"grupos": GRUPOS, "muestra": resumen, "temas": resultados, "panel": panel}, indent=2)
     escribir_informe(temas, resumen, resultados)

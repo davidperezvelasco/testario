@@ -91,21 +91,24 @@ for topic in pdf_topics:
         fail("biblioteca", f"ficha de repaso incompleta: {file}")
     elif not review and topic.get("program") != "gsi-2026":
         fail("biblioteca", f"falta la ficha de repaso: {file}")
+    elif not review and topic.get("program") == "gsi-2026":
+        if not any("GSI sin fichas de repaso" in w[1] for w in warnings):
+            warnings.append(["biblioteca", "GSI sin fichas de repaso (58 temas); el resto de programas sí las publica"])
     sections = topic.get("sections", [])
     for section in sections:
         if not 1 <= section["page"] <= topic["pages"] or not 0 <= section["offset"] <= 1:
             fail("apartados PDF", f"referencia fuera del documento: {file} / {section['heading']}")
     priority = topic.get("priority") or {}
-    if priority and (not priority.get("concepts") or any(not isinstance(priority.get(group), dict)
-                                                        for group in ("own", "recent", "extra"))):
+    if priority and ((not priority.get("concepts") and topic.get("program") != "gsi-2026")
+                     or any(not isinstance(priority.get(group), dict)
+                            for group in ("own", "recent", "extra"))):
         fail("prioridades", f"falta evidencia publicada para {topic['id']}")
     elif priority and any(priority["recent"][n] > priority["own"][n] for n in ("series", "preguntas")):
         fail("prioridades", f"recuentos incompatibles en {topic['id']}")
     elif not priority and topic.get("program") != "gsi-2026":
         fail("prioridades", f"falta evidencia publicada para {topic['id']}")
     elif not priority and topic.get("program") == "gsi-2026":
-        if not any("GSI sin fichas de repaso ni recurrencia" in w[1] for w in warnings):
-            warnings.append(["biblioteca", "GSI sin fichas de repaso ni recurrencia (58 temas); el resto de programas sí las publica"])
+        fail("prioridades", f"falta evidencia publicada para {topic['id']}")
 # Todo tema con fuente redactada (tema.tex) debe tener su PDF publicado.
 for pid in ids_registrados():
     publicados = {t["id"] for t in pdf_topics if t["program"] == pid}
