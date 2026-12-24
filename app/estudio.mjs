@@ -1,7 +1,7 @@
 import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
 import { enableDownloads, watchUpdate, applyUpdate, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
-import { examRecord, examSheet, pendingQuestions, questionCoverage, questionKey, realign, studyStreak } from "./estudio-recorrido.mjs";
+import { examRecord, examSheet, pendingQuestions, questionCoverage, questionKey, realign, realignCase, studyStreak } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
 
@@ -537,7 +537,7 @@ function savePractice(state) {
       mix, denom, context, guide, newOnly, rememberIds, topicPractice, consulted, pdfZoom, pdfPinned, pdfClosed,
       timed: Boolean(state.timed),
       // Se guarda lo que queda, no la hora límite: fuera de la sesión no corre.
-      remaining: state.timed ? Math.max(0, state.deadline - Date.now()) : undefined,
+      remaining: state.timed ? state.pausedRemaining ?? Math.max(0, state.deadline - Date.now()) : undefined,
       blocks: [...new Set(questions.map(q => q.b).filter(Boolean))],
       ratings: {}, savedAt: Date.now(), packShort: Boolean(state.packShort), caseReturn: state.caseReturn };
     if (state.caseId) {
@@ -1585,12 +1585,8 @@ async function prepareCase(id, pack = undefined) {
     if (!found) throw Error("El caso no está disponible en esta edición.");
     const guide = found.guide;
     const caseReturn = pack ? "downloads" : "cases";
-    let saved;
-    try {
-      saved = JSON.parse(localStorage.getItem(casePracticeKey(found.id))) ||
-        (found.previousCaseId && JSON.parse(localStorage.getItem(casePracticeKey(found.previousCaseId))));
-    } catch { /* Almacenamiento bloqueado. */ }
-    if (saved && !found.questions[saved.index]) saved = null;
+    const previous = savedCase(found.id) || (found.previousCaseId && savedCase(found.previousCaseId));
+    const saved = realignCase(previous, found.questions);
     const themes = (guide?.topics ?? []).map(pdfTopicFor).filter(pdfAvailable);
     const amplified = found.questions.filter(q => q.ampliacion).length;
     const minutosMeta = caseMinutes(found.questions.length);
@@ -1645,23 +1641,21 @@ async function prepareCase(id, pack = undefined) {
       await save();
       if (!notes.isConnected) return;
       if (saved) {
-        const previous = new Map((saved.questionIds ?? []).map((id, i) => [id, saved.answers?.[i]]));
-        const answers = Object.fromEntries(found.questions.flatMap((question, i) => {
-          const inherited = previous.get(question.previousId);
-          const choice = previous.get(question.id) ?? (question.previousChoices?.[inherited] ?? inherited);
-          return Number.isInteger(choice) ? [[i, choice]] : [];
-        }));
         const clock = !conCronometro ? { timed: false, deadline: undefined }
           : saved.timed ? await resumeClock(saved, minutosMeta)
           : { timed: true, deadline: Date.now() + minutosMeta * 60_000 };
         if (!notes.isConnected) return;
-        session = { ...saved, title: displayCase(found), answers, questions: found.questions, context: found.context,
+        session = { ...saved, title: displayCase(found), context: found.context,
           guide, caseId: found.id, caseReturn, packId: pack?.id, packFile: pack?.file, material: pack && data,
           ...clock };
         renderSession(true, Number.isInteger(session.answers[session.index]));
         if (session.timed) startClock();
         return;
       }
+      if (previous && !await askConfirm({ title: "El supuesto ha cambiado",
+        message: "Ninguna pregunta guardada sigue en esta edición. Si empiezas de nuevo se sustituirá el avance anterior.",
+        confirmLabel: "Empezar de nuevo", cancelLabel: "Conservar avance" })) return;
+      if (!notes.isConnected) return;
       loadSession("cases", async () => ({
         title: displayCase(found), rows: found.questions, context: found.context, guide, pack,
         caseId: found.id, caseReturn, material: pack && data,
@@ -2994,13 +2988,31 @@ async function loadSession(mode, load) {
   }
 }
 
+// La pantalla bloqueada puede provocar tanto visibilitychange como pagehide.
+// Solo la primera señal congela el saldo. Los simulacros conservan su hora límite.
+function pauseCaseClock() {
+  if (session?.mode !== "cases" || !session.timed || session.pausedRemaining != null) return;
+  clearInterval(countdown);
+  session.pausedRemaining = Math.max(0, session.deadline - Date.now());
+  savePractice(session);
+}
+
+function restoreCaseClock() {
+  if (document.hidden || session?.pausedRemaining == null) return;
+  session.deadline = Date.now() + session.pausedRemaining;
+  delete session.pausedRemaining;
+  startClock();
+}
+
 function startClock() {
   clearInterval(countdown);
+  if (session?.mode === "cases" && document.hidden) return pauseCaseClock();
   const tick = () => {
     if (!session || (session.mode !== "exam" && !session.timed)) {
       clearInterval(countdown);
       return;
     }
+    if (session.pausedRemaining != null) return;
     const remaining = Math.max(0, Math.ceil((session.deadline - Date.now()) / 1000));
     const clock = get("clock");
     if (clock) {
@@ -3996,6 +4008,15 @@ async function startDownloadTest(pack, short = false, previous = packPractice(pa
   try {
     const material = await json(pack.file);
     if (launchVersion !== stamp) return;
+    if (pack.kind === "caso" && !short) {
+      const found = material.case;
+      const saved = realignCase(previous, found.questions);
+      if (!saved) return openDownload(pack, "open");
+      const clock = await resumeClock(saved, caseMinutes(found.questions.length));
+      if (launchVersion !== stamp) return;
+      return resumeSaved({ ...saved, ...clock, title: displayCase(found), context: found.context,
+        guide: found.guide, caseId: found.id, packFile: pack.file, material }, found.questions);
+    }
     const source = packTestRows(pack, packSourceRows(material));
     const byId = new Map(source.map(q => [q.id, q]));
     const questions = previous.questionIds.map(id => byId.get(id)).filter(Boolean);
@@ -4304,9 +4325,9 @@ async function init() {
   await refreshCards();
   migrateCasePractices();
   // Recargar, cerrar o apagar la pantalla no debe gastar el cronómetro.
-  const keepClock = () => { if (session?.timed) savePractice(session); };
-  window.addEventListener("pagehide", keepClock);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) keepClock(); });
+  window.addEventListener("pagehide", pauseCaseClock);
+  window.addEventListener("pageshow", restoreCaseClock);
+  document.addEventListener("visibilitychange", () => document.hidden ? pauseCaseClock() : restoreCaseClock());
   const precalentarPdf = event => {
     if (event.target.closest?.("[data-pdf],[data-case-pdf],[data-summary],[data-reading]")) loadPdfViewer().catch(() => {});
   };

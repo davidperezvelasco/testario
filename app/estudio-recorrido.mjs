@@ -31,6 +31,28 @@ export function realign({ ids, index, answers, consulted, ratings }, rows) {
     answers: follow(answers), consulted: follow(consulted), ratings: follow(ratings) };
 }
 
+// Un supuesto se retoma en el orden de la edición actual. Solo las respuestas
+// heredadas de otro ID necesitan traducir el número de opción.
+export function realignCase(saved, questions) {
+  const old = saved?.questionIds;
+  if (!Array.isArray(old) || !old.length) return null;
+  const current = new Set(questions.map(q => q.id));
+  const aliases = new Map(questions.filter(q => q.previousId && !old.includes(q.id)).map(q => [q.previousId, q]));
+  const answers = { ...saved.answers };
+  const ids = old.map((id, i) => {
+    const q = !current.has(id) && aliases.get(id);
+    if (!q) return id;
+    if (Number.isInteger(answers[i])) answers[i] = q.previousChoices?.[answers[i]] ?? answers[i];
+    return q.id;
+  });
+  const kept = ids.filter(id => current.has(id));
+  if (!kept.length) return null;
+  // Si se retiró la actual, buscar la siguiente superviviente aun si cambió el orden.
+  const next = ids.slice(saved.index).find(id => current.has(id)) ?? kept.at(-1);
+  return { ...saved, ...realign({ ...saved, ids, index: ids.indexOf(next), answers }, questions),
+    questionIds: questions.map(q => q.id) };
+}
+
 // De un simulacro entregado solo se guardan IDs, respuestas y bloques: los
 // textos salen del banco al abrir la corrección.
 export function examSheet({ questions, answers }) {

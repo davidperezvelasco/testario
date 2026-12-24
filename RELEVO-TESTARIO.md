@@ -970,3 +970,9 @@ y el coordinador aplicó todo lo que señaló:
 - `12:15`: `87d80c4` — nueva ronda Opus/Sonnet; commit y despliegue OK (solo la prueba de tablet falló una vez por la intermitencia conocida del recorrido `run`; pasó al repetirla).
 - `12:34`: cambios de Sonnet v42 (actualización de shell en espera, avisos de carga en Temas/PDF, Saltar/Terminar y Practicar): tablet gate pasó al repetir; commit posterior.
 - Claude agotado hasta las 17:10; GPT sigue disponible para la siguiente ronda.
+
+## 24-12-2026 (tarde): ronda GPT y continuación
+
+- `ronda_auto` 11:53: Claude agotado; `12:15` y `12:34` completaron dos rondas Opus/Sonnet (`87d80c4`, `3d9245c`, SW v42).
+- GPT/Codex `13:05`: auditoría e implementación (`realignCase` para supuestos, instalación SW atómica con catálogo perezoso obligatorio, cronómetro suspendido al ocultar pantalla); SW v43. La prueba de tablet pasó tras corregir esperas de activación del SW y la expectativa de `.session-position` con cronómetro; commit posterior.
+- Claude agotado hasta 17:10 y GPT hasta 17:13; se mantiene la automatización en este hilo.

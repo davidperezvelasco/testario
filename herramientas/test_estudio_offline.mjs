@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v42");
+  const shell = sw.store("opofuente-estudio-shell-v43");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -440,8 +440,9 @@ test("Continuar: una pregunta que solo falta en las descargas no borra la tanda"
 });
 
 test("actualización: el armazón no sale de la caché HTTP y creditos.json es opcional", async () => {
-  const install = async failing => {
+  const install = async (failing, manifest = {}) => {
     const sw = await worker();
+    sw.net.manifest = manifest;
     const online = globalThis.fetch;
     // Caché HTTP con max-age: en modo normal devuelve la copia anterior.
     globalThis.fetch = async (request, init) => {
@@ -450,7 +451,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v42");
+    const shell = sw.store("opofuente-estudio-shell-v43");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -477,6 +478,16 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
   assert.equal(await (await ok.sw.request(module)).text(), "nuevo");
   const broken = await install(module);
   await assert.rejects(broken.done, /respuesta no válida/);
+  const pdfTopicsFile = `pdf-catalogo-${B}.json`;
+  const update = await install(dataUrl(pdfTopicsFile), { pdfTopicsFile });
+  await assert.rejects(update.done, /catálogo/);
+  let retry;
+  update.sw.net.offline = false;
+  globalThis.fetch = async request => Response.json(keyOf(request) === INDEX ? { pdfTopicsFile } : []);
+  update.sw.handlers.install({ waitUntil: promise => { retry = promise; } });
+  await retry;
+  update.sw.net.offline = true;
+  assert.deepEqual(await (await update.sw.request(dataUrl(pdfTopicsFile))).json(), []);
 });
 
 const byQuestion = (ids, values) => Object.fromEntries(Object.entries(values).map(([i, value]) => [ids[i], value]));
@@ -759,6 +770,68 @@ test("supuesto: la migración se queda con la copia más reciente y aguanta dato
   }
 });
 
+test("supuesto: la posición, las respuestas y las consultas siguen a su ID al cambiar de edición", async () => {
+  const { realignCase } = await import("../app/estudio-recorrido.mjs");
+  const saved = { questionIds: ["a", "b", "c"], index: 2, answers: { 0: 0, 1: 2 }, consulted: { 1: true } };
+  const rows = (...ids) => ids.map(id => ({ id }));
+  const shorter = realignCase(saved, rows("a", "c"));
+  assert.equal(shorter.index, 1);
+  assert.deepEqual(shorter.answers, { 0: 0 });
+  assert.deepEqual(shorter.consulted, {});
+  const moved = realignCase(saved, rows("b", "c", "a"));
+  assert.equal(moved.index, 1);
+  assert.deepEqual(moved.answers, { 0: 2, 2: 0 });
+  assert.deepEqual(moved.consulted, { 0: true });
+  const changed = [{ id: "x", previousId: "b", previousChoices: [1, 2, 0] }, ...rows("n", "a", "c")];
+  const migrated = realignCase(saved, changed);
+  assert.equal(migrated.index, 3);
+  assert.deepEqual(migrated.answers, { 0: 0, 2: 0 });
+  assert.deepEqual(migrated.consulted, { 0: true });
+  assert.deepEqual(realignCase(migrated, changed).answers, migrated.answers);
+  assert.equal(realignCase({ ...saved, index: 1 }, rows("n", "c", "a")).index, 1);
+  assert.equal(realignCase(saved, rows("n")), null);
+});
+
+test("reloj: ocultar cinco minutos pausa solo el supuesto, incluso con pagehide y pageshow", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const block = await pageBlock("function pauseCaseClock()", "function questionOptions");
+  const events = await pageBlock('  window.addEventListener("pagehide", pauseCaseClock)', "  const precalentarPdf");
+  for (const mode of ["cases", "exam"]) {
+    const page = await practicePage();
+    const session = caseSession({ mode, timed: mode === "cases", deadline: Date.now() + 60_000 });
+    let finished = 0, tick;
+    const document = Object.assign(new EventTarget(), { hidden: false }), window = new EventTarget();
+    run(block + events, {
+      document, window, session, get: () => null, busy: false, savePractice: page.savePractice,
+      finishSession: () => finished++, setInterval: fn => { tick = fn; }, clearInterval: () => { tick = null; },
+    }, "let countdown; startClock();");
+    const pending = tick;
+    document.hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    t.mock.timers.tick(300_000);
+    window.dispatchEvent(new Event("pagehide"));
+    pending();
+    if (mode === "exam") {
+      assert.equal(finished, 1);
+      continue;
+    }
+    assert.equal(finished, 0);
+    assert.equal(tick, null);
+    page.savePractice(session);
+    assert.equal(page.savedCase("x").remaining, 60_000);
+    document.hidden = false;
+    window.dispatchEvent(new Event("pageshow"));
+    t.mock.timers.tick(1000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    assert.equal(session.deadline - Date.now(), 59_000);
+    tick();
+    assert.equal(finished, 0);
+    t.mock.timers.tick(59_000);
+    tick();
+    assert.equal(finished, 1);
+  }
+});
+
 test("cronómetro: se guarda lo que queda y se reanuda igual desde Inicio y Supuestos", async t => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
   const page = await practicePage();
@@ -903,7 +976,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v42");
+  const shell = sw.store("opofuente-estudio-shell-v43");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1022,15 +1095,15 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   const sw = await worker();
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
-  sw.store("opofuente-estudio-shell-v41").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v42");
+  sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
+  const shell = sw.store("opofuente-estudio-shell-v43");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
   sw.handlers.install({ waitUntil: promise => { done = promise; } });
   await done;
   assert.equal(skipped, 0);
-  assert.ok((await caches.keys()).includes("opofuente-estudio-shell-v41"), "la caché anterior sigue");
+  assert.ok((await caches.keys()).includes("opofuente-estudio-shell-v42"), "la caché anterior sigue");
   sw.handlers.message({ data: { type: "skip-waiting" }, ports: [], waitUntil: promise => { done = promise; } });
   await done;
   assert.equal(skipped, 1);

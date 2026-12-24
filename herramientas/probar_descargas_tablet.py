@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
@@ -608,7 +609,29 @@ def leave_exam(browser, url):
     expect(page.locator(".session-position")).to_contain_text("2 / 15")
     expect(page.locator('[data-index="0"]')).to_have_attribute("data-answered", "true")
     expect(page.locator("#answer-pdf")).to_have_count(0)
+    before = clock_seconds(page)
+    suspend_clock(page)
+    page.wait_for_function("before => { const [m,s] = document.querySelector('#clock').textContent.split(':'); "
+                           "return m*60 + Number(s) <= before - 300; }", arg=before)
+    assert abs(before - clock_seconds(page) - 300) <= 1
     page.close()
+
+
+def clock_seconds(page):
+    minutes, seconds = page.locator("#clock").inner_text().split(":")
+    return int(minutes) * 60 + int(seconds)
+
+
+def suspend_clock(page):
+    """Cinco minutos en segundo plano, sin esperar cinco minutos de pared."""
+    page.evaluate("""() => {
+      Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+      const now = Date.now;
+      Date.now = () => now() + 300000;
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    }""")
 
 
 def repository_case(browser, url):
@@ -638,10 +661,13 @@ def repository_case(browser, url):
     page.locator("#exit-case").click()
     page.locator(selector).click()
     expect(page.locator("#start-case")).to_have_text("Continuar · pregunta 2")
-    # El cronómetro se conserva al salir y al recargar.
+    # El cronómetro se conserva al ocultar, salir y recargar.
     page.locator("#case-timer").check()
     page.locator("#start-case").click()
     expect(page.locator("#clock")).to_have_text(re.compile(r"^(40:00|39:\d\d)$"))
+    before = clock_seconds(page)
+    suspend_clock(page)
+    assert abs(before - clock_seconds(page)) <= 1
     page.locator("#exit-case").click()
     page.reload()
     open_downloads(page)
@@ -651,6 +677,34 @@ def repository_case(browser, url):
     page.locator("#start-case").click()
     expect(page.locator("#clock")).to_have_text(re.compile(r"^(40:00|39:\d\d)$"))
     page.locator("#exit-case").click()
+    # Edición anterior con una retirada, una inserción y dos cambios de orden.
+    key = f"opofuente-{case_id}-v1"
+    saved = page.evaluate("key => JSON.parse(localStorage.getItem(key))", key)
+    ids = saved["questionIds"]
+    old = {**saved, "index": len(ids), "questionIds": [ids[1], *ids[3:], "baja1", "baja2", ids[0]],
+           "answers": {"0": 1}, "consulted": {"0": True}}
+    for view in ("home", "cases", "downloads"):
+        page.evaluate("([key, copy]) => localStorage.setItem(key, JSON.stringify(copy))", [key, old])
+        page.reload()
+        wait_ready(page)
+        if view == "home":
+            page.locator("#resume-practice").click()
+        else:
+            if view == "cases":
+                open_view(page, "cases")
+                page.locator(f'[data-case="{saved["caseId"]}"]').click()
+            else:
+                open_downloads(page)
+                tab(page, "caso")
+                page.locator(selector).click()
+            expect(page.locator("#start-case")).to_have_text("Continuar · pregunta 1")
+            page.locator("#start-case").click()
+        expect(page.locator(".session-position")).to_have_text(re.compile(r"^1 / 20(?: · \d{2}:\d{2})?$"))
+        current = page.evaluate("key => JSON.parse(localStorage.getItem(key))", key)
+        assert current["questionIds"] == ids
+        assert current["answers"] == {"1": 1} and current["consulted"] == {"1": True}
+        page.locator("#exit-case").click()
+    page.evaluate("([key, copy]) => localStorage.setItem(key, JSON.stringify(copy))", [key, saved])
     # Borrar la descarga no borra el avance: Supuestos abre la misma copia.
     context.set_offline(False)
     page.reload()
@@ -790,6 +844,25 @@ def guided_topic(browser, url, output):
         context.close()
 
 
+def retry_catalog(browser, url):
+    """Una pestaña sin caché puede recuperar el catálogo sin volver a cargar la página."""
+    context = browser.new_context(service_workers="block")
+    page = context.new_page()
+    index = context.request.get(urljoin(url, "estudio-datos/indice.json")).json()
+    path = "/estudio-datos/" + index["pdfTopicsFile"]
+    TestServer.removed.add(path)
+    try:
+        page.goto(url)
+        open_view(page, "guided")
+        expect(page.locator('main [role="alert"]')).to_contain_text("catálogo de temas")
+        TestServer.removed.remove(path)
+        page.get_by_role("button", name="Reintentar").click()
+        expect(page.locator('[data-guided="open"]').first).to_be_visible(timeout=20000)
+    finally:
+        TestServer.removed.discard(path)
+        context.close()
+
+
 def version_update(browser, url):
     """Publicar otra versión no rompe la página abierta: entra al pulsar «Actualizar»."""
     context = browser.new_context(viewport={"width": 1100, "height": 680})
@@ -802,9 +875,45 @@ def version_update(browser, url):
     worker = context.request.get(urljoin(url, "estudio-sw.mjs")).text()
     current = re.search(r'opofuente-estudio-shell-v\d+', worker).group(0)
     following = current + "-prueba"
+    open_downloads(page)
+    save(page, "tema-b3-t07", "tema", "aplicaciones web")
+    index = context.request.get(urljoin(url, "estudio-datos/indice.json")).json()
+    name = "pdf-catalogo-" + "f" * 16 + ".json"
+    path = "/estudio-datos/" + name
+    catalog = context.request.get(urljoin(url, "estudio-datos/" + index["pdfTopicsFile"])).body()
+    TestServer.replaced["/estudio-datos/indice.json"] = json.dumps({**index, "pdfTopicsFile": name}).encode()
+    TestServer.removed.add(path)
     TestServer.replaced["/estudio-sw.mjs"] = worker.replace(current, following).encode("utf-8")
     shells = """async () => (await caches.keys()).filter(key => key.startsWith('opofuente-estudio-shell-')).sort()"""
+
+    def wait_shells(expected, timeout=10):
+        fin = time.time() + timeout
+        current_shells = None
+        while True:
+            try:
+                current_shells = page.evaluate(shells)
+            except Exception:
+                current_shells = None
+            if current_shells == expected or time.time() >= fin:
+                assert current_shells == expected, (current_shells, expected)
+                return
+            page.wait_for_timeout(100)
     try:
+        # La instalación incompleta no debe sustituir a la activa.
+        page.evaluate("""async () => {
+          const reg = await navigator.serviceWorker.ready;
+          reg.addEventListener("updatefound", () => { window.candidate = reg.installing; }, { once: true });
+          await reg.update();
+        }""")
+        page.wait_for_function("() => window.candidate?.state === 'redundant'")
+        context.set_offline(True)
+        page.reload()
+        open_view(page, "guided")
+        page.locator('[data-guided="open"][data-value="b3-t07"]').click()
+        expect(page.locator('.route [data-guided="read"]').first).to_be_visible(timeout=20000)
+        context.set_offline(False)
+        TestServer.removed.remove(path)
+        TestServer.replaced[path] = catalog
         other = context.new_page()
         other.on("pageerror", lambda error: errors.append(str(error)))
         other.goto(url)
@@ -812,14 +921,14 @@ def version_update(browser, url):
         other.evaluate("() => { window.sinRecargar = true; }")
         page.reload()
         expect(page.locator("#app-update")).to_be_visible(timeout=30000)
-        assert page.evaluate(shells) == [current, following]
+        wait_shells([current, following])
         open_view(page, "guided")
         expect(page.locator('[data-guided="open"]').first).to_be_visible(timeout=20000)
         open_view(page, "home")
         with page.expect_navigation():
             page.locator("#app-update").click()
         wait_ready(page)
-        assert page.evaluate(shells) == [following]
+        wait_shells([following])
         expect(page.locator("#app-update")).to_have_count(0)
         # La otra pestaña no se recarga sola y sigue abriendo Temas y el temario.
         assert other.evaluate("() => window.sinRecargar === true")
@@ -827,8 +936,9 @@ def version_update(browser, url):
         expect(other.locator('[data-guided="open"]').first).to_be_visible(timeout=20000)
         assert not errors, errors
     finally:
+        TestServer.removed.discard(path)
         TestServer.replaced.clear()
-    context.close()
+        context.close()
 
 
 def blank_questions(browser, url):
@@ -934,6 +1044,7 @@ def main():
             leave_exam(browser, local)
             blank_questions(browser, local)
             written_practice(browser, local)
+            retry_catalog(browser, local)
             version_update(browser, local)
             repository_case(browser, local)
             guided_study(browser, local, args.capturas)

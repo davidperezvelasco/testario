@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v42";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v43";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -33,9 +33,9 @@ self.addEventListener("install", event => {
       // El catálogo es perezoso en la página, pero se guarda en la instalación
       // para que Temas, glosario y exámenes funcionen sin conexión desde el
       // principio (los packs y PDFs siguen siendo bajo demanda).
-      try {
-        await saveLazy(await (await cache.match(new URL(MANIFEST, BASE)))?.json());
-      } catch { /* Sin catálogo perezoso: se pedirá al abrir Temas. */ }
+      // Si falla alguno, se rechaza la instalación y sigue activa la edición anterior.
+      const index = await cache.match(new URL(MANIFEST, BASE));
+      await saveLazy(await index.json());
       // Descargas con PDF hechas con una versión anterior: completar el lector.
       try {
         if ((await records()).some(pack => pack.withPdfs)) await savePdfLibrary();

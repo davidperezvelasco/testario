@@ -694,6 +694,9 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
     try {
       const records = await progress.allGuidedStudies();
       if (stamp !== version) return;
+      if (!Array.isArray(directory().pdfTopics)) {
+        throw Error("No se pudo cargar el catálogo de temas. Comprueba la conexión y vuelve a intentarlo.");
+      }
       const topics = directory().pdfTopics.filter(t => t.guided);
       const states = new Map(records.map(row => [row.id, row]));
       const recent = records.filter(row => row.section && topics.some(t => t.id === row.id))
@@ -745,13 +748,14 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
     } catch (error) {
       if (stamp === version) display(`<h1>Temas</h1><p role="alert">${esc(error.message)}</p>
         ${actions(button("Reintentar", "catalog", "", true), button("Ir a Descargas", "downloads"))}`,
-        action => action === "downloads" ? goView?.("downloads") : catalog());
+        action => goView?.(action === "downloads" ? "downloads" : "guided"));
     }
   }
 
   const notes = result => formatScore.format(10 * result.correct / result.total);
 
   async function open(id, resume = false) {
+    if (!Array.isArray(directory().pdfTopics)) return catalog();
     let topic = directory().pdfTopics.find(t => t.id === id);
     if (!topic) return;
     leave();
