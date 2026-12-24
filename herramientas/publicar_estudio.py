@@ -213,6 +213,23 @@ def key_valid(c):
     return type(c) is int and 0 <= c < 4
 
 
+def exam_catalog(exams, questions):
+    """Misma selección que paperRows en estudio.mjs, sin alterar las claves."""
+    grouped = defaultdict(list)
+    for block, rows in questions.items():
+        for q in rows:
+            if q.get("exam") and key_valid(q.get("c")) and q.get("keyState") != "sin_verificar":
+                grouped[q["exam"]].append((block, q))
+    for exam in exams:
+        orientative = exam.get("keyOrigin") in ("editorial", "propuesta") or exam.get("keyStatus") == "propuesta"
+        selected = [(block, q) for block, q in grouped[exam["id"]]
+                    if orientative or q.get("proof") == "oficial" or q.get("keyStatus") == "provisional"
+                    or (q.get("proof") == "fuente" and q.get("keyState") == "cotejada_fuente")]
+        if selected:
+            yield {**exam, "count": len(selected), "blocks": sorted({block for block, _ in selected}),
+                   "keyCounts": dict(Counter(q["keyState"] for _, q in selected if q.get("keyState")))}
+
+
 def selected_letter(prose):
     start = prose.strip().lstrip("*").split("\n", 1)[0][:115]
     match = LETTER.match(start)
@@ -1695,18 +1712,9 @@ def main():
     exams = [{"id": k, "title": EXAM_TITLES.get(k, exam_names[k]), "count": v}
              for k, v in exam_counts.items() if v >= 10]
     exams.sort(key=lambda e: e["title"].casefold())
-    exam_blocks = {e["id"]: set() for e in exams}
-    for bid, rows in questions.items():
-        for q in rows:
-            if q.get("exam") in exam_blocks:
-                exam_blocks[q["exam"]].add(bid)
     for e in exams:
-        e["blocks"] = sorted(exam_blocks[e["id"]])
         if e["id"] == release.get("id"):
             e.update(minutes=release["duration"], denom=release["denom"], keyUrl=release["answer_key"])
-    for exam in exams:
-        rows_of_exam = [q for rows in questions.values() for q in rows if q.get("exam") == exam["id"]]
-        exam["keyCounts"] = dict(Counter(q.get("keyState") for q in rows_of_exam if q.get("keyState")))
     for record in aportes_records():
         exam_id = (record.get("app") or {}).get("exam_id")
         target = next((e for e in exams if e["id"] == exam_id), None)
@@ -1714,16 +1722,13 @@ def main():
             target["annulled"] = record["answer_key"]["annulled"]
         if target and (record.get("answer_key") or {}).get("reserve_used"):
             target["reserveUsed"] = record["answer_key"]["reserve_used"]
-    present = {e["id"] for e in exams}
     for exam_id, meta in aportes_exams.items():
         target = next((e for e in exams if e["id"] == exam_id), None)
         if target is None:
             count = sum(1 for rows in questions.values() for q in rows if q.get("exam") == exam_id)
             if count < 5:
                 continue
-            target = {"id": exam_id, "title": f"{meta['title']} ({count})",
-                      "count": count, "blocks": sorted({q["b"] for rows in questions.values()
-                                                        for q in rows if q.get("exam") == exam_id})}
+            target = {"id": exam_id}
             exams.append(target)
         target["title"] = meta["title"]
         target["keyStatus"] = meta["keyStatus"]
@@ -1764,6 +1769,7 @@ def main():
         exam["keyOrigin"] = ("tribunal" if rows_of_exam
                              and all(q.get("keyState") == "oficial_sin_etiqueta" for q in rows_of_exam)
                              else "propuesta")
+    exams = list(exam_catalog(exams, questions))
     temas_indice = [
         {"id": k, "title": v["title"], "count": topic_counts[k]}
         for k, v in topics.items()

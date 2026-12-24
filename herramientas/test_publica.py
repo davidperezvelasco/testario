@@ -14,7 +14,7 @@ import re
 import pytest
 
 from publicar_estudio import (PUBLIC_OUT, aplicar_politica_publica, cargar_politica,
-                              familia_caso, familia_de, limpiar_publico)
+                              exam_catalog, familia_caso, familia_de, limpiar_publico)
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "publicacion" / "web"
@@ -335,3 +335,14 @@ def test_empaquetar_web_absolutiza_seo_solo_con_url_web(tmp_path):
         '<link rel="canonical" href="./estudio.html">', encoding="utf-8")
     aplicar_url_web(tmp_path, base_web(""))
     assert 'href="./estudio.html"' in (tmp_path / "estudio.html").read_text(encoding="utf-8")
+
+
+def test_catalogo_cuenta_solo_preguntas_utilizables():
+    exams = [{"id": "a", "keyOrigin": "propuesta"}, {"id": "b", "keyOrigin": "tribunal"}, {"id": "c"}]
+    rows = {"uno": [{"exam": "a", "keyState": "propuesta", "c": 1},
+                    {"exam": "b", "keyState": "cotejada_fuente", "proof": "fuente", "c": 0}],
+            "dos": [{"exam": "a", "keyState": "sin_verificar", "c": 0},
+                    {"exam": "b", "keyState": "propuesta", "c": 2}, {"exam": "c", "proof": "oficial"}]}
+    catalog = list(exam_catalog(exams, rows))
+    assert [(e["id"], e["count"], e["blocks"]) for e in catalog] == [("a", 1, ["uno"]), ("b", 1, ["uno"])]
+    assert catalog[0]["keyCounts"] == {"propuesta": 1}

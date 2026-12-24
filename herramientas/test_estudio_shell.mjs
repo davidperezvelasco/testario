@@ -150,7 +150,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v46/);
+  assert.match(sw, /opofuente-estudio-shell-v47/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];
@@ -181,7 +181,7 @@ test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async ()
 test("U8 SW v12: indice.json sirve la copia y revalida en segundo plano", async () => {
   const handlers = {};
   const store = new Map();
-  const guardada = { ok: true, cuerpo: "catalogo-viejo" };
+  const guardada = { ok: true, cuerpo: "catalogo-viejo", json: async () => ({}) };
   const fresca = { ok: true, cuerpo: "catalogo-nuevo", clone() { return this; }, json: async () => ({}) };
   store.set("https://example.test/app/estudio-datos/indice.json", guardada);
   globalThis.self = {
@@ -560,7 +560,7 @@ test("C revisión: async de go, degradación sin perezosos y ruta sin «Por leer
   assert.match(mjs, /async function startPaperStudy\(exam\) \{\s*\n\s*await go\("study"\);/);
   // Sin índice perezoso disponible, los exámenes no rompen la vista ni la sesión.
   assert.equal(/directory\.exams\.(?:some|find|map|filter)\(/.test(mjs), false);
-  assert.ok(mjs.includes("(directory.exams ?? []).some"));
+  assert.ok(mjs.includes("(directory.exams ?? []).find"));
   // Referencia muerta al antiguo botón #offline retirada (nota U4a).
   assert.equal(mjs.includes('get("offline")'), false);
   // Ruta del tema: «Por leer» pasa a sr-only; la señal visible es el control.

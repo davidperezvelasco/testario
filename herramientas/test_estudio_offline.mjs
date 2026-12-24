@@ -59,9 +59,9 @@ async function worker() {
     await done;
     return messages.at(-1);
   };
-  const request = async (url, cache = "default") => {
+  const request = async (url, cache = "default", mode = "cors") => {
     let response, background;
-    handlers.fetch({ request: { method: "GET", cache, url },
+    handlers.fetch({ request: { method: "GET", mode, cache, url },
       respondWith: promise => { response = promise; }, waitUntil: promise => { background = promise; } });
     const result = await response;
     await background;
@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v46");
+  const shell = sw.store("opofuente-estudio-shell-v47");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -421,7 +421,7 @@ test("Continuar: una pregunta que solo falta en las descargas no borra la tanda"
   const resume = async (partial, ids = ["a", "x"]) => {
     const cleared = [], notices = [], resumed = [];
     const continuePractice = run(block, {
-      startDownloadTest() {}, savedDownloads: new Map(),
+      prepareSession: async () => {}, startDownloadTest() {}, savedDownloads: new Map(),
       resumeSaved: (saved, rows, retired) => resumed.push([rows.map(q => q.id), retired]),
       fullBank: () => true, questions: async () => Object.assign([{ id: "a" }], partial && { partial }),
       clearSavedPractice: state => cleared.push(state), home() {}, notify: message => notices.push(message),
@@ -451,7 +451,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v46");
+    const shell = sw.store("opofuente-estudio-shell-v47");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -535,7 +535,7 @@ async function resumePage(material) {
   const { realign } = await import("../app/estudio-recorrido.mjs");
   const out = { notices: [], cleared: [] };
   const api = run(block, {
-    realign, renderSession: () => {}, startClock() {}, notify: message => out.notices.push(message),
+    prepareSession: async () => {}, realign, renderSession: () => {}, startClock() {}, notify: message => out.notices.push(message),
     clearSavedPractice: state => out.cleared.push(state), json: async () => material,
     packSourceRows: data => data.rows, loadSession() {}, packPractice() {}, studySample() {}, packRows() {},
   }, "let session, launchVersion = 0;\nreturn { resumeSaved, startDownloadTest, session: () => session };");
@@ -867,7 +867,7 @@ test("Continuar un supuesto desde Inicio: el reloj no llega vencido a la sesión
   let session;
   const rows = [{ id: "a" }];
   await run(block, {
-    realign: () => ({}), renderSession() {}, startClock() {}, notify() {}, clearSavedPractice() {},
+    prepareSession: async () => {}, realign: () => ({}), renderSession() {}, startClock() {}, notify() {}, clearSavedPractice() {},
     json: async () => ({ rows }), packSourceRows: data => data.rows, packPractice() {}, caseMinutes: () => 10,
     resumeClock: async () => ({ timed: true, deadline: 42 }), read: value => { session = value; },
   }, `let session, launchVersion = 0;
@@ -976,7 +976,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v46");
+  const shell = sw.store("opofuente-estudio-shell-v47");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1010,7 +1010,7 @@ async function packPage(rows, cards = new Map()) {
   const { realign } = await import("../app/estudio-recorrido.mjs");
   const out = { loaded: [], notices: [] };
   const api = run(filters + block + open, {
-    realign, renderSession() {}, startClock() {}, notify: message => out.notices.push(message), clearSavedPractice() {},
+    prepareSession: async () => {}, realign, renderSession() {}, startClock() {}, notify: message => out.notices.push(message), clearSavedPractice() {},
     json: async () => ({ rows }), packRows: data => data.rows, packSourceRows: data => data.rows, packPractice() {},
     studySample: (list, count) => list.slice(0, count), loadSession: async (mode, load) => out.loaded.push(await load()),
     cards, progress: { needsRetry: card => Boolean(card) },
@@ -1053,7 +1053,7 @@ async function recordPage(row, { banks, online = true } = {}) {
   const { examRecord } = await import("../app/estudio-recorrido.mjs");
   const out = { notices: [], asked: [], shown: null };
   const api = run(filters + block, {
-    examRecord, ensureLazy: async () => {}, fullBank: () => online, notify: message => out.notices.push(message),
+    examRecord, prepareSession: async () => {}, fullBank: () => online, notify: message => out.notices.push(message),
     questions: async blocks => {
       out.asked.push(blocks?.join() ?? "banco");
       return Object.assign((blocks ?? Object.keys(banks)).flatMap(id => banks[id] ?? []), !online && { partial: true });
@@ -1096,7 +1096,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v46");
+  const shell = sw.store("opofuente-estudio-shell-v47");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1218,12 +1218,13 @@ test("aviso de versión: solo en Inicio, nunca sobre una sesión", async () => {
 test("simulacro aleatorio: oposición activa preseleccionada, sin fuera de programa y aviso si no llega", async () => {
   const scopes = await pageBlock("function matchesStudyScope", "function studyTopicOptions");
   const setup = await pageBlock('  const form = get("exam-form");\n  const { block, program }', "  form.elements.origin.onchange");
-  const select = await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
+  const select = await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
   const q = (id, b, t, extra) => ({ id, b, t, proof: "oficial", exam: "e", examOrder: 1, ...extra });
   const bank = [q("tai", "b1", "b1-t01"), q("cyl", "cyl", "cyl-soporte-2026-t01"), q("gsi", "b1", "gsi-2026-t01"),
     q("fuera", "cyl", "cyl-soporte-2026-t01", { outsideProgram: true })];
   const directory = { blocks: [{ id: "b1", name: "B1" }, { id: "cyl", name: "CyL" }], studyIndex: bank.map(p => [p.b, p.t]),
-    exams: [{ id: "e", blocks: ["b1", "cyl"] }] };
+    exams: [{ id: "e", count: bank.length, blocks: ["b1", "cyl"] }] };
   for (const [scope, own, blocks] of [["tai", "tai", ["b1"]], ["cyl", "cyl", ["cyl"]], ["gsi", "gsi", ["b1"]]]) {
     const form = { elements: { block: { value: "", innerHTML: "" }, program: { value: "" } } };
     const loadExamRows = run(scopes + setup + select, {
@@ -1273,7 +1274,8 @@ test("supuesto: cambiar de sección mientras carga gana siempre, sea cual sea la
 async function examPage({ saved = [], choice = true, online = false, broken = false }) {
   const loader = await pageBlock("// Con conexión, con la biblioteca completa", "function shuffle");
   const scopes = await pageBlock("function matchesStudyScope", "function studyTopicOptions");
-  const select = await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
+  const select = await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
   const q = (id, b, t) => ({ id, b, t, c: 0, proof: "oficial", exam: "pa", examOrder: 1 });
   const bank = { b1: [q("uno", "b1", "b1-t01")], b2: [q("dos", "b2", "b2-t01")], cyl: [q("tres", "cyl", "cyl-soporte-2026-t01")] };
   const packs = saved.map(id => id === "tema" ? { id: "tema-b1-t01", kind: "tema", file: "tema" } :
@@ -1283,7 +1285,7 @@ async function examPage({ saved = [], choice = true, online = false, broken = fa
     studyOnline: () => online, nativeLibrary: {}, savedDownloads: new Map(packs.map(pack => [pack.id, pack])),
     directory: { blocks: [{ id: "b1", name: "Bloque 1 · Uno", file: "b1" }, { id: "b2", name: "Bloque 2 · Dos", file: "b2" },
       { id: "cyl", name: "Castilla y León", file: "cyl" }], studyIndex: Object.values(bank).flat().map(p => [p.b, p.t]),
-      exams: [{ id: "pa", blocks: ["b1", "b2", "cyl"] }] },
+      exams: [{ id: "pa", count: 3, blocks: ["b1", "b2", "cyl"] }] },
     json: async file => {
       if (broken && bank[file]) throw Error("caída");
       return file === "tema" ? { rows: bank.b1 } : bank[file.replace("copia-", "")];
@@ -1349,7 +1351,7 @@ test("tanda a medias: empezar otra pregunta antes; cancelar no toca nada", async
       pausedExam: undefined, activeView: "study", pages: { study() {} }, showResult() {},
       savedPractice: () => ({ id: "x", title: "Larga", index: 3, answers }),
       askConfirm: async () => { out.asked++; return choice; }, continuePractice: () => { out.resumed++; },
-      setMain() {}, ensureLazy: async () => {}, notify() {},
+      setMain() {}, prepareSession: async () => {}, notify() {},
     }, "let launchVersion = 0;\nreturn loadSession;");
     await loadSession(mode, async () => { out.loaded++; return { rows: [] }; }, options);
     return [out.asked, out.loaded, out.resumed];
@@ -1384,4 +1386,121 @@ test("Mi progreso: pendientes y fallos según la oposición; los supuestos apart
     assert.equal(slots["progress-pending"].textContent, "1 de 1", scope);
     assert.match(slots["progress-case-mistakes"].textContent, /fuera del banco: 1$/);
   }
+});
+
+test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar a B", async () => {
+  const sw = await worker();
+  const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
+    downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
+  const third = index("c".repeat(16));
+  const shell = sw.store("opofuente-estudio-shell-v47");
+  await shell.put(BASE + "estudio.html", new Response("app"));
+  const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
+  self.clients.matchAll = async () => tabs;
+  const open = () => sw.request(BASE, "default", "navigate");
+  sw.net.manifest = index(A);
+  await sw.request(INDEX);
+  sw.net.manifest = index(B);
+  assert.deepEqual(await (await sw.request(INDEX)).json(), index(A));
+  sw.net.offline = true;
+  assert.deepEqual(await (await sw.request(INDEX)).json(), index(B));
+  for (const name of [...Object.values(index(A)), ...Object.values(index(B))]) {
+    assert.equal(await (await sw.request(dataUrl(name))).text(), "abc");
+  }
+  sw.net.offline = false;
+  sw.net.manifest = third;
+  await sw.request(INDEX);
+  await sw.request(INDEX); // Otra revalidación idéntica no desplaza B.
+  sw.net.offline = true;
+  await open();
+  assert.ok((await sw.request(dataUrl(index(A).pdfTopicsFile))).ok);
+  tabs.length = 0;
+  await open();
+  await assert.rejects(sw.request(dataUrl(index(A).pdfTopicsFile)), /sin red/);
+  for (const name of [...Object.values(index(B)), ...Object.values(third)]) assert.ok((await sw.request(dataUrl(name))).ok);
+});
+
+test("Continuar espera al PDF, al glosario y a la procedencia aunque falle otro catálogo", async () => {
+  const block = await pageBlock("const lazyPromises", "// Vistas que necesitan") +
+    await pageBlock("async function continuePractice", "const option = ") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody");
+  const directory = { examsFile: "e", pdfTopicsFile: "p", glossaryFile: "g", downloadsFile: "d" };
+  const q = { exam: "x", keyState: "cotejada_fuente" };
+  let release, shown;
+  const gate = new Promise(resolve => { release = resolve; });
+  const api = run(block, {
+    directory, q, glossaryLookup: terms => terms, fullBank: () => true,
+    json: async file => {
+      if (file === "d") throw Error("sin red");
+      await gate;
+      return file === "e" ? [{ id: "x", keyOrigin: "editorial" }] : [file];
+    },
+    notify: assert.fail, resumeSaved: () => { shown = api.state(); },
+  }, "let launchVersion = 0, definitions; return { continuePractice, state: () => [answerProof(q), directory.pdfTopics, definitions] };");
+  assert.equal(api.state()[0], "Respuesta orientativa");
+  const pending = api.continuePractice({ questions: [q] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(shown, undefined);
+  release();
+  await pending;
+  assert.deepEqual(shown, ["Respuesta orientativa", ["p"], ["g"]]);
+});
+
+test("Mi progreso usa el resumen inicial y cuenta cada control una vez", async () => {
+  const block = await pageBlock("    const temas = (directory.pdfTopics ?? directory.guidedSummary", "    const fallidas =");
+  const temas = [{ id: "x", program: "tai", guided: { sections: 2 } }];
+  const estudios = [{ id: "x", read: ["a", "b"], history: Array(2).fill({ kind: "checkpoint", section: "a" }) }];
+  for (const directory of [{ guidedSummary: temas }, { pdfTopics: temas }]) {
+    assert.deepEqual(run(block, { directory, estudios, programa: "tai" }, "return [leidos, controles];"), [2, 1]);
+  }
+});
+
+test("convocatoria orientativa: solo claves utilizables y aviso ante una copia incompleta", async () => {
+  const block = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
+  const exam = { id: "p", count: 2, keyOrigin: "propuesta", blocks: ["b"] };
+  const proposal = { exam: "p", c: 1, proof: "propuesta", keyState: "propuesta" };
+  const bank = [{ ...proposal, examOrder: 3 }, { ...proposal, keyState: "sin_verificar" },
+    { ...proposal, c: null }, { ...proposal, examOrder: 1 }, { ...proposal, exam: "otro" }];
+  const select = run(block, { directory: { exams: [exam] }, questions: async () => bank }, "return loadExamRows;");
+  const data = new Map([["origin", "p"]]);
+  assert.deepEqual((await select(data)).rows.map(q => q.examOrder), [1, 3]);
+  bank.shift();
+  await assert.rejects(select(data), /incompleto/);
+});
+
+test("el selector entrega el recuento publicado con la procedencia de cada clave", async t => {
+  const base = new URL("../publicacion/web/estudio-datos/", import.meta.url);
+  const load = async name => JSON.parse(await readFile(new URL(name, base), "utf8"));
+  const directory = await load("indice.json").catch(error => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!directory) return t.skip("Sin edición pública local");
+  directory.exams ??= await load(directory.examsFile);
+  const blocks = new Map(await Promise.all(directory.blocks.map(async b => [b.id, await load(b.file)])));
+  const block = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody") +
+    await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
+  const { loadExamRows, answerProof, paperTitle } = run(block, {
+    directory, questions: async ids => ids.flatMap(id => blocks.get(id)),
+  }, "return { loadExamRows, answerProof, paperTitle };");
+  let editorial = 0, proposals = 0;
+  for (const exam of directory.exams) {
+    const { rows } = await loadExamRows(new Map([["origin", exam.id]]));
+    assert.equal(rows.length, exam.count, exam.id);
+    assert.ok(rows.length && rows.every(q => q.exam === exam.id), exam.id);
+    if (exam.keyOrigin === "editorial" || exam.keyCounts?.propuesta) {
+      assert.match(paperTitle(exam), /Práctica orientativa/);
+      for (const q of rows) assert.equal(answerProof(q), "Respuesta orientativa", q.id);
+      if (exam.keyOrigin === "editorial") editorial += rows.length;
+      else proposals += rows.length;
+    }
+    for (const q of rows.filter(q => q.proof === "fuente" && q.keyState === "cotejada_fuente")) {
+      assert.doesNotMatch(answerProof(q), /oficial/, q.id);
+    }
+  }
+  t.diagnostic(`${directory.exams.length} convocatorias, ${editorial} editoriales y ${proposals} propuestas`);
 });

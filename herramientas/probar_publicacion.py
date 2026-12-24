@@ -4,6 +4,7 @@ import json, os, re, sys, glob, collections
 import pymupdf
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from publicar_estudio import exam_catalog
 from programas import PATRON_PROGRAMAS_PDF, ids_registrados, ids_tema
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -198,6 +199,11 @@ for bid, qs in rows.items():
 
 # 3. Exámenes de Castilla y León
 exams = {e["id"]: e for e in index["exams"]}
+available = {e["id"]: e for e in exam_catalog(index["exams"], rows)}
+for exam_id, exam in exams.items():
+    selected = available.get(exam_id)
+    if not selected or (exam["count"], exam["blocks"]) != (selected["count"], selected["blocks"]):
+        fail("exámenes", f"{exam_id}: recuento o bloques incompatibles con las preguntas disponibles")
 expected = {"oficial-cyl-soporte-2026-06-06": (80, "definitiva"),
             "web:TSI_ejer_1_libre_jcyl_2016": (51, "fuente"),
             "web:TSI_ejer_1_promo_jcyl_2016": (53, "fuente"),

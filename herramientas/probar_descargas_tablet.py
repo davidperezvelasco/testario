@@ -214,6 +214,10 @@ def run(browser, url, output):
     expect(page.locator("#resume-practice")).to_contain_text("pregunta 2", timeout=15000)
     page.locator("#resume-practice").click()
     expect(page.locator(".session-position")).to_have_text(f"2 / {theme_count}")
+    if not page.locator("#answer-pdf").is_visible():
+        page.locator("#question-more summary").click()
+    page.locator("#answer-pdf").click()
+    expect(page.locator("#question-pdf canvas").first).to_be_visible(timeout=20000)
     open_downloads(page)
     tab(page, "tema")
     page.locator("#show-saved").click()
@@ -866,6 +870,72 @@ def retry_catalog(browser, url):
         context.close()
 
 
+def catalog_update(browser, url):
+    """Dos pestañas con índice A pueden abrir Temas sin red aunque ya se sirva B."""
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto(url)
+    wait_ready(page)
+    page.wait_for_function("() => navigator.serviceWorker.controller")
+    open_downloads(page)
+    save(page, "tema-b3-t07", "tema", "aplicaciones web")
+    page.reload()
+    wait_ready(page)
+    path = "/estudio-datos/indice.json"
+    index = context.request.get(urljoin(url, path)).json()
+    name = "pdf-catalogo-" + "e" * 16 + ".json"
+    catalog = context.request.get(urljoin(url, "estudio-datos/" + index["pdfTopicsFile"])).body()
+    TestServer.replaced[path] = json.dumps({**index, "pdfTopicsFile": name}).encode()
+    TestServer.replaced["/estudio-datos/" + name] = catalog
+    try:
+        other = context.new_page()
+        with other.expect_response("**/estudio-datos/indice.json") as first:
+            other.goto(url)
+        assert first.value.json()["pdfTopicsFile"] == index["pdfTopicsFile"]
+        wait_ready(other)
+        other.wait_for_function("""async name => {
+          const saved = await caches.match("estudio-datos/indice.json");
+          return saved && (await saved.json()).pdfTopicsFile === name;
+        }""", arg=name)
+        context.set_offline(True)
+        for tab in (page, other):
+            open_view(tab, "guided")
+            tab.locator('[data-guided="open"][data-value="b3-t07"]').click()
+            expect(tab.locator('.route [data-guided="read"]').first).to_be_visible(timeout=20000)
+        with other.expect_response("**/estudio-datos/indice.json") as second:
+            other.reload()
+        assert second.value.json()["pdfTopicsFile"] == name
+        open_view(other, "guided")
+        expect(other.locator('[data-guided="open"]').first).to_be_visible(timeout=20000)
+    finally:
+        TestServer.replaced.clear()
+        context.close()
+
+
+def paper_selection(browser, url):
+    """Impresión y arranque usan las mismas preguntas y distinguen las propuestas."""
+    for exam, count, proposed in (("diputacion-huesca-tai-2026-ej1", 99, True),
+                                  ("web:TSI_ejer_1_promo_jcyl_2016", 53, False)):
+        page = browser.new_page()
+        try:
+            page.goto(url)
+            open_view(page, "exam")
+            origin = page.locator('#exam-form select[name="origin"]')
+            origin.select_option(exam)
+            if proposed:
+                expect(page.locator("#exam-note")).to_contain_text("Respuesta orientativa")
+            page.locator("#exam-printable").click()
+            expect(page.locator(".print-questions > li")).to_have_count(count)
+            if proposed:
+                expect(page.locator("main h1")).to_contain_text("Práctica orientativa")
+            page.locator("#print-back").click()
+            origin.select_option(exam)
+            page.get_by_role("button", name="Iniciar simulacro").click()
+            expect(page.locator(".session-position")).to_contain_text(f"1 / {count}")
+        finally:
+            page.close()
+
+
 def version_update(browser, url):
     """Publicar otra versión no rompe la página abierta: entra al pulsar «Actualizar»."""
     context = browser.new_context(viewport={"width": 1100, "height": 680})
@@ -1048,6 +1118,8 @@ def main():
             blank_questions(browser, local)
             written_practice(browser, local)
             retry_catalog(browser, local)
+            catalog_update(browser, local)
+            paper_selection(browser, local)
             version_update(browser, local)
             repository_case(browser, local)
             guided_study(browser, local, args.capturas)
