@@ -299,21 +299,32 @@ function blocksForTopics(topicIds) {
 // banco entero; si no, solo lo que cubren las descargas.
 const fullBank = () => Boolean(studyOnline() || nativeLibrary.complete || !savedDownloads.size);
 
-// Si el banco completo no llega, se devuelve lo que cubran las descargas con
-// rows.partial: que falte ahí una pregunta no significa que se haya retirado.
+// Bloques pedidos que no están descargados enteros.
+const missingBlocks = wanted => wanted.filter(id => !savedDownloads.has(`bloque-${id}`));
+function partialRows(rows, wanted) {
+  rows.partial = true;
+  rows.missingBlocks = missingBlocks(wanted);
+  return rows;
+}
+
+// Si el banco completo no llega (o no hay conexión y faltan bloques enteros), se
+// devuelve lo que cubran las descargas con rows.partial: que falte ahí una
+// pregunta no significa que se haya retirado.
 async function questions(blocks = undefined, topicIds = undefined) {
   const wanted = blocks ?? (topicIds?.length ? blocksForTopics(new Set(topicIds)) : undefined) ??
     directory.blocks.map(b => b.id);
-  if (!fullBank()) return downloadedQuestions(wanted, topicIds);
+  if (!fullBank()) {
+    const rows = await downloadedQuestions(wanted, topicIds);
+    return missingBlocks(wanted).length ? partialRows(rows, wanted) : rows;
+  }
   try {
     return (await Promise.all(directory.blocks.filter(b => wanted.includes(b.id)).map(b => json(b.file)))).flat();
   } catch (error) {
     // navigator.onLine sigue en true en una wifi sin salida.
     const rows = await downloadedQuestions(wanted, topicIds).catch(() => []);
     if (!rows.length) throw error;
-    rows.partial = true;
     notify("No se pudo cargar el banco completo: solo se usan las preguntas de tus descargas.");
-    return rows;
+    return partialRows(rows, wanted);
   }
 }
 
@@ -528,6 +539,9 @@ function savedPractice() {
   return null;
 }
 
+// Con alguna respuesta, perder la tanda cuesta trabajo.
+const practiceStarted = state => Boolean(state?.completed) || Object.keys(state?.answers ?? {}).length > 0;
+
 function savePractice(state) {
   if ((!state.packId && !state.caseId && state.mode !== "study") || state.correctionReplay || state.packRetry) return;
   try {
@@ -550,6 +564,9 @@ function savePractice(state) {
       localStorage.setItem(packPracticeKey, JSON.stringify(packStates));
       return;
     }
+    // La tanda a medias no se sustituye hasta que la nueva tenga una respuesta.
+    const previous = savedPractice();
+    if (previous && previous.id !== state.id && practiceStarted(previous) && !practiceStarted(state)) return;
     saved.questionIds = questions.map(q => q.id);
     localStorage.setItem(practiceKey, JSON.stringify({ state: saved }));
   } catch { /* El progreso de respuestas se guarda por separado. */ }
@@ -688,33 +705,35 @@ async function home() {
   if (pausedExam && get("resume-exam")) get("resume-exam").onclick = resumeExam;
   if (guidedPrimary && pasoTema) get("resume-guided").onclick = () => abrirGuiado(paso.temaId, true);
   if (get("home-index")) get("home-index").onclick = () => abrirGuiado(paso.temaId, false);
-  if (saved && get("resume-practice")) get("resume-practice").onclick = async () => {
-    if (saved.packId) return startDownloadTest(savedDownloads.get(saved.packId), saved.packShort, saved);
-    const stamp = ++launchVersion;
-    try {
-      let complete = fullBank();
-      const load = async blocks => {
-        const rows = await questions(blocks);
-        complete &&= !rows.partial;
-        return new Map(rows.map(q => [q.id, q]));
-      };
-      let byId = saved.questionIds && await load(saved.blocks?.length ? saved.blocks : undefined);
-      // Una pregunta que ya no está en sus bloques guardados puede haberse
-      // movido: antes de darla por retirada se mira en todo el banco.
-      if (byId && complete && saved.questionIds.some(id => !byId.has(id))) byId = await load();
-      complete &&= fullBank();
-      if (stamp !== launchVersion) return;
-      const rows = byId ? saved.questionIds.map(id => byId.get(id)) : saved.questions;
-      const kept = rows.filter(Boolean);
-      if (kept.length < rows.length && !complete) return notify("Sin conexión faltan preguntas de esta tanda. Queda guardada: continúa cuando vuelvas a tener red.");
-      if (!kept.length) {
-        clearSavedPractice(saved);
-        home();
-        return notify("El banco se ha actualizado. Empieza otra tanda para continuar desde tu progreso.");
-      }
-      resumeSaved(saved, kept, rows.length - kept.length);
-    } catch (error) { if (stamp === launchVersion) notify(error.message); }
-  };
+  if (saved && get("resume-practice")) get("resume-practice").onclick = () => continuePractice(saved);
+}
+
+async function continuePractice(saved) {
+  if (saved.packId) return startDownloadTest(savedDownloads.get(saved.packId), saved.packShort, saved);
+  const stamp = ++launchVersion;
+  try {
+    let complete = fullBank();
+    const load = async blocks => {
+      const rows = await questions(blocks);
+      complete &&= !rows.partial;
+      return new Map(rows.map(q => [q.id, q]));
+    };
+    let byId = saved.questionIds && await load(saved.blocks?.length ? saved.blocks : undefined);
+    // Una pregunta que ya no está en sus bloques guardados puede haberse
+    // movido: antes de darla por retirada se mira en todo el banco.
+    if (byId && complete && saved.questionIds.some(id => !byId.has(id))) byId = await load();
+    complete &&= fullBank();
+    if (stamp !== launchVersion) return;
+    const rows = byId ? saved.questionIds.map(id => byId.get(id)) : saved.questions;
+    const kept = rows.filter(Boolean);
+    if (kept.length < rows.length && !complete) return notify("Sin conexión faltan preguntas de esta tanda. Queda guardada: continúa cuando vuelvas a tener red.");
+    if (!kept.length) {
+      clearSavedPractice(saved);
+      home();
+      return notify("El banco se ha actualizado. Empieza otra tanda para continuar desde tu progreso.");
+    }
+    resumeSaved(saved, kept, rows.length - kept.length);
+  } catch (error) { if (stamp === launchVersion) notify(error.message); }
 }
 
 const option = (value, text) => `<option value="${esc(value)}">${esc(text)}</option>`;
@@ -873,6 +892,7 @@ async function startPaperStudy(exam) {
   return loadSession("study", async () => {
     const bank = await questions(exam.blocks);
     return { title: exam.title, partial: bank.partial,
+      notice: bank.partial ? "Solo con tus descargas: pueden faltar preguntas de este examen." : "",
       rows: bank.filter(q => q.exam === exam.id && usableForStudy(q)).sort((a, b) => a.examOrder - b.examOrder) };
   });
 }
@@ -888,6 +908,13 @@ function matchesStudyScope(block, topic, scope) {
   if (scope === "gsi") return /^(?:gsi-2026-|g[1-4]-)/.test(topic ?? "");
   if (scope === "technical") return block === "c1" && /^b[2-4]-/.test(topic ?? "");
   return true;
+}
+
+// Bloques del banco con preguntas de un ámbito; sin correspondencia, todos.
+function scopeBlocks(scope) {
+  const found = scope ? [...new Set((directory.studyIndex ?? [])
+    .filter(([block, topic]) => matchesStudyScope(block, topic, scope)).map(([block]) => block))] : [];
+  return found.length ? found : undefined;
 }
 
 function studyTopicOptions(available) {
@@ -1278,9 +1305,13 @@ function examSetup() {
     const block = data.get("block");
     const scope = data.get("program");
     const editorial = new Set((directory.exams ?? []).filter(exam => exam.keyOrigin === "editorial").map(exam => exam.id));
-    const bank = await questions(origin?.blocks ?? (block ? [block] : undefined));
-    // Un simulacro recortado por un fallo de red pasaría por completo.
-    if (bank.partial) throw Error("No se pudo cargar el banco completo para el simulacro. Comprueba la conexión.");
+    const bank = await questions(origin?.blocks ?? (block ? [block] : scopeBlocks(scope)));
+    const missing = (bank.missingBlocks ?? [])
+      .map(id => directory.blocks.find(b => b.id === id)?.name.split(" · ")[0] ?? id).join(", ");
+    // Un examen recortado pasaría por completo: el oficial no empieza.
+    if (bank.partial && (origin || !missing)) throw Error(missing ?
+      `No se puede abrir el examen completo. Conéctate o descarga: ${missing}.` :
+      "No se pudo cargar el banco completo para el simulacro. Comprueba la conexión.");
     const rows = bank.filter(p => {
       if (!origin) return p.proof === "oficial" && !editorial.has(p.exam) && !p.outsideProgram &&
         (!scope || matchesStudyScope(p.b, p.t, scope));
@@ -1289,7 +1320,10 @@ function examSetup() {
     });
     if (origin) return { origin, rows: rows.sort((a, b) => a.examOrder - b.examOrder) };
     const wanted = Number(data.get("count")), sample = studySample(rows, wanted);
-    return { origin, rows: sample, notice: sample.length && sample.length < wanted ?
+    if (bank.partial && sample.length && !await askConfirm({ title: "Solo con tus descargas",
+      message: `Sin descargar: ${missing}. El simulacro saldrá solo con las preguntas que tienes guardadas.`,
+      confirmLabel: "Usar mis descargas", cancelLabel: "Cancelar" })) return { origin, rows: [], cancelled: true };
+    return { origin, rows: sample, partial: bank.partial, notice: sample.length && sample.length < wanted ?
       `Solo hay ${number.format(sample.length)} preguntas con clave oficial para esta selección.` : "" };
   };
   if (get("exam-resume")) get("exam-resume").onclick = resumeExam;
@@ -1300,8 +1334,9 @@ function examSetup() {
   };
   if (get("exam-printable")) get("exam-printable").onclick = async () => {
     try {
-      const { origin, rows, notice } = await loadExamRows(new FormData(form));
-      printableView(rows, origin ? origin.title : "Simulacro", () => examSetup());
+      const { origin, rows, notice, partial, cancelled } = await loadExamRows(new FormData(form));
+      if (cancelled) return;
+      printableView(rows, origin ? origin.title : partial ? "Simulacro · solo descargas" : "Simulacro", () => examSetup());
       if (notice) notify(notice);
     } catch (error) { notify(error.message); }
   };
@@ -1309,9 +1344,9 @@ function examSetup() {
     e.preventDefault();
     const data = new FormData(form);
     loadSession("exam", async () => {
-      const { origin, rows, notice } = await loadExamRows(data);
+      const { origin, rows, notice, partial, cancelled } = await loadExamRows(data);
       return {
-        title: origin ? origin.title : "Simulacro", rows, notice,
+        title: origin ? origin.title : partial ? "Simulacro · solo descargas" : "Simulacro", rows, notice, partial, cancelled,
         denom: Number(data.get("denom")), duration: Number(data.get("minutes")),
       };
     });
@@ -2671,9 +2706,8 @@ async function progressView() {
       total + Math.min(row.read?.length ?? 0, porId.get(row.id).guided?.sections ?? 0), 0);
     const controles = filas.reduce((total, row) =>
       total + new Set((row.history ?? []).filter(h => h.kind === "checkpoint").map(h => h.section)).size, 0);
-    const bloques = new Set(temas.map(t => t.id.split("-")[0]));
-    const fallos = all.filter(c => progress.needsRetry(c) && (!bloques.size || bloques.has(c.block))).length;
-    const hasDetail = attempts > 0 || assisted > 0 || resolved > 0 || rows.length > 0 || leidos > 0 || controles > 0 || fallos > 0;
+    const fallidas = all.filter(progress.needsRetry);
+    const hasDetail = attempts > 0 || assisted > 0 || resolved > 0 || rows.length > 0 || leidos > 0 || controles > 0 || fallidas.length > 0;
     // U8 (deepseek 1): los pendientes del banco se calculan tras pintar, sin
     // bloquear la vista con los 30,9 MB. La casilla se rellena al llegar.
     const etiquetaPendientes = studyOnline() || nativeLibrary.complete ? "Pendientes del banco" : "Pendientes en las descargas";
@@ -2695,7 +2729,9 @@ async function progressView() {
         <label class="field">Oposición activa<select id="progress-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>
         <h2>${esc(programaLabel)}</h2>
         ${metrics([["Apartados leídos", number.format(leidos)],
-          ["Controles completados", number.format(controles)], ["Fallos por revisar", number.format(fallos)]])}
+          ["Controles completados", number.format(controles)],
+          ["Fallos por revisar", `<span id="progress-mistakes" aria-live="polite">${fallidas.length ? "…" : "0"}</span>`]])}
+        <p class="sub" id="progress-case-mistakes" hidden></p>
       </section>
       ${weekPanel(dias)}${detalle}
       <section class="panel">
@@ -2714,24 +2750,9 @@ async function progressView() {
       selectorPrograma.value = programa;
       selectorPrograma.onchange = () => { setProgram(selectorPrograma.value); progressView(); };
     }
-    // Pendientes acotados al programa visible (las métricas de arriba ya lo
-    // son); si un tema del programa no cae en un bloque claro, banco entero.
-    const programPrefixes = temas.flatMap(t => [t.id.split("-")[0], t.studyTopic?.split("-")[0]]);
-    const programBlocks = [...new Set(programPrefixes.filter(block =>
-      directory.blocks.some(entry => entry.id === block)))];
-    const programComplete = temas.every(t => [t.id.split("-")[0], t.studyTopic?.split("-")[0]]
-      .some(block => directory.blocks.some(entry => entry.id === block)));
-    if (hasDetail) questions(programBlocks.length && programComplete ? programBlocks : undefined).then(bank => {
-      if (activeView !== "progress") return;
-      const eligible = bank?.filter(inStudyBank) ?? [];
-      const pending = new Set(pendingQuestions(eligible, bank, cards).map(questionKey)).size;
-      const distinct = new Set(eligible.map(questionKey)).size;
-      const slot = get("progress-pending");
-      if (slot) slot.textContent = `${number.format(pending)} de ${number.format(distinct)}${bank.partial ? " en las descargas" : ""}`;
-    }).catch(() => {
-      const slot = get("progress-pending");
-      if (slot) slot.textContent = "sin conexión";
-    });
+    // Pendientes y fallos del programa visible: solo se cargan sus bloques y
+    // cada pregunta cuenta según su tema.
+    if (hasDetail) countProgramProgress(programScope(programa), fallidas);
     const exportarCopia = async () => {
       try {
         const data = await progress.exportProgress();
@@ -2789,6 +2810,40 @@ async function progressView() {
       finally { e.target.value = ""; }
     };
   } catch (error) { notify(error.message); }
+}
+
+async function countProgramProgress(scope, failed) {
+  // Los huecos de esta pintura: si se repinta, la respuesta tardía no los toca.
+  const pendingSlot = get("progress-pending"), missSlot = get("progress-mistakes"), caseSlot = get("progress-case-mistakes");
+  try {
+    const blocks = scopeBlocks(scope);
+    const bank = await questions(blocks);
+    if (activeView !== "progress") return;
+    const own = bank.filter(p => matchesStudyScope(p.b, p.t, scope));
+    const eligible = own.filter(inStudyBank);
+    const pending = new Set(pendingQuestions(eligible, bank, cards).map(questionKey)).size;
+    const distinct = new Set(eligible.map(questionKey)).size;
+    // Sin conexión, la etiqueta de pendientes ya dice «en las descargas».
+    const suffix = bank.partial ? " en las descargas" : "";
+    if (pendingSlot) pendingSlot.textContent = `${number.format(pending)} de ${number.format(distinct)}${
+      studyOnline() || nativeLibrary.complete ? suffix : ""}`;
+    const ownIds = new Set(own.map(q => q.id));
+    if (missSlot) missSlot.textContent = `${number.format(failed.filter(c => ownIds.has(c.id)).length)}${suffix}`;
+    // Los fallos de supuestos que no están en el banco van aparte.
+    const inBank = new Set(bank.map(q => q.id));
+    const loaded = new Set(blocks ?? directory.blocks.map(b => b.id)).add("casos");
+    const outside = failed.filter(c => !inBank.has(c.id) && loaded.has(c.block));
+    if (!outside.length) return;
+    const cases = await json(directory.caseFile).then(rows => rows.flatMap(c => c.questions), downloadedCaseQuestions);
+    const caseIds = new Set(cases.map(q => q.id));
+    const count = outside.filter(c => caseIds.has(c.id)).length;
+    if (count && caseSlot) {
+      caseSlot.textContent = `Fallos de supuestos, fuera del banco: ${number.format(count)}`;
+      caseSlot.hidden = false;
+    }
+  } catch {
+    for (const slot of [pendingSlot, missSlot]) if (slot?.textContent === "…") slot.textContent = "sin conexión";
+  }
 }
 
 // Corrección de un simulacro ya entregado. Solo lee: la nota guardada manda.
@@ -2949,11 +3004,21 @@ async function resumeExam() {
   if (session?.mode === "exam") startClock();
 }
 
-async function loadSession(mode, load) {
+// ownStore: la sesión nueva no escribe en la tanda guardada (descargas, repetir falladas).
+async function loadSession(mode, load, { ownStore = false } = {}) {
   if (mode === "exam" && pausedExam) {
     go("home");
     notify("Continúa el simulacro guardado desde Inicio.");
     return;
+  }
+  const previous = mode === "study" && !ownStore ? savedPractice() : null;
+  if (practiceStarted(previous)) {
+    const version = launchVersion;
+    const choice = await askConfirm({ title: "Tienes una tanda a medias",
+      message: `«${previous.title}», pregunta ${previous.index + 1}. Si empiezas otra, la sustituirá cuando respondas su primera pregunta.`,
+      confirmLabel: "Continuar la anterior", cancelLabel: "Empezar otra", dismissLabel: "Cancelar" });
+    if (version !== launchVersion || choice === null) return;
+    if (choice) return continuePractice(previous);
   }
   const stamp = ++launchVersion;
   const view = activeView;
@@ -2965,6 +3030,7 @@ async function loadSession(mode, load) {
     try { await ensureLazy(["glossary", "exams", "downloads", "pdfTopics"]); } catch { /* Offline sin copia: la sesión sigue sin glosario. */ }
     const data = await load();
     if (launchVersion !== stamp) return;
+    if (data.cancelled) return restore();
     if (!data.rows.length) {
       restore();
       notify(data.notice ? data.notice : data.partial ? "Tus descargas no tienen preguntas para esta selección. Comprueba la conexión." :
@@ -3227,7 +3293,7 @@ function bindMarkers(q) {
   if (get("report")) get("report").onclick = e => toggle("errata", e.currentTarget, "Errata");
 }
 
-function askConfirm({ title, message, confirmLabel = "Aceptar", cancelLabel = "Cancelar" }) {
+function askConfirm({ title, message, confirmLabel = "Aceptar", cancelLabel = "Cancelar", dismissLabel }) {
   return new Promise(resolve => {
     const dialog = document.createElement("dialog");
     dialog.className = "topic-practice-dialog";
@@ -3236,11 +3302,12 @@ function askConfirm({ title, message, confirmLabel = "Aceptar", cancelLabel = "C
     dialog.innerHTML = `<form method="dialog"><h2 id="confirm-title">${esc(title)}</h2>
       <p id="confirm-message">${esc(message)}</p>
       <div class="actions"><button class="button primary" value="confirm">${esc(confirmLabel)}</button>
-      <button class="button quiet" value="cancel" autofocus>${esc(cancelLabel)}</button></div></form>`;
+      <button class="button quiet" value="cancel" autofocus>${esc(cancelLabel)}</button>${
+        dismissLabel ? `<button class="button quiet" value="dismiss">${esc(dismissLabel)}</button>` : ""}</div></form>`;
     document.body.append(dialog);
     let dismissed = false;
     dialog.addEventListener("close", () => {
-      // true: confirmar; false: botón de cancelar; null: Escape o fuera.
+      // true: confirmar; false: botón de cancelar; null: descartar, Escape o fuera.
       const choice = dialog.returnValue === "confirm" ? true
         : dialog.returnValue === "cancel" && !dismissed ? false : null;
       dialog.remove();
@@ -3814,7 +3881,7 @@ function showResult() {
   if (get("first-blank")) get("first-blank").onclick = () => resultQuestion(blanks[0]);
   if (get("retry-result")) get("retry-result").onclick = () => {
     const { context, guide, compact } = result;
-    loadSession("study", async () => ({ title: "Volver a intentar las falladas", rows: missed, context, guide, compact, correctionReplay: true }));
+    loadSession("study", async () => ({ title: "Volver a intentar las falladas", rows: missed, context, guide, compact, correctionReplay: true }), { ownStore: true });
   };
 }
 
@@ -4020,7 +4087,7 @@ async function startDownloadTest(pack, short = false, previous = packPractice(pa
     const rows = packTestRows(pack, packRows(data));
     return { title: pack.title, pack, material: data, short,
       rows: historicLast(pack, short ? studySample(rows, 15, true) : rows) };
-  });
+  }, { ownStore: true });
   const stamp = ++launchVersion;
   try {
     const material = await json(pack.file);
@@ -4060,7 +4127,7 @@ async function openDownload(pack, action) {
     return loadSession(material.case ? "cases" : "study", async () => ({
       title: `Falladas · ${pack.title}`, rows, pack, material, retry: true,
       context: material.case?.context, guide: material.case?.guide,
-    }));
+    }), { ownStore: true });
   }
   if (action === "open" && pack.kind === "caso") {
     activeView = "cases";

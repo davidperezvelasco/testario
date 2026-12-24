@@ -126,8 +126,8 @@ test("U8 banco perezoso (deepseek 1): Tests no carga al abrir, solo al usar", as
   assert.match(mjs, /if \(personal\.cargando \|\| personal\.ready\) return;/);
   // Mi progreso: pinta primero y rellena los pendientes después.
   assert.match(mjs, /<dd id="progress-pending" aria-live="polite">…<\/dd>/);
-  assert.match(mjs, /if \(hasDetail\) questions\(programBlocks\.length && programComplete \? programBlocks : undefined\)\.then\(bank => \{/);
-  assert.match(mjs, /const slot = get\("progress-pending"\);/);
+  assert.match(mjs, /if \(hasDetail\) countProgramProgress\(programScope\(programa\), fallidas\);/);
+  assert.match(mjs, /const pendingSlot = get\("progress-pending"\)/);
   // Arranque: el catálogo sale del SW (revalidado en fondo), sin no-cache.
   assert.match(mjs, /directory = await json\("indice\.json"\);/);
 });

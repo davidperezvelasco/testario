@@ -150,7 +150,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v44/);
+  assert.match(sw, /opofuente-estudio-shell-v45/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];
@@ -348,7 +348,7 @@ test("U6-G1 fallada única (needsRetry) y regex de negativos en plural", async (
   const mjs = await read("estudio.mjs");
   assert.doesNotMatch(mjs, /c\.last === false/);
   assert.match(mjs, /const wrong = all\.filter\(progress\.needsRetry\)/);
-  assert.match(mjs, /progress\.needsRetry\(c\) && \(!bloques\.size/);
+  assert.match(mjs, /const fallidas = all\.filter\(progress\.needsRetry\)/);
   assert.ok((mjs.match(/progress\.needsRetry/g) ?? []).length >= 4);
   const literal = mjs.match(/const questionPrompt[^;]+/)?.[0].match(/\/(?:\\.|[^/])+\/[a-z]*/)?.[0];
   assert.ok(literal, "regex de questionPrompt localizable");
@@ -396,7 +396,7 @@ test("U6-H contraste P1/P2: primario sin acotar, enlace en feature, Marcar cerra
   assert.match(mjs, /id="doubt" aria-label="Marcar como duda"/);
   assert.match(mjs, /id="report" aria-label="Marcar como errata"/);
   // P2 Detalle: sin datos de ningún tipo no se pinta; con datos, abierto.
-  assert.match(mjs, /const hasDetail = attempts > 0 \|\| assisted > 0 \|\| resolved > 0 \|\| rows\.length > 0 \|\| leidos > 0 \|\| controles > 0 \|\| fallos > 0;/);
+  assert.match(mjs, /const hasDetail = attempts > 0 \|\| assisted > 0 \|\| resolved > 0 \|\| rows\.length > 0 \|\| leidos > 0 \|\| controles > 0 \|\| fallidas\.length > 0;/);
   assert.match(mjs, /<details class="panel" open>\s*<summary>Detalle<\/summary>/);
 });
 

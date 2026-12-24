@@ -769,6 +769,8 @@ def guided_study(browser, url, output):
     page.locator('.pdf-topic:has([data-practice="b3-t03"]) details.topic-more summary').click()
     page.locator('[data-practice="b3-t03"]').click()
     page.get_by_role("button", name="15 nuevas", exact=True).click()
+    expect(page.get_by_role("heading", name="Tienes una tanda a medias")).to_be_visible()
+    page.get_by_role("button", name="Empezar otra").click()
     expect(page.locator(".question-title")).not_to_have_text(stem)
     open_view(page, "study")
     page.locator("details.study-more summary").click()
