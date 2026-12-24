@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v41";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v42";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -40,8 +40,7 @@ self.addEventListener("install", event => {
       try {
         if ((await records()).some(pack => pack.withPdfs)) await savePdfLibrary();
       } catch { /* Se guardará al abrir un PDF o al volver a descargar. */ }
-    })
-    .then(() => self.skipWaiting()));
+    }));
 });
 
 const CURRENT_CACHES = [SHELL_CACHE, RUNTIME_CACHE, CONTENT_CACHE, RECORD_CACHE];
@@ -376,6 +375,9 @@ let queue = Promise.resolve();
 const saving = new Map(); // id → descargas pedidas y sin terminar
 self.addEventListener("message", event => {
   const { type, id, withPdfs } = event.data ?? {};
+  // Una versión nueva no entra sola: la página abierta sigue con su armazón
+  // hasta que pide actualizar (o se cierran todas las pestañas).
+  if (type === "skip-waiting") return event.waitUntil(self.skipWaiting());
   const reply = event.ports[0];
   if (!reply || !["packs-list", "packs-save", "packs-delete"].includes(type)) return;
   if (id !== undefined && !/^[a-z0-9-]{1,140}$/.test(id)) return;
