@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v41");
+  const shell = sw.store("opofuente-estudio-shell-v42");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -450,7 +450,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v41");
+    const shell = sw.store("opofuente-estudio-shell-v42");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -903,7 +903,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v41");
+  const shell = sw.store("opofuente-estudio-shell-v42");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1016,4 +1016,127 @@ test("corrección guardada: entera, con una retirada, con cobertura parcial y si
   assert.equal(none.shown, null);
   assert.match(none.notices.at(-1), /Sigue guardado/);
   assert.deepEqual(row, copy);
+});
+
+test("versión nueva: instalar no desplaza a la activa; entra cuando la página lo pide", async () => {
+  const sw = await worker();
+  let skipped = 0;
+  globalThis.self.skipWaiting = async () => { skipped++; };
+  sw.store("opofuente-estudio-shell-v41").data.set("viejo", new Response("x"));
+  const shell = sw.store("opofuente-estudio-shell-v42");
+  shell.add = async request => shell.put(request, await fetch(request));
+  shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
+  let done;
+  sw.handlers.install({ waitUntil: promise => { done = promise; } });
+  await done;
+  assert.equal(skipped, 0);
+  assert.ok((await caches.keys()).includes("opofuente-estudio-shell-v41"), "la caché anterior sigue");
+  sw.handlers.message({ data: { type: "skip-waiting" }, ports: [], waitUntil: promise => { done = promise; } });
+  await done;
+  assert.equal(skipped, 1);
+});
+
+test("Actualizar: avisa de la versión en espera y solo recarga al tomar el control", async t => {
+  const { watchUpdate, applyUpdate } = await import("../app/estudio-descargas.mjs?actualizar");
+  const events = {}, messages = [];
+  const service = { waiting: null, installing: null, addEventListener: (type, fn) => { events[type] = fn; } };
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  t.after(() => Object.defineProperty(globalThis, "navigator", original));
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: { serviceWorker: {
+    register: async () => service, ready: Promise.resolve(service),
+    addEventListener: (type, fn) => { events[type] = fn; },
+  } } });
+  let offers = 0, reloads = 0;
+  await watchUpdate(() => offers++);
+  assert.equal(offers, 0);
+  let state;
+  service.installing = { addEventListener: (type, fn) => { state = fn; } };
+  events.updatefound();
+  service.waiting = { postMessage: message => messages.push(message) };
+  state();
+  assert.equal(offers, 1);
+  await applyUpdate(() => reloads++);
+  assert.deepEqual([messages, reloads], [[{ type: "skip-waiting" }], 0]);
+  events.controllerchange();
+  assert.equal(reloads, 1);
+  service.waiting = null;
+  await applyUpdate(() => reloads++);
+  assert.equal(reloads, 2, "activada desde otra pestaña: solo recarga");
+});
+
+// beforeEnd() y move() viven en la página.
+async function movePage({ answers, index, mode = "study", total = 4, choice = false, caseId }) {
+  const block = await pageBlock("// Fin de una tanda con preguntas en blanco", "async function finishSession");
+  const out = { asked: [], finished: 0, rated: 0 };
+  const session = { mode, caseId, index, answers, ratings: {}, questions: Array.from({ length: total }, (_, i) => ({ c: 0, id: `q${i}` })) };
+  const move = run(block, {
+    session, renderSession() {}, clearQuestionPdf() {}, notify() {}, window: { scrollTo() {} },
+    rate: async () => { out.rated++; return true; }, progress: { Rating: {} },
+    finishSession: () => { out.finished++; },
+    askConfirm: async options => { out.asked.push(options); return choice; },
+  }, "let busy = false;\nreturn move;");
+  const skip = () => move(session.index + 1, { skipAnswered: true, skipping: true });
+  const next = () => move(session.index + 1, { skipAnswered: true });
+  return { ...out, out, session, skip, next };
+}
+
+test("Saltar en la última va a la primera en blanco; solo con la actual, pregunta", async () => {
+  for (const caseId of [undefined, "c"]) {
+    const page = await movePage({ answers: { 0: 1 }, index: 3, caseId });
+    await page.skip();
+    assert.deepEqual([page.session.index, page.out.finished, page.out.asked.length], [1, 0, 0]);
+  }
+  for (const choice of [false, null]) {
+    const alone = await movePage({ answers: { 0: 1, 1: 1, 2: 1 }, index: 3, choice });
+    await alone.skip();
+    assert.deepEqual([alone.session.index, alone.out.finished], [3, 0]);
+    assert.match(alone.out.asked[0].title, /Queda 1 sin responder/);
+  }
+});
+
+test("Terminar con preguntas en blanco pide confirmación y con todo respondido no", async () => {
+  const run = async (choice, mode) => {
+    const page = await movePage({ answers: { 3: 1 }, index: 3, choice, mode });
+    await page.next();
+    return [page.session.index, page.out.finished, page.out.rated, page.out.asked[0].title];
+  };
+  const title = "Quedan 3 sin responder";
+  assert.deepEqual(await run(false), [0, 0, 0, title], "volver a la primera");
+  assert.deepEqual(await run(null), [3, 0, 0, title], "Escape: se queda donde estaba");
+  assert.deepEqual(await run(true), [3, 1, 0, title]);
+  assert.deepEqual(await run(null, "review"), [3, 0, 0, title], "Repaso: cancelar no valora");
+  assert.deepEqual(await run(true, "review"), [3, 1, 1, title]);
+  const full = await movePage({ answers: { 0: 0, 1: 0, 2: 0, 3: 0 }, index: 3 });
+  await full.next();
+  assert.deepEqual([full.out.finished, full.out.asked.length], [1, 0]);
+});
+
+test("Practicar: abre el supuesto cuando Supuestos ha cargado, salvo que se pida otra sección", async () => {
+  const block = await pageBlock('    const practice = event.target.closest("[data-archive-practice]");',
+    '    const selected = event.target.closest("[data-exam-choice]");');
+  for (const elsewhere of [false, true]) {
+    const opened = [];
+    let release;
+    const loading = new Promise(resolve => { release = resolve; });
+    const click = new Function("event", "openPractice", "loading", "other",
+      `let launchVersion = 0;\nconst go = () => { launchVersion++; return loading; };\n(() => {${block}})();\nif (other) launchVersion++;`);
+    click({ target: { closest: () => ({ dataset: { archivePractice: "e" } }) } }, id => opened.push(id), loading, elsewhere);
+    assert.deepEqual(opened, [], "no corre a la vez que go()");
+    release();
+    await settle();
+    assert.deepEqual(opened, elsewhere ? [] : ["e"]);
+  }
+});
+
+test("aviso de versión: solo en Inicio, nunca sobre una sesión", async () => {
+  const block = await pageBlock("// La versión nueva se ofrece solo en Inicio", "// Ficheros del índice con hash");
+  for (const onHome of [true, false]) {
+    const inserted = [], button = {};
+    const main = { querySelector: selector => onHome && selector === "div.of-home" ?
+      { insertAdjacentHTML: (where, html) => inserted.push(html) } : null };
+    run(block, { main, notify() {}, applyUpdate: async () => {}, get: () => inserted.length ? button : null },
+      "updateReady = true; offerUpdate(); offerUpdate();");
+    assert.equal(inserted.length, onHome ? 1 : 0);
+    if (onHome) assert.match(inserted[0], /Hay una versión nueva · Actualizar/);
+  }
 });

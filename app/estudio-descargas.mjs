@@ -8,6 +8,25 @@ export function enableDownloads() {
   return true;
 }
 
+// Avisa cuando hay una versión instalada esperando a que la página la active.
+export async function watchUpdate(onWaiting) {
+  if (!enableDownloads()) return;
+  const service = await registration;
+  const check = () => { if (service.waiting) onWaiting(); };
+  const follow = () => service.installing?.addEventListener("statechange", check);
+  service.addEventListener("updatefound", follow);
+  follow();
+  check();
+}
+
+export async function applyUpdate(reload = () => location.reload()) {
+  const service = await registration;
+  // Otra pestaña ya la activó: basta con recargar.
+  if (!service.waiting) return reload();
+  navigator.serviceWorker.addEventListener("controllerchange", () => reload(), { once: true });
+  service.waiting.postMessage({ type: "skip-waiting" });
+}
+
 export async function downloadCommand(type, fields = {}, onProgress) {
   if (!enableDownloads()) throw Error("Abre Testario mediante su dirección HTTPS para usar las descargas.");
   const service = await registration;

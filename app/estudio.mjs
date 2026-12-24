@@ -1,6 +1,6 @@
 import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
-import { enableDownloads, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
+import { enableDownloads, watchUpdate, applyUpdate, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
 import { examRecord, examSheet, pendingQuestions, questionCoverage, questionKey, realign, studyStreak } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
@@ -110,7 +110,33 @@ const heading = (title, copy = "") =>
 const get = id => document.getElementById(id);
 
 let pdfViewerPromise;
-const loadPdfViewer = () => (pdfViewerPromise ??= import("./estudio-pdf.mjs"));
+const loadPdfViewer = () => (pdfViewerPromise ??= import("./estudio-pdf.mjs")
+  .catch(error => { pdfViewerPromise = undefined; throw error; }));
+
+// Un módulo que no llega solo se recupera recargando. En una vista se pinta el
+// aviso; con una sesión delante (PDF) se pregunta sin tocarla.
+const moduleErrorText = "Recarga la aplicación para continuar. Tu progreso está guardado.";
+function moduleFailed(view) {
+  setMain(view, `<section class="panel pad" role="alert"><h1>No se ha podido cargar esta parte</h1>
+    <p>${moduleErrorText}</p><p><button type="button" class="button primary" id="reload-app">Recargar</button></p></section>`);
+  get("reload-app").onclick = () => location.reload();
+}
+let reloadOffer;
+function offerReload() {
+  reloadOffer ??= askConfirm({ title: "No se ha podido cargar el lector de PDF", message: moduleErrorText,
+    confirmLabel: "Recargar", cancelLabel: "Ahora no" })
+    .then(reload => { reloadOffer = undefined; if (reload) location.reload(); });
+}
+
+// La versión nueva se ofrece solo en Inicio: nunca recarga una sesión en curso.
+let updateReady = false;
+function offerUpdate() {
+  const view = updateReady && main.querySelector("div.of-home");
+  if (!view || get("app-update")) return;
+  view.insertAdjacentHTML("afterbegin", `<div class="panel tight" role="status"><button type="button" class="tile" id="app-update">
+    <span class="grow"><strong>Hay una versión nueva · Actualizar</strong><small>La aplicación se recargará; tu progreso se conserva</small></span></button></div>`);
+  get("app-update").onclick = () => applyUpdate().catch(error => notify(error.message));
+}
 
 function notify(message) {
   clearTimeout(noticeTimeout);
@@ -652,6 +678,7 @@ async function home() {
       ${icoChevron}
     </button></div>` : ""}
   </div>`);
+  offerUpdate();
   if (due) get("home-review").onclick = () => go("review");
   const homeProgram = get("home-program");
   if (homeProgram) {
@@ -820,8 +847,10 @@ function examArchive(form) {
     }
     const practice = event.target.closest("[data-archive-practice]");
     if (practice) {
-      go("cases");
-      openPractice(practice.dataset.archivePractice);
+      // go() y openPractice() se anulan si corren a la vez; si mientras tanto
+      // se pide otra sección, el supuesto ya no se abre.
+      const opening = go("cases"), version = launchVersion;
+      opening.then(() => { if (version === launchVersion) openPractice(practice.dataset.archivePractice); });
       return;
     }
     const selected = event.target.closest("[data-exam-choice]");
@@ -1650,6 +1679,7 @@ async function prepareCase(id, pack = undefined) {
 }
 
 async function openPractice(id, pack = undefined) {
+  const version = ++launchVersion;
   try { await loadGlossary(); } catch { /* Sin glosario: no se muestran términos. */ }
   pack ??= savedDownloads.get(`escrito-${id}`);
   let catalogoPack = null;
@@ -1658,7 +1688,7 @@ async function openPractice(id, pack = undefined) {
     catalogoPack = directory.downloads?.find(item => item.id === `escrito-${id}`) ?? null;
   }
   const fuentePack = pack ?? catalogoPack;
-  const version = ++launchVersion;
+  if (version !== launchVersion) return;
   let found;
   try {
     const data = await json(fuentePack?.file || directory.openFile);
@@ -2050,7 +2080,7 @@ async function openPdf(topic, page = 1, { position, onClose, offset = 0, resume 
   if (!topic || !directory.pdfBase) return;
   try { await ensureLazy(["pdfTopics"]); } catch { /* El tema ya trae sus datos o se usará la copia guardada. */ }
   let places;
-  try { places = await loadPdfViewer(); } catch { notify("No se pudo cargar el lector de PDF."); return; }
+  try { places = await loadPdfViewer(); } catch { offerReload(); return; }
   const file = pdfUrl(topic, page);
   const place = resume ? places.savedPlace(file) : undefined;
   const focused = document.activeElement;
@@ -2171,7 +2201,7 @@ function bindQuestionPdf(q, auto = false, trigger = get("answer-pdf")) {
     // El lector se carga bajo demanda: sin él, <study-pdf> aún no tiene métodos.
     if (!customElements.get("study-pdf")) {
       loadPdfViewer().then(() => { if (trigger.isConnected) show(focus); },
-        () => notify("No se pudo cargar el lector de PDF."));
+        offerReload);
       return;
     }
     if (reader.hidden || reader.dataset.target !== target) {
@@ -2829,7 +2859,8 @@ function loadGuided() {
   }).finally(() => { guidedPromise = null; });
   return guidedPromise;
 }
-const abrirGuiado = (...args) => ensureLazy(["pdfTopics"]).catch(() => {}).then(() => loadGuided()).then(g => g.open(...args)).catch(error => notify(error.message));
+const abrirGuiado = (...args) => ensureLazy(["pdfTopics"]).catch(() => {}).then(() => loadGuided())
+  .then(g => g.open(...args), () => moduleFailed("guided")).catch(error => notify(error.message));
 
 const pages = { home, guided: () => guided.catalog(), study: studySetup, exam: examSetup, agenda, review: reviewSetup,
   cases: caseSetup, library, priorities: priorityView, progress: progressView, downloads: downloadsView };
@@ -2864,7 +2895,8 @@ async function go(view) {
   }
   if (view === "guided" && !guided) {
     const aviso = setTimeout(() => { if (version === launchVersion) setMain("guided", '<p role="status" class="of-home">Cargando temas.</p>'); }, 150);
-    try { await loadGuided(); } catch { /* La vista mostrará el error de carga. */ }
+    try { await loadGuided(); }
+    catch { if (version === launchVersion) moduleFailed("guided"); return; }
     finally { clearTimeout(aviso); }
     if (version !== launchVersion) return;
   }
@@ -3177,13 +3209,18 @@ function askConfirm({ title, message, confirmLabel = "Aceptar", cancelLabel = "C
       <div class="actions"><button class="button primary" value="confirm">${esc(confirmLabel)}</button>
       <button class="button quiet" value="cancel" autofocus>${esc(cancelLabel)}</button></div></form>`;
     document.body.append(dialog);
+    let dismissed = false;
     dialog.addEventListener("close", () => {
-      const ok = dialog.returnValue === "confirm";
+      // true: confirmar; false: botón de cancelar; null: Escape o fuera.
+      const choice = dialog.returnValue === "confirm" ? true
+        : dialog.returnValue === "cancel" && !dismissed ? false : null;
       dialog.remove();
-      resolve(ok);
+      resolve(choice);
     }, { once: true });
     dialog.addEventListener("click", event => {
-      if (event.target === dialog) dialog.close("cancel");
+      if (event.target !== dialog) return;
+      dismissed = true;
+      dialog.close("cancel");
     });
     dialog.showModal();
     dialog.querySelector('[value="cancel"]')?.focus();
@@ -3360,7 +3397,7 @@ function renderSession(focus = true, afterAnswer = false) {
     main.querySelector("[data-choice]")?.focus();
   };
   if (get("copy-incident")) get("copy-incident").onclick = () => incidentDialog(q);
-  if (get("skip-question")) get("skip-question").onclick = () => move(s.index + 1, { skipAnswered: true });
+  if (get("skip-question")) get("skip-question").onclick = () => move(s.index + 1, { skipAnswered: true, skipping: true });
   if (get("variant-next")) get("variant-next").onclick = async () => {
     const index = s.index;
     const trigger = get("variant-next");
@@ -3557,18 +3594,39 @@ async function rate(grade, repaint = true) {
   } finally { busy = false; }
 }
 
-async function move(index, { skipAnswered = false } = {}) {
+// Fin de una tanda con preguntas en blanco: devuelve a qué posición ir (el total
+// para terminar) o null para quedarse. «Saltar» vuelve a la primera en blanco.
+async function beforeEnd(s, skipping) {
+  const blanks = s.questions.flatMap((q, i) => Number.isInteger(s.answers[i]) ? [] : [i]);
+  if (!blanks.length) return s.questions.length;
+  const other = blanks.find(i => i !== s.index);
+  if (skipping && other !== undefined) return other;
+  const one = blanks.length === 1;
+  const finish = await askConfirm({ title: one ? "Queda 1 sin responder" : `Quedan ${blanks.length} sin responder`,
+    message: `Si terminas ahora, ${one ? "quedará" : "quedarán"} en blanco.`,
+    confirmLabel: "Terminar", cancelLabel: blanks[0] === s.index ? "Volver a la pregunta" : "Volver a la primera" });
+  if (finish === null) return null;
+  return finish ? s.questions.length : blanks[0];
+}
+
+async function move(index, { skipAnswered = false, skipping = false } = {}) {
   if (!session || busy) return;
   const s = session;
   if (s.mode === "exam" && Date.now() >= s.deadline) return finishSession();
+  if (skipAnswered && s.caseId && index > s.index) {
+    while (index < s.questions.length && Number.isInteger(s.answers[index])) index++;
+  }
+  if (index >= s.questions.length && !s.continuous && s.mode !== "exam") {
+    const from = s.index;
+    index = await beforeEnd(s, skipping);
+    // Mientras se decidía pudo agotarse el tiempo o cambiar la vista.
+    if (index === null || index === from || session !== s || s.index !== from || busy) return;
+  }
   if (s.mode === "review" && Number.isInteger(s.answers[s.index]) && !s.ratings[s.index]) {
     const ok = s.answers[s.index] === s.questions[s.index].c;
     if (!await rate(ok ? progress.Rating.Good : progress.Rating.Again, false)) return;
   }
   if (session !== s) return;
-  if (skipAnswered && s.caseId && index > s.index) {
-    while (index < s.questions.length && Number.isInteger(s.answers[index])) index++;
-  }
   if (index >= s.questions.length) {
     if (!s.continuous) return finishSession();
     s.completed += Object.keys(s.answers).length;
@@ -4360,6 +4418,11 @@ async function init() {
   if (primaryNav) primaryNav.inert = false;
   document.querySelectorAll('[data-view="progress"]').forEach(btn => { btn.disabled = false; });
   seguirHistorial();
+  watchUpdate(() => { updateReady = true; offerUpdate(); }).catch(() => {});
+  // Ya en memoria: si otra pestaña activa una versión nueva, esta no mezcla
+  // módulos de dos versiones al abrir Temas o un PDF.
+  import("./estudio-tema-vista.mjs").catch(() => {});
+  loadPdfViewer().catch(() => {});
 }
 
 init().catch(error => {

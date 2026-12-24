@@ -964,3 +964,9 @@ y el coordinador aplicó todo lo que señaló:
 - `07:07`: `55c2457` — Repaso con supuestos, gestor único de Atrás web, racha en IndexedDB; SW v38.
 - `07:25`: `234b1ee` — avance único de supuestos descargados, descarga colgada con corte, cronómetro al reanudar; SW v39.
 - `07:41`: cambios de tests por bloque, arranque sin red de `/`, corrección guardada de simulacros; SW v40 (tablet gate pasó al repetir).
+
+## 24-12-2026 (mediodía): continuación automática
+
+- `12:15`: `87d80c4` — nueva ronda Opus/Sonnet; commit y despliegue OK (solo la prueba de tablet falló una vez por la intermitencia conocida del recorrido `run`; pasó al repetirla).
+- `12:34`: cambios de Sonnet v42 (actualización de shell en espera, avisos de carga en Temas/PDF, Saltar/Terminar y Practicar): tablet gate pasó al repetir; commit posterior.
+- Claude agotado hasta las 17:10; GPT sigue disponible para la siguiente ronda.

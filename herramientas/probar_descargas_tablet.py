@@ -41,7 +41,8 @@ class TestServer(PublishedFiles):
         body = self.replaced.get(self.path.split("?", 1)[0])
         if body is not None:
             self.send_response(200)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", "text/javascript" if self.path.split("?", 1)[0].endswith(".mjs")
+                             else "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
@@ -789,6 +790,126 @@ def guided_topic(browser, url, output):
         context.close()
 
 
+def version_update(browser, url):
+    """Publicar otra versión no rompe la página abierta: entra al pulsar «Actualizar»."""
+    context = browser.new_context(viewport={"width": 1100, "height": 680})
+    page = context.new_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(url)
+    wait_ready(page)
+    page.wait_for_function("() => navigator.serviceWorker.controller")
+    worker = context.request.get(urljoin(url, "estudio-sw.mjs")).text()
+    current = re.search(r'opofuente-estudio-shell-v\d+', worker).group(0)
+    following = current + "-prueba"
+    TestServer.replaced["/estudio-sw.mjs"] = worker.replace(current, following).encode("utf-8")
+    shells = """async () => (await caches.keys()).filter(key => key.startsWith('opofuente-estudio-shell-')).sort()"""
+    try:
+        other = context.new_page()
+        other.on("pageerror", lambda error: errors.append(str(error)))
+        other.goto(url)
+        wait_ready(other)
+        other.evaluate("() => { window.sinRecargar = true; }")
+        page.reload()
+        expect(page.locator("#app-update")).to_be_visible(timeout=30000)
+        assert page.evaluate(shells) == [current, following]
+        open_view(page, "guided")
+        expect(page.locator('[data-guided="open"]').first).to_be_visible(timeout=20000)
+        open_view(page, "home")
+        with page.expect_navigation():
+            page.locator("#app-update").click()
+        wait_ready(page)
+        assert page.evaluate(shells) == [following]
+        expect(page.locator("#app-update")).to_have_count(0)
+        # La otra pestaña no se recarga sola y sigue abriendo Temas y el temario.
+        assert other.evaluate("() => window.sinRecargar === true")
+        open_view(other, "guided")
+        expect(other.locator('[data-guided="open"]').first).to_be_visible(timeout=20000)
+        assert not errors, errors
+    finally:
+        TestServer.replaced.clear()
+    context.close()
+
+
+def blank_questions(browser, url):
+    """«Saltar» y «Terminar» en la última no cierran la tanda con preguntas en blanco."""
+    context = browser.new_context(viewport={"width": 1100, "height": 680})
+    page = context.new_page()
+    page.goto(url)
+    open_view(page, "library")
+    page.locator('[data-pdf-block="2"]').click()
+    page.locator('.pdf-topic:has([data-practice="b3-t03"]) details.topic-more summary').click()
+    page.locator('[data-practice="b3-t03"]').click()
+    page.get_by_role("button", name="15 nuevas", exact=True).click()
+    position = page.locator(".session-position")
+    page.locator('[data-choice="0"]').click()
+    expect(page.locator("#feedback-title")).to_be_visible()
+
+    def last():
+        if not page.locator('#study-sheet [data-index="14"]').is_visible():
+            page.locator("#study-sheet summary").click()
+        page.locator('#study-sheet [data-index="14"]').click()
+        expect(position).to_have_text("15 / 15")
+
+    last()
+    page.keyboard.press("s")
+    expect(position).to_have_text("2 / 15")
+    last()
+    page.locator('[data-choice="0"]').click()
+    expect(page.locator("#next")).to_have_text("Terminar")
+    saved = page.evaluate('() => localStorage.getItem("opofuente-practica-v1")')
+    dialog = page.locator("dialog[open]")
+    page.locator("#next").click()
+    expect(dialog).to_contain_text("Quedan 13 sin responder")
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    expect(position).to_have_text("15 / 15")
+    assert json.loads(page.evaluate('() => localStorage.getItem("opofuente-practica-v1")'))["state"]["answers"] \
+        == json.loads(saved)["state"]["answers"]
+    page.locator("#next").click()
+    dialog.get_by_role("button", name="Volver a la primera").click()
+    expect(position).to_have_text("2 / 15")
+    last()
+    page.locator("#next").click()
+    dialog.get_by_role("button", name="Terminar").click()
+    expect(page).to_have_title(re.compile("Corrección"))
+    assert page.evaluate('() => localStorage.getItem("opofuente-practica-v1")') is None
+    context.close()
+
+
+def written_practice(browser, url):
+    """«Practicar» en Simulacros abre el supuesto escrito descargado, también sin red."""
+    case_id = "abierto-ua-infra-seguridad-c11-25-ej2"
+    context = browser.new_context(viewport={"width": 1100, "height": 680})
+    page = context.new_page()
+    index = context.request.get(urljoin(url, "estudio-datos/indice.json")).json()
+    pack = next(item for item in download_catalog(context, url, index) if item["id"] == "escrito-" + case_id)
+    page.goto(url)
+
+    def practise():
+        open_view(page, "library")
+        open_view(page, "exam")
+        button = page.locator(f'[data-archive-practice="{case_id}"]')
+        expect(page.locator(".archive-item").first).to_be_visible(timeout=20000)
+        while not button.count():
+            page.locator("#archive-more").click()
+        button.click()
+        expect(page).to_have_title(re.compile("Práctica escrita"))
+        expect(page.locator("#open-practice-back")).to_be_visible()
+
+    practise()
+    open_downloads(page)
+    save(page, pack["id"], "escrito", pack["title"])
+    page.reload()
+    wait_ready(page)
+    practise()
+    context.set_offline(True)
+    page.reload()
+    wait_ready(page)
+    practise()
+    context.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url")
@@ -811,6 +932,9 @@ def main():
             flaky_practice(browser, local)
             hung_network(browser, local)
             leave_exam(browser, local)
+            blank_questions(browser, local)
+            written_practice(browser, local)
+            version_update(browser, local)
             repository_case(browser, local)
             guided_study(browser, local, args.capturas)
             guided_topic(browser, args.url or local, args.capturas)
