@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v38";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v39";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -56,6 +56,44 @@ self.addEventListener("activate", event => {
   })());
 });
 
+// Espera máxima sin recibir datos, no duración total: lo que llega por
+// cualquier petición renueva el plazo de todas (pueden ir en fila).
+const STALL_MS = 20000;
+const waiting = new Set();
+const received = () => waiting.forEach(arm => arm());
+// fetch() con el cuerpo ya leído; si la red se queda muda, aborta y libera la cola.
+async function fetchData(address) {
+  const controller = new AbortController();
+  let timer, expire;
+  const expired = new Promise((_, reject) => { expire = reject; });
+  const arm = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      expire(Error("La descarga se ha parado porque no llegan datos. Comprueba la conexión y vuelve a intentarlo."));
+      controller.abort();
+    }, STALL_MS);
+  };
+  const wait = promise => Promise.race([promise, expired]);
+  waiting.add(arm);
+  arm();
+  try {
+    const response = await wait(fetch(address, { signal: controller.signal }));
+    received();
+    if (!response.ok || !response.body) return response;
+    const reader = response.body.getReader(), chunks = [];
+    for (;;) {
+      const { done, value } = await wait(reader.read());
+      if (done) break;
+      chunks.push(value);
+      received();
+    }
+    return new Response(new Blob(chunks), { status: response.status, headers: response.headers });
+  } finally {
+    waiting.delete(arm);
+    clearTimeout(timer);
+  }
+}
+
 // Guarda en la caché de uso los recursos que falten; espera a todos aunque
 // alguno falle, para que el trabajador no se detenga con escrituras a medias.
 async function saveRuntime(paths, message) {
@@ -63,7 +101,7 @@ async function saveRuntime(paths, message) {
   const results = await Promise.allSettled(paths.map(async path => {
     const url = new URL(path, BASE).href;
     if (await cache.match(url)) return;
-    const response = await fetch(url);
+    const response = await fetchData(url);
     if (!response.ok) throw Error(message);
     await cache.put(url, response);
   }));
@@ -90,7 +128,7 @@ async function keepIndex(cache, request, response) {
 async function core(request) {
   const cache = await caches.open(SHELL_CACHE);
   try {
-    const response = await fetch(request);
+    const response = await fetchData(request);
     if (response.ok) await keepIndex(cache, request, response);
     if (response.status < 500) return response;
     return await cache.match(request) ?? response;
@@ -211,7 +249,8 @@ async function readiness(pack, content) {
   return reader.every(Boolean) ? "ready" : "reader";
 }
 
-async function overview() {
+// Con `tidy` en falso solo lee: hay una descarga en curso y no se toca nada.
+async function overview(tidy = true) {
   const content = await caches.open(CONTENT_CACHE);
   const index = await caches.open(RECORD_CACHE);
   const existing = [];
@@ -220,7 +259,7 @@ async function overview() {
     const state = await readiness(pack, content);
     if (state === "ready") {
       // Actualización completada: se suelta la edición anterior.
-      if (record.partial || previous) await putRecord(index, { ...pack, partial: false });
+      if (tidy && (record.partial || previous)) await putRecord(index, { ...pack, partial: false });
       existing.push({ ...pack, partial: false });
       continue;
     }
@@ -230,14 +269,14 @@ async function overview() {
     if (oldState === "ready") existing.push({ ...previous, partial: false });
     else if (state === "reader") existing.push({ ...pack, partial: true, missingReader: true });
     else if (oldState === "reader") existing.push({ ...previous, partial: true, missingReader: true });
-    if (state !== "missing") continue;
+    if (!tidy || state !== "missing") continue;
     // Descarga interrumpida: se conserva hasta 24 h para reanudarla sin volver
     // a bajar lo ya guardado; después se restaura la anterior o se limpia.
     if (record.partial && Date.now() - (record.updatedAt ?? record.savedAt ?? 0) < 86400000) continue;
     if (oldState !== "missing") await putRecord(index, { ...previous, partial: false });
     else await index.delete(RECORD(pack.id));
   }
-  await prune(content, await records());
+  if (tidy) await prune(content, await records());
   return existing;
 }
 
@@ -272,7 +311,7 @@ async function save(id, withPdfs, reply) {
   const manifest = await (await core(new Request(manifestUrl))).json();
   const catalog = manifest.downloads ?? [];
   if (!manifest.downloads && manifest.downloadsFile) {
-    const respuesta = await fetch(new URL(manifest.downloadsFile, manifestUrl));
+    const respuesta = await fetchData(new URL(manifest.downloadsFile, manifestUrl));
     if (!respuesta.ok) throw Error("No se pudo leer el catálogo de descargas. Vuelve a intentarlo con conexión.");
     const datosCatalogo = await respuesta.json();
     if (Array.isArray(datosCatalogo)) catalog.push(...datosCatalogo);
@@ -303,7 +342,7 @@ async function save(id, withPdfs, reply) {
       const asset = pending.shift();
       try {
         if (!await content.match(asset.url)) {
-          const response = await fetch(asset.url);
+          const response = await fetchData(asset.url);
           if (!response.ok) throw Error("No se pudo guardar todo el material. Vuelve a intentarlo con conexión.");
           const blob = await response.blob();
           if (blob.size !== asset.bytes) throw Error("El material cambió durante la descarga. Recarga e inténtalo de nuevo.");
@@ -328,19 +367,29 @@ async function save(id, withPdfs, reply) {
   }
 }
 let queue = Promise.resolve();
+const saving = new Map(); // id → descargas pedidas y sin terminar
 self.addEventListener("message", event => {
   const { type, id, withPdfs } = event.data ?? {};
   const reply = event.ports[0];
   if (!reply || !["packs-list", "packs-save", "packs-delete"].includes(type)) return;
   if (id !== undefined && !/^[a-z0-9-]{1,140}$/.test(id)) return;
-  const task = queue.then(async () => {
-    if (type === "packs-save") await save(id, withPdfs, reply);
+  // Con una descarga en marcha, listar o borrar otra no espera en la cola
+  // ni limpia archivos: lo hará la descarga al terminar o la siguiente lista.
+  const direct = saving.size > 0 && (type === "packs-list" || (type === "packs-delete" && !saving.has(id)));
+  if (type === "packs-save") saving.set(id, (saving.get(id) ?? 0) + 1);
+  const finished = () => {
+    if (saving.get(id) > 1) saving.set(id, saving.get(id) - 1);
+    else saving.delete(id);
+  };
+  const run = async () => {
+    if (type === "packs-save") await save(id, withPdfs, reply).finally(finished);
     if (type === "packs-delete") await (await caches.open(RECORD_CACHE)).delete(RECORD(id));
-    reply.postMessage({ ok: true, packs: await overview() });
-  }).catch(error => {
+    reply.postMessage({ ok: true, packs: await overview(!direct) });
+  };
+  const task = (direct ? run() : queue.then(run)).catch(error => {
     reply.postMessage({ ok: false, error: error.name === "QuotaExceededError" ?
       "No queda espacio para esta descarga. Libera una descarga y vuelve a intentarlo." : error.message });
   });
-  queue = task;
+  if (!direct) queue = task;
   event.waitUntil(task);
 });
