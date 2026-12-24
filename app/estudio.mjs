@@ -1239,6 +1239,19 @@ function examSetup() {
       <div id="archive-results"></div>
     </details></div>`);
   const form = get("exam-form");
+  const { block, program } = form.elements;
+  // Solo los bloques con preguntas del programa elegido.
+  const programBlocks = () => {
+    const chosen = block.value;
+    const own = new Set((directory.studyIndex ?? []).filter(([b, t]) => matchesStudyScope(b, t, program.value)).map(([b]) => b));
+    block.innerHTML = option("", "Todos los bloques") + directory.blocks.filter(b => !program.value || own.has(b.id))
+      .map(b => option(b.id, b.name)).join("");
+    block.value = !program.value || own.has(chosen) ? chosen : "";
+  };
+  // La oposición activa viene elegida; «Todos los programas» es elección expresa.
+  program.value = programScope(getProgram());
+  program.onchange = programBlocks;
+  programBlocks();
   form.elements.origin.onchange = () => {
     const official = Boolean(form.elements.origin.value);
     get("exam-block").hidden = official;
@@ -1269,13 +1282,15 @@ function examSetup() {
     // Un simulacro recortado por un fallo de red pasaría por completo.
     if (bank.partial) throw Error("No se pudo cargar el banco completo para el simulacro. Comprueba la conexión.");
     const rows = bank.filter(p => {
-      if (!origin) return p.proof === "oficial" && !editorial.has(p.exam) &&
+      if (!origin) return p.proof === "oficial" && !editorial.has(p.exam) && !p.outsideProgram &&
         (!scope || matchesStudyScope(p.b, p.t, scope));
       return p.exam === origin.id && (origin.keyOrigin === "editorial" ? usableForStudy(p) :
         p.proof === "oficial" || p.keyStatus === "provisional");
     });
-    return { origin, rows: origin ? rows.sort((a, b) => a.examOrder - b.examOrder) :
-      studySample(rows, Number(data.get("count"))) };
+    if (origin) return { origin, rows: rows.sort((a, b) => a.examOrder - b.examOrder) };
+    const wanted = Number(data.get("count")), sample = studySample(rows, wanted);
+    return { origin, rows: sample, notice: sample.length && sample.length < wanted ?
+      `Solo hay ${number.format(sample.length)} preguntas con clave oficial para esta selección.` : "" };
   };
   if (get("exam-resume")) get("exam-resume").onclick = resumeExam;
   if (get("exam-discard")) get("exam-discard").onclick = async () => {
@@ -1285,17 +1300,18 @@ function examSetup() {
   };
   if (get("exam-printable")) get("exam-printable").onclick = async () => {
     try {
-      const { origin, rows } = await loadExamRows(new FormData(form));
+      const { origin, rows, notice } = await loadExamRows(new FormData(form));
       printableView(rows, origin ? origin.title : "Simulacro", () => examSetup());
+      if (notice) notify(notice);
     } catch (error) { notify(error.message); }
   };
   form.onsubmit = e => {
     e.preventDefault();
     const data = new FormData(form);
     loadSession("exam", async () => {
-      const { origin, rows } = await loadExamRows(data);
+      const { origin, rows, notice } = await loadExamRows(data);
       return {
-        title: origin ? origin.title : "Simulacro", rows,
+        title: origin ? origin.title : "Simulacro", rows, notice,
         denom: Number(data.get("denom")), duration: Number(data.get("minutes")),
       };
     });
@@ -1569,6 +1585,7 @@ const caseContextAction = (state, q) => state.context || q.context
   ? `<button type="button" class="button quiet" id="show-case-context" aria-haspopup="dialog" aria-keyshortcuts="E">${figureOnly(q.context) ? (state.context ? "Enunciado y figura" : "Figura") : "Enunciado"}</button>` : "";
 
 async function prepareCase(id, pack = undefined) {
+  const version = ++launchVersion;
   try { await loadGlossary(); } catch { /* Sin glosario: la guía no muestra términos. */ }
   pack ??= savedDownloads.get(`caso-${id}`);
   let catalogoPack = null;
@@ -1577,7 +1594,7 @@ async function prepareCase(id, pack = undefined) {
     catalogoPack = directory.downloads?.find(item => item.id === `caso-${id}`) ?? null;
   }
   const fuentePack = pack ?? catalogoPack;
-  const version = ++launchVersion;
+  if (version !== launchVersion) return;
   try {
     const [data, draft] = await Promise.all([fuentePack ? json(fuentePack.file) : json(directory.caseFile), progress.caseDraft(id)]);
     if (version !== launchVersion || activeView !== "cases") return;

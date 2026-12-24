@@ -176,7 +176,16 @@ function empty(id, block) {
   return { id, block, updated: 0, attempts: 0, hits: 0, last: null, doubt: false, errata: false };
 }
 
+// Las marcas llevan su propia fecha: «updated» es solo la del estudio. En fichas
+// anteriores, una marca puesta toma la fecha de la ficha y una quitada no consta.
+const MARKS = ["doubt", "errata"];
+const markedAt = (card, field) => card[`${field}At`] ?? (card[field] ? card.updated : 0);
+const keepMarkDates = card => {
+  for (const field of MARKS) if (card[field]) card[`${field}At`] = markedAt(card, field);
+};
+
 function recordAnswer(card, correct, rating, now, clearDoubt = false, assisted = false) {
+  keepMarkDates(card);
   card.card = scheduler.next(card.card ?? createEmptyCard(now), now, rating).card;
   if (assisted) {
     card.assisted = (card.assisted ?? 0) + 1;
@@ -189,7 +198,10 @@ function recordAnswer(card, correct, rating, now, clearDoubt = false, assisted =
   else if (card.last === false || card.missRecovery === 0) card.missRecovery = 1;
   else if (card.missRecovery === 1) delete card.missRecovery;
   card.last = correct;
-  if (clearDoubt && rating >= Rating.Good && correct) card.doubt = false;
+  if (clearDoubt && rating >= Rating.Good && correct && card.doubt) {
+    card.doubt = false;
+    card.doubtAt = Number(now);
+  }
   card.updated = Number(now);
   return card;
 }
@@ -219,8 +231,11 @@ export function answer(p, correct, rating = correct ? Rating.Good : Rating.Again
 }
 
 export function flag(p, field) {
-  if (!["doubt", "errata"].includes(field)) throw Error("Marca desconocida.");
-  return edit(p, card => ({ ...card, [field]: !card[field], updated: Date.now() }));
+  if (!MARKS.includes(field)) throw Error("Marca desconocida.");
+  return edit(p, card => {
+    keepMarkDates(card);
+    return { ...card, [field]: !card[field], [`${field}At`]: Date.now() };
+  });
 }
 
 export async function discardExam(exam) {
@@ -319,7 +334,8 @@ function validatedCard(row) {
       !Number.isInteger(row.attempts) || !Number.isInteger(row.hits) || row.hits < 0 || row.hits > row.attempts ||
       ![true, false, null].includes(row.last) || ![undefined, 0, 1].includes(row.missRecovery) ||
       typeof row.doubt !== "boolean" || typeof row.errata !== "boolean" ||
-      (row.assisted !== undefined && (!Number.isInteger(row.assisted) || row.assisted < 0 || row.assisted > row.attempts))) {
+      (row.assisted !== undefined && (!Number.isInteger(row.assisted) || row.assisted < 0 || row.assisted > row.attempts)) ||
+      MARKS.some(field => row[`${field}At`] !== undefined && (!Number.isFinite(row[`${field}At`]) || row[`${field}At`] < 0))) {
     throw Error("El archivo contiene un registro de progreso inválido.");
   }
   if (row.card !== undefined) {
@@ -332,6 +348,24 @@ function validatedCard(row) {
     row.card = { ...card, due: new Date(card.due), last_review: card.last_review ? new Date(card.last_review) : undefined };
   }
   return row;
+}
+
+// Una ficha sin respuestas nunca sustituye a otra que las tenga; las migradas
+// sin ficha de repaso ceden ante cualquier respuesta posterior.
+const studiedAt = card => card.attempts > 0 ? Number(new Date(card.card?.last_review ?? 0)) : -1;
+
+// Historial de la respuesta más reciente y, aparte, cada marca más reciente.
+function mergeCard(local, copy) {
+  const newer = studiedAt(copy) - studiedAt(local) || copy.attempts - local.attempts || copy.updated - local.updated;
+  const merged = { ...(newer > 0 ? copy : local) };
+  for (const field of MARKS) {
+    const at = markedAt(local, field), other = markedAt(copy, field);
+    // A igual fecha se conserva la marca: el orden de importación no influye.
+    merged[field] = at === other ? local[field] || copy[field] : (other > at ? copy : local)[field];
+    const date = Math.max(at, other);
+    if (date || merged[field]) merged[`${field}At`] = date;
+  }
+  return merged;
 }
 
 export function importProgress(data) {
@@ -388,12 +422,17 @@ export function importProgress(data) {
           history: [...history.values()].sort((a, b) => a.date - b.date) }, key);
       };
     }
-    for (const [name, rows, date] of [["cards", cards, "updated"], ["exams", exams, "date"]]) {
+    for (const [name, rows, merge] of [["cards", cards, mergeCard],
+      ["exams", exams, (local, copy) => copy.date > local.date ? copy : local]]) {
       const store = tx.objectStore(name);
       for (const item of rows) {
         const read = store.get(item.id);
         read.onsuccess = () => {
-          if (!read.result || item[date] > read.result[date]) store.put(item);
+          try {
+            store.put(read.result ? merge(read.result, item) : item);
+          } catch {
+            tx.abort();
+          }
         };
       }
     }

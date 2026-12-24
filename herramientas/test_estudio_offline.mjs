@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v43");
+  const shell = sw.store("opofuente-estudio-shell-v44");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -451,7 +451,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v43");
+    const shell = sw.store("opofuente-estudio-shell-v44");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -976,7 +976,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v43");
+  const shell = sw.store("opofuente-estudio-shell-v44");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1096,7 +1096,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v43");
+  const shell = sw.store("opofuente-estudio-shell-v44");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1211,5 +1211,60 @@ test("aviso de versión: solo en Inicio, nunca sobre una sesión", async () => {
       "updateReady = true; offerUpdate(); offerUpdate();");
     assert.equal(inserted.length, onHome ? 1 : 0);
     if (onHome) assert.match(inserted[0], /Hay una versión nueva · Actualizar/);
+  }
+});
+
+// El formulario de Simulacros vive en la página.
+test("simulacro aleatorio: oposición activa preseleccionada, sin fuera de programa y aviso si no llega", async () => {
+  const scopes = await pageBlock("function matchesStudyScope", "function studyTopicOptions");
+  const setup = await pageBlock('  const form = get("exam-form");\n  const { block, program }', "  form.elements.origin.onchange");
+  const select = await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
+  const q = (id, b, t, extra) => ({ id, b, t, proof: "oficial", exam: "e", examOrder: 1, ...extra });
+  const bank = [q("tai", "b1", "b1-t01"), q("cyl", "cyl", "cyl-soporte-2026-t01"), q("gsi", "b1", "gsi-2026-t01"),
+    q("fuera", "cyl", "cyl-soporte-2026-t01", { outsideProgram: true })];
+  const directory = { blocks: [{ id: "b1", name: "B1" }, { id: "cyl", name: "CyL" }], studyIndex: bank.map(p => [p.b, p.t]),
+    exams: [{ id: "e", blocks: ["b1", "cyl"] }] };
+  for (const [scope, own, blocks] of [["tai", "tai", ["b1"]], ["cyl", "cyl", ["cyl"]], ["gsi", "gsi", ["b1"]]]) {
+    const form = { elements: { block: { value: "", innerHTML: "" }, program: { value: "" } } };
+    const loadExamRows = run(scopes + setup + select, {
+      get: () => form, getProgram: () => scope, programScope: id => id, directory, questions: async () => bank,
+      option: value => `[${value}]`, number: new Intl.NumberFormat("es-ES"), usableForStudy: () => true,
+      studySample: (rows, count) => rows.slice(0, count),
+    }, "return loadExamRows;");
+    assert.equal(form.elements.program.value, scope);
+    assert.equal(form.elements.block.innerHTML, ["", ...blocks].map(id => `[${id}]`).join(""));
+    const data = fields => new Map(Object.entries({ count: "80", program: form.elements.program.value, ...fields }));
+    const random = await loadExamRows(data());
+    assert.deepEqual(random.rows.map(p => p.id), [own]);
+    assert.match(random.notice, /Solo hay 1 preguntas/);
+    assert.equal((await loadExamRows(data({ count: "1" }))).notice, "");
+    assert.deepEqual((await loadExamRows(data({ program: "" }))).rows.map(p => p.id), ["tai", "cyl", "gsi"]);
+    assert.deepEqual((await loadExamRows(data({ origin: "e" }))).rows.map(p => p.id), bank.map(p => p.id), "el oficial, entero");
+  }
+});
+
+test("supuesto: cambiar de sección mientras carga gana siempre, sea cual sea la espera", async () => {
+  const block = await pageBlock("async function prepareCase", "async function openPractice");
+  for (const slow of ["glosario", "catálogo", "ninguna"]) {
+    let release;
+    const gate = new Promise(resolve => { release = resolve; });
+    const out = { fetched: [], notices: [] };
+    const api = run(block, {
+      loadGlossary: () => slow === "glosario" ? gate : Promise.resolve(),
+      ensureLazy: () => slow === "catálogo" ? gate : Promise.resolve(),
+      savedDownloads: new Map(), directory: { caseFile: "casos.json" }, activeView: "cases",
+      json: async file => { out.fetched.push(file); return []; }, progress: { caseDraft: async () => "" },
+      notify: message => out.notices.push(message),
+    }, "let launchVersion = 0;\nreturn { prepareCase, navigate: () => ++launchVersion, version: () => launchVersion };");
+    const opening = api.prepareCase("s1");
+    const other = slow === "ninguna" ? null : api.navigate();
+    release();
+    await opening;
+    if (other === null) {
+      assert.deepEqual(out.fetched, ["casos.json"], "sin interrupción sigue adelante");
+      continue;
+    }
+    assert.equal(api.version(), other, "no cancela la navegación posterior");
+    assert.deepEqual([out.fetched, out.notices], [[], []]);
   }
 });

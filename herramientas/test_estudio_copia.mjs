@@ -235,3 +235,93 @@ test("simulacro entregado: conserva IDs, respuestas y blancos, y viaja igual en 
   }
   assert.deepEqual([await progress.allCards(), await progress.allExams()], [[], []], "nada cambia");
 });
+
+// Importar: historial y marcas se fusionan por separado.
+const at = day => Date.parse(`${day}T10:00:00Z`);
+const dump = async () => JSON.parse(JSON.stringify(await progress.exportProgress()));
+const stored = () => stores.get("cards").data.get("q1");
+const facts = () => {
+  const card = stored();
+  return [card.attempts, card.last, card.missRecovery, Number(card.card?.due ?? 0), card.doubt, card.errata, progress.needsRetry(card)];
+};
+// Importa `copy` sobre un dispositivo que tiene `local`, dos veces: la segunda no cambia nada.
+async function merged(local, copy) {
+  reset();
+  await progress.importProgress(structuredClone(local));
+  await progress.importProgress(structuredClone(copy));
+  const once = structuredClone(stored());
+  await progress.importProgress(structuredClone(copy));
+  assert.deepEqual(stored(), once, "importar de nuevo no cambia nada");
+  return facts();
+}
+
+test("importar: una duda posterior no borra el historial, en ningún sentido, y se puede retirar", async context => {
+  await progress.allCards();
+  reset();
+  context.mock.timers.enable({ apis: ["Date"], now: at("2026-12-20") });
+  for (const correct of [true, true, true, true, true, false]) await progress.answer(miss, correct);
+  const phone = await dump();
+  reset();
+  context.mock.timers.setTime(at("2026-12-22"));
+  await progress.flag(miss, "doubt");
+  assert.equal(stored().updated, 0, "marcar no es estudiar: no suma en «preguntas hoy»");
+  const tablet = await dump();
+
+  const both = await merged(phone, tablet);
+  assert.deepEqual(await merged(tablet, phone), both);
+  assert.deepEqual([both[0], both[1], both[4], both[6]], [6, false, true, true]);
+
+  // Retirar la duda más tarde también se respeta.
+  await merged(phone, tablet);
+  context.mock.timers.setTime(at("2026-12-23"));
+  await progress.flag(miss, "doubt");
+  const cleared = await dump();
+  for (const [local, copy] of [[tablet, cleared], [cleared, tablet]]) {
+    assert.deepEqual((await merged(local, copy)).filter((_, i) => [0, 4].includes(i)), [6, false]);
+  }
+});
+
+test("importar: acertar en Repaso retira la duda y cada marca conserva su fecha", async context => {
+  await progress.allCards();
+  reset();
+  context.mock.timers.enable({ apis: ["Date"], now: at("2026-12-20") });
+  await progress.flag(miss, "doubt");
+  const doubted = await dump();
+  context.mock.timers.setTime(at("2026-12-21"));
+  await progress.answer(miss, true, progress.Rating.Good, true);
+  const solved = await dump();
+  reset();
+  context.mock.timers.setTime(at("2026-12-22"));
+  await progress.flag(miss, "errata");
+  const reported = await dump();
+  assert.deepEqual((await merged(doubted, solved))[4], false);
+  assert.deepEqual((await merged(solved, doubted))[4], false);
+  for (const [local, copy] of [[doubted, reported], [reported, doubted]]) {
+    assert.deepEqual((await merged(local, copy)).slice(4, 6), [true, true], "la errata no borra la duda");
+  }
+});
+
+test("importar: copias anteriores sin fechas de marca", async () => {
+  await progress.allCards();
+  const old = card => ({ ...backup(), cards: [{ id: "q1", block: "b1", attempts: 0, hits: 0, last: null,
+    doubt: false, errata: false, ...card }] });
+  const fsrsCard = day => ({ due: "2027-01-01T00:00:00Z", last_review: `${day}T10:00:00Z`, stability: 1, difficulty: 1,
+    elapsed_days: 0, scheduled_days: 1, reps: 1, lapses: 0, learning_steps: 0, state: 2 });
+  const history = old({ updated: at("2026-12-20"), attempts: 6, hits: 5, last: false, missRecovery: 0, card: fsrsCard("2026-12-20") });
+  // La versión anterior subía «updated» al marcar.
+  const flagged = old({ updated: at("2026-12-22"), doubt: true });
+  for (const [local, copy] of [[history, flagged], [flagged, history]]) {
+    const result = await merged(local, copy);
+    assert.deepEqual([result[0], result[4]], [6, true]);
+  }
+  // Una respuesta posterior sin marcas no retira una duda antigua.
+  const later = old({ updated: at("2026-12-23"), attempts: 1, hits: 1, last: true, card: fsrsCard("2026-12-23") });
+  for (const [local, copy] of [[flagged, later], [later, flagged]]) {
+    const result = await merged(local, copy);
+    assert.deepEqual([result[0], result[1], result[4]], [1, true, true]);
+  }
+  // Manda la fecha de la respuesta, no la de la ficha marcada después.
+  const reflagged = old({ updated: at("2026-12-28"), attempts: 2, hits: 2, last: true, doubt: true, card: fsrsCard("2026-12-10") });
+  for (const [local, copy] of [[later, reflagged], [reflagged, later]]) assert.equal((await merged(local, copy))[0], 1);
+  assert.throws(() => progress.importProgress(old({ updated: 0, doubtAt: "ayer" })), /registro de progreso inválido/);
+});
