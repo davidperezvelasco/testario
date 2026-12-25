@@ -1226,6 +1226,7 @@ function studySetup() {
     studyFilters = data;
     const official = officialPreset;
     loadSession("study", async () => {
+      if (official && !directory.exams) throw Error("No se pudo cargar la procedencia de las claves. Comprueba la conexión.");
       const chosen = data.get("block");
       const key = wantedKeyFor(data);
       const bank = pool && poolKey === key ? pool : await topicPackRows(data) ?? await (async () => {
@@ -1242,11 +1243,15 @@ function studySetup() {
       const presentation = data.get("presentation");
       const name = pdfTopicFor(data.get("topic"))?.title ?? directory.topics.find(t => t.id === data.get("topic"))?.title ??
         directory.blocks.find(b => b.id === chosen)?.name;
-      const recent = official ? officialSample(rows, bank, cards, count) : null;
-      const notice = !recent?.repeated ? "" : recent.repeated === recent.rows.length ?
+      const recent = official ? officialSample(rows.filter(officialKey), bank, cards, count) : null;
+      const short = !recent || recent.rows.length >= count || bank.partial ? "" : !recent.rows.length ?
+        "No hay preguntas con clave oficial para esta selección." :
+        `Solo hay ${recent.rows.length === 1 ? "1 pregunta" : `${number.format(recent.rows.length)} preguntas`} con clave oficial para esta selección.`;
+      const repeated = !recent?.repeated ? "" : recent.repeated === recent.rows.length ?
         "Ya has respondido las oficiales de esta selección: se repiten, empezando por las que hace más que contestaste." :
         `Quedaban pocas oficiales sin responder: ${recent.repeated === 1 ? "1 pregunta de esta tanda es repetida" :
           `${number.format(recent.repeated)} preguntas de esta tanda son repetidas`}.`;
+      const notice = [short, repeated].filter(Boolean).join(" ");
       return { title: name || "Test de estudio", partial: bank.partial, newOnly: data.get("queue") === "new", rememberIds: full,
         compact: presentation !== "test", recall: presentation === "recall", mix: order === "mix", notice,
         rows: recent ? recent.rows : order === "mix" ? mixTopics(studySample(rows, rows.length, true), count) :
@@ -3257,6 +3262,9 @@ function answerProof(q) {
   return labels[q.keyState] ?? labels[q.keyStatus] ?? labels[q.proof] ?? "Respuesta orientativa";
 }
 
+// Con el catálogo de exámenes cargado: sin él no se distinguen las orientativas.
+const officialKey = q => q.proof === "oficial" && answerProof(q) !== "Respuesta orientativa";
+
 function answerBody(q, choice, compact = false, context) {
   if (!gradable(q)) return '<section><h2>Plantilla pendiente</h2></section>';
   const proof = answerProof(q);
@@ -3556,9 +3564,14 @@ function renderSession(focus = true, afterAnswer = false) {
   main.querySelectorAll("[data-sheet-filter]").forEach(btn => {
     btn.onclick = () => { s.sheetFilter = btn.dataset.sheetFilter; applyStudySheetFilter(s); };
   });
-  main.querySelectorAll("[data-choice]").forEach(btn => { btn.onclick = () => choose(Number(btn.dataset.choice)); });
+  // Intro o Espacio sobre el propio control; no el ratón ni los atajos 1-4 (click()).
+  const keyed = event => event?.isTrusted && !event.detail && document.activeElement === event.currentTarget
+    ? event.currentTarget : null;
+  main.querySelectorAll("[data-choice]").forEach(btn => {
+    btn.onclick = event => choose(Number(btn.dataset.choice), keyed(event));
+  });
   main.querySelectorAll("[data-rating]").forEach(btn => { btn.onclick = () => rate(Number(btn.dataset.rating)); });
-  if (get("clear")) get("clear").onclick = () => choose(null);
+  if (get("clear")) get("clear").onclick = event => choose(null, keyed(event));
   if (get("previous")) get("previous").onclick = () => move(s.index - 1);
   if (get("next")) get("next").onclick = () => move(s.index + 1, { skipAnswered: true });
   if (get("show-choices")) get("show-choices").onclick = () => {
@@ -3714,7 +3727,7 @@ function applyStudySheetFilter(s) {
   fitExamSheet();
 }
 
-async function choose(choice) {
+async function choose(choice, keyboardControl) {
   if (!session || busy) return;
   const s = session;
   const exam = s.mode === "exam";
@@ -3734,9 +3747,13 @@ async function choose(choice) {
         cards.set(q.id, await progress.answer(q, correct, correct ? progress.Rating.Good : progress.Rating.Again, false, assisted));
       }
     }
+    const marked = choice ?? s.answers[s.index];
     s.answers = answers;
     if (session === s) {
+      // Repintar quita el control enfocado: con teclado, se vuelve a la opción.
+      const refocus = exam && keyboardControl && document.activeElement === keyboardControl;
       renderSession(false, !exam);
+      if (refocus) main.querySelector(`[data-choice="${marked}"]`)?.focus({ preventScroll: true });
       const feedback = get("feedback-title");
       if (!exam && feedback) {
         feedback.focus({ preventScroll: true });
@@ -3756,7 +3773,10 @@ async function rate(grade, repaint = true) {
   try {
     cards.set(q.id, await progress.answer(q, s.answers[i] === q.c, grade, true));
     s.ratings[i] = grade;
-    if (repaint && session === s) renderSession(false);
+    if (repaint && session === s) {
+      renderSession(false);
+      get("next")?.focus({ preventScroll: true });
+    }
     return true;
   } catch (error) {
     notify(error.message);

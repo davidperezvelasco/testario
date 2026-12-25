@@ -651,13 +651,13 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
   }
 
   function source(q) {
-    const exam = directory().exams.find(row => row.id === q.exam);
+    const exam = (directory().exams ?? []).find(row => row.id === q.exam);
     const origin = q.f || exam?.title || q.exam;
     return origin ? questionSource({ ...q, f: origin, sourceUrl: q.sourceUrl ?? exam?.sourceUrl }) : "";
   }
 
   function sourceText(q) {
-    const exam = directory().exams.find(row => row.id === q.exam);
+    const exam = (directory().exams ?? []).find(row => row.id === q.exam);
     return q.f || exam?.title || q.exam || "";
   }
 

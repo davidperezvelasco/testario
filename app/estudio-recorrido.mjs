@@ -21,16 +21,16 @@ export function questionCoverage(rows, topicFor, sectionFor) {
 
 // «Oficiales recientes»: primero las oficiales sin responder, por año y sorteadas
 // dentro de cada uno; agotadas, las que hace más que se contestaron. Las no
-// oficiales solo completan una selección que no llega con las oficiales.
+// oficiales no entran: la tanda sale más corta antes que rellenarse con ellas.
 export function officialSample(rows, bank, cards, count, random = Math.random) {
   const answered = new Map();
   for (const question of bank) {
     const card = cards.get(question.id), key = questionKey(question);
     if (card?.attempts > 0) answered.set(key, Math.max(answered.get(key) ?? 0, card.updated ?? 0));
   }
-  const ranked = rows.map(question => ({ question, key: questionKey(question), draw: random(),
-    unofficial: Number(question.proof !== "oficial"), seen: Number(answered.has(questionKey(question))) }));
-  ranked.sort((a, b) => a.unofficial - b.unofficial || a.seen - b.seen ||
+  const ranked = rows.filter(question => question.proof === "oficial").map(question => ({ question,
+    key: questionKey(question), draw: random(), seen: Number(answered.has(questionKey(question))) }));
+  ranked.sort((a, b) => a.seen - b.seen ||
     (a.seen ? answered.get(a.key) - answered.get(b.key) : (b.question.year || 0) - (a.question.year || 0)) ||
     a.draw - b.draw);
   const picked = new Map();

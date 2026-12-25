@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v49");
+  const shell = sw.store("opofuente-estudio-shell-v50");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -451,7 +451,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v49");
+    const shell = sw.store("opofuente-estudio-shell-v50");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1021,7 +1021,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v49");
+  const shell = sw.store("opofuente-estudio-shell-v50");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1141,7 +1141,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v49");
+  const shell = sw.store("opofuente-estudio-shell-v50");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1440,7 +1440,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v49");
+  const shell = sw.store("opofuente-estudio-shell-v50");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -1681,22 +1681,24 @@ test("Oficiales recientes: cinco tandas respondidas por bloque sin repetir mient
   const edition = await publicEdition();
   if (!edition) return t.skip("Sin edición pública local");
   const { officialSample, questionKey } = await import("../app/estudio-recorrido.mjs");
-  const { inStudyBank, matchesStudyScope } = run(await pageBlock("const gradable =", "const button =") +
-    await pageBlock("function matchesStudyScope", "function scopeBlocks"), {},
-    "return { inStudyBank, matchesStudyScope };");
+  const { inStudyBank, matchesStudyScope, officialKey, answerProof } = run(await pageBlock("const gradable =", "const button =") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody") +
+    await pageBlock("function matchesStudyScope", "function scopeBlocks"), { directory: edition.directory },
+    "return { inStudyBank, matchesStudyScope, officialKey, answerProof };");
   const repeating = [];
   for (const scope of ["tai", "gsi", "cyl"]) for (const [block, bank] of edition.blocks) {
     const rows = bank.filter(q => inStudyBank(q) && matchesStudyScope(q.b, q.t, scope));
     if (!rows.length) continue;
-    const official = new Set(rows.filter(q => q.proof === "oficial").map(questionKey));
+    const official = new Set(rows.filter(officialKey).map(questionKey));
     const cards = new Map(), done = new Set();
     for (let round = 1; round <= 5; round++) {
       const fresh = [...official].filter(key => !done.has(key)).length;
-      const tanda = officialSample(rows, bank, cards, 30);
+      const tanda = officialSample(rows.filter(officialKey), bank, cards, 30);
       const keys = tanda.rows.map(questionKey), where = `${scope} ${block}, tanda ${round}`;
       assert.equal(new Set(keys).size, keys.length, where);
+      assert.ok(tanda.rows.every(q => q.proof === "oficial" && answerProof(q) !== "Respuesta orientativa"), where);
       if (official.size < 30) continue;
-      assert.ok(tanda.rows.every(q => q.proof === "oficial"), where);
       assert.equal(tanda.repeated, Math.max(0, keys.length - fresh), where);
       assert.equal(keys.filter(key => done.has(key)).length, tanda.repeated, where);
       if (tanda.repeated && !repeating.includes(`${scope} ${block}`)) repeating.push(`${scope} ${block}`);
@@ -1704,7 +1706,7 @@ test("Oficiales recientes: cinco tandas respondidas por bloque sin repetir mient
       for (const key of keys) done.add(key);
     }
   }
-  assert.deepEqual(repeating, ["cyl c1"]);
+  assert.deepEqual(repeating, ["tai b1", "tai b2", "cyl c1"]);
 });
 
 test("Oficiales recientes: años en orden, sorteo dentro del año y repetición por antigüedad", async () => {
@@ -1717,34 +1719,105 @@ test("Oficiales recientes: años en orden, sorteo dentro del año y repetición 
   };
   const order = values => { let i = 0; return () => values[i++]; };
   assert.deepEqual(ids(new Map(), 4, order([0, .3, .2, .1, 0]))[0], ["n3", "n2", "n1", "v1"]);
-  assert.deepEqual(ids(new Map(), 5)[0].at(-1), "x", "las no oficiales solo completan");
+  assert.deepEqual(ids(new Map(), 5, order([0, .3, .2, .1]))[0], ["n3", "n2", "n1", "v1"], "las no oficiales no rellenan");
   const cards = new Map([["n1", { attempts: 1, updated: 9 }], ["n2", { attempts: 1, updated: 5 }],
     ["n3", { attempts: 0, updated: 0 }]]);
   assert.deepEqual(ids(cards, 4), [["n3", "v1", "n2", "n1"], 2]);
 });
 
 test("Oficiales recientes: el botón sortea sin repetir y avisa; el formulario a medida no cambia", async () => {
-  const code = await pageBlock('  // Solo el botón «Oficiales recientes»', '  ensureLazy(["downloads"]).then(() => { if (form.isConnected)') +
+  const code = await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody") +
+    await pageBlock('  // Solo el botón «Oficiales recientes»', '  ensureLazy(["downloads"]).then(() => { if (form.isConnected)') +
     await pageBlock("  form.onsubmit = e => {", "\n}\n\n/* Defecto por programa");
   const { officialSample } = await import("../app/estudio-recorrido.mjs");
   const loads = [], button = { dataset: { preset: "official" }, querySelector: () => null, setAttribute() {} };
   const values = { queue: "all", count: "30", order: "official", presentation: "test" };
   const form = { requestSubmit: () => form.onsubmit({ preventDefault() {} }) };
-  const rows = [{ id: "a", proof: "oficial", year: 2026 }], custom = [];
-  run(code, {
+  const rows = [{ id: "a", proof: "oficial", year: 2026 }, { id: "o", proof: "oficial", year: 2027, exam: "p" },
+    { id: "h", proof: "oficial", year: 2027, collectionAuthor: "haddouche" }, { id: "x", proof: "practica", year: 2027 }];
+  const custom = [], directory = { topics: [], blocks: [], exams: [{ id: "p", keyOrigin: "editorial" }] };
+  const scope = {
     form, document: { querySelectorAll: () => [button] }, cards: new Map([["a", { attempts: 1, updated: 1 }]]),
     queue: {}, size: {}, order: {}, presentation: {}, updateFilters() {}, topic: { value: "t" }, block: { value: "" },
     setTimeout() {}, pool: rows, poolKey: "k", wantedKeyFor: () => "k", wantedFor() {}, topicPackRows() {}, questions() {},
-    filtered: list => list, baseRows: list => list, pdfTopicFor() {}, directory: { topics: [], blocks: [] },
+    filtered: list => list, baseRows: list => list, pdfTopicFor() {}, directory,
     officialSample, studySample: (list, count, mode) => (custom.push(mode), []), mixTopics: list => list,
     number: new Intl.NumberFormat("es-ES"), loadSession: (mode, load) => loads.push(load()),
     FormData: class { get(name) { return values[name] ?? null; } },
-  }, "let studyFilters; document.querySelectorAll()[0].onclick(); form.requestSubmit();");
+  };
+  run(code, scope, "let studyFilters; document.querySelectorAll()[0].onclick(); form.requestSubmit();");
   const [preset, manual] = await Promise.all(loads);
   assert.deepEqual(preset.rows.map(q => q.id), ["a"]);
-  assert.match(preset.notice, /se repiten/);
+  assert.match(preset.notice, /^Solo hay 1 pregunta con clave oficial.*se repiten/);
   assert.equal(manual.notice, "", "el envío manual no hereda el botón");
   assert.deepEqual(custom, ["official"]);
+  delete directory.exams;
+  loads.length = 0;
+  run(code, scope, "let studyFilters; document.querySelectorAll()[0].onclick();");
+  await assert.rejects(loads[0], /procedencia de las claves/);
+});
+
+test("Temas: sin catálogo de exámenes, la fuente de los ejemplos no rompe la lectura", async () => {
+  const view = (await readFile(new URL("../app/estudio-tema-vista.mjs", import.meta.url), "utf8")).replaceAll("\r\n", "\n");
+  const block = view.slice(view.indexOf("  function source(q) {"), view.indexOf("  function examples("));
+  const read = exams => run(block, { directory: () => ({ exams }), questionSource: q => `${q.f}|${q.sourceUrl}` },
+    "return { source, sourceText };");
+  for (const exams of [undefined, []]) {
+    const { source, sourceText } = read(exams);
+    assert.equal(source({ exam: "e1" }), "e1|undefined");
+    assert.equal(source({ exam: "e1", f: "Propia", sourceUrl: "u" }), "Propia|u");
+    assert.equal(source({}), "");
+    assert.equal(sourceText({ exam: "e1" }), "e1");
+    assert.equal(sourceText({}), "");
+  }
+  const { source, sourceText } = read([{ id: "e1", title: "Examen", sourceUrl: "w" }]);
+  assert.equal(source({ exam: "e1" }), "Examen|w");
+  assert.equal(sourceText({ exam: "e1" }), "Examen");
+});
+
+test("Teclado: responder en simulacro y valorar un repaso no dejan el foco en el cuerpo", async () => {
+  const bind = await pageBlock("  // Intro o Espacio sobre el propio control", '  if (get("previous")) get("previous").onclick');
+  const actions = await pageBlock("async function choose(", "// Fin de una tanda con preguntas en blanco");
+  const session = { mode: "exam", deadline: Infinity, index: 0, answers: {}, ratings: {}, questions: [{ id: "a", c: 0 }] };
+  const document = { activeElement: null };
+  let nodes, pending;
+  // Cada pintado crea nodos nuevos y deja el foco en el cuerpo, como innerHTML.
+  const paint = () => {
+    document.activeElement = null;
+    nodes = new Map(['[data-choice="0"]', '[data-choice="1"]', "rating", "clear", "next"].map(id => {
+      const node = { id, dataset: { choice: id.includes('"1"') ? "1" : "0", rating: "3" },
+        focus: () => { document.activeElement = node; } };
+      return [id, node];
+    }));
+  };
+  const wire = run(`function wire() {\n${bind}\n}\n${actions}`, {
+    session, document, busy: false, get: id => nodes.get(id),
+    main: { querySelector: selector => nodes.get(selector), querySelectorAll: selector =>
+      [...nodes.values()].filter(node => selector === "[data-choice]" ? node.id.startsWith("[data-choice") : node.id === "rating") },
+    renderSession: () => { paint(); pending(); },
+    progress: { storeExam: async () => ({ revision: 1 }), answer: async () => ({}), Rating: {} }, cards: new Map(),
+    gradable: () => true, notify: assert.fail, finishSession: assert.fail, innerHeight: 800,
+  }, "return wire;");
+  pending = wire;
+  paint();
+  wire();
+  const press = async (id, { detail = 0, isTrusted = true, focused = true } = {}) => {
+    const node = nodes.get(id);
+    document.activeElement = focused ? node : null;
+    node.onclick({ detail, isTrusted, currentTarget: node });
+    await settleAll();
+    return document.activeElement?.id ?? null;
+  };
+  assert.equal(await press('[data-choice="1"]'), '[data-choice="1"]', "Intro o Espacio");
+  assert.equal(session.answers[0], 1);
+  assert.equal(await press('[data-choice="0"]', { detail: 1 }), null, "ratón");
+  assert.equal(await press('[data-choice="1"]', { isTrusted: false }), null, "atajo sobre la opción enfocada");
+  assert.equal(await press('[data-choice="0"]', { focused: false }), null, "el foco no estaba en la opción");
+  assert.equal(await press("clear"), '[data-choice="0"]', "dejar en blanco enfoca la que estaba marcada");
+  assert.equal(session.answers[0], undefined);
+  session.mode = "review";
+  assert.equal(await press("rating"), "next");
 });
 
 test("vista imprimible: cada enunciado una vez y los exámenes oficiales completos", async t => {
