@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v48");
+  const shell = sw.store("opofuente-estudio-shell-v49");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -451,7 +451,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v48");
+    const shell = sw.store("opofuente-estudio-shell-v49");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1021,7 +1021,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v48");
+  const shell = sw.store("opofuente-estudio-shell-v49");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1141,7 +1141,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v48");
+  const shell = sw.store("opofuente-estudio-shell-v49");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1440,7 +1440,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v48");
+  const shell = sw.store("opofuente-estudio-shell-v49");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -1675,4 +1675,119 @@ test("recarga con el tiempo agotado: se entrega sola y espera a la procedencia",
   await settleAll();
   assert.equal(out.shown, "Plantilla oficial");
   assert.equal(out.archived.correct, 1);
+});
+
+test("Oficiales recientes: cinco tandas respondidas por bloque sin repetir mientras queden oficiales", async t => {
+  const edition = await publicEdition();
+  if (!edition) return t.skip("Sin edición pública local");
+  const { officialSample, questionKey } = await import("../app/estudio-recorrido.mjs");
+  const { inStudyBank, matchesStudyScope } = run(await pageBlock("const gradable =", "const button =") +
+    await pageBlock("function matchesStudyScope", "function scopeBlocks"), {},
+    "return { inStudyBank, matchesStudyScope };");
+  const repeating = [];
+  for (const scope of ["tai", "gsi", "cyl"]) for (const [block, bank] of edition.blocks) {
+    const rows = bank.filter(q => inStudyBank(q) && matchesStudyScope(q.b, q.t, scope));
+    if (!rows.length) continue;
+    const official = new Set(rows.filter(q => q.proof === "oficial").map(questionKey));
+    const cards = new Map(), done = new Set();
+    for (let round = 1; round <= 5; round++) {
+      const fresh = [...official].filter(key => !done.has(key)).length;
+      const tanda = officialSample(rows, bank, cards, 30);
+      const keys = tanda.rows.map(questionKey), where = `${scope} ${block}, tanda ${round}`;
+      assert.equal(new Set(keys).size, keys.length, where);
+      if (official.size < 30) continue;
+      assert.ok(tanda.rows.every(q => q.proof === "oficial"), where);
+      assert.equal(tanda.repeated, Math.max(0, keys.length - fresh), where);
+      assert.equal(keys.filter(key => done.has(key)).length, tanda.repeated, where);
+      if (tanda.repeated && !repeating.includes(`${scope} ${block}`)) repeating.push(`${scope} ${block}`);
+      for (const q of tanda.rows) cards.set(q.id, { attempts: 1, updated: round });
+      for (const key of keys) done.add(key);
+    }
+  }
+  assert.deepEqual(repeating, ["cyl c1"]);
+});
+
+test("Oficiales recientes: años en orden, sorteo dentro del año y repetición por antigüedad", async () => {
+  const { officialSample } = await import("../app/estudio-recorrido.mjs");
+  const q = (id, year, proof = "oficial") => ({ id, year, proof });
+  const bank = [q("v1", 2020), q("n1", 2026), q("n2", 2026), q("n3", 2026), q("x", 2027, "practica")];
+  const ids = (cards, count, draw) => {
+    const out = officialSample(bank, bank, cards, count, draw);
+    return [out.rows.map(row => row.id), out.repeated];
+  };
+  const order = values => { let i = 0; return () => values[i++]; };
+  assert.deepEqual(ids(new Map(), 4, order([0, .3, .2, .1, 0]))[0], ["n3", "n2", "n1", "v1"]);
+  assert.deepEqual(ids(new Map(), 5)[0].at(-1), "x", "las no oficiales solo completan");
+  const cards = new Map([["n1", { attempts: 1, updated: 9 }], ["n2", { attempts: 1, updated: 5 }],
+    ["n3", { attempts: 0, updated: 0 }]]);
+  assert.deepEqual(ids(cards, 4), [["n3", "v1", "n2", "n1"], 2]);
+});
+
+test("Oficiales recientes: el botón sortea sin repetir y avisa; el formulario a medida no cambia", async () => {
+  const code = await pageBlock('  // Solo el botón «Oficiales recientes»', '  ensureLazy(["downloads"]).then(() => { if (form.isConnected)') +
+    await pageBlock("  form.onsubmit = e => {", "\n}\n\n/* Defecto por programa");
+  const { officialSample } = await import("../app/estudio-recorrido.mjs");
+  const loads = [], button = { dataset: { preset: "official" }, querySelector: () => null, setAttribute() {} };
+  const values = { queue: "all", count: "30", order: "official", presentation: "test" };
+  const form = { requestSubmit: () => form.onsubmit({ preventDefault() {} }) };
+  const rows = [{ id: "a", proof: "oficial", year: 2026 }], custom = [];
+  run(code, {
+    form, document: { querySelectorAll: () => [button] }, cards: new Map([["a", { attempts: 1, updated: 1 }]]),
+    queue: {}, size: {}, order: {}, presentation: {}, updateFilters() {}, topic: { value: "t" }, block: { value: "" },
+    setTimeout() {}, pool: rows, poolKey: "k", wantedKeyFor: () => "k", wantedFor() {}, topicPackRows() {}, questions() {},
+    filtered: list => list, baseRows: list => list, pdfTopicFor() {}, directory: { topics: [], blocks: [] },
+    officialSample, studySample: (list, count, mode) => (custom.push(mode), []), mixTopics: list => list,
+    number: new Intl.NumberFormat("es-ES"), loadSession: (mode, load) => loads.push(load()),
+    FormData: class { get(name) { return values[name] ?? null; } },
+  }, "let studyFilters; document.querySelectorAll()[0].onclick(); form.requestSubmit();");
+  const [preset, manual] = await Promise.all(loads);
+  assert.deepEqual(preset.rows.map(q => q.id), ["a"]);
+  assert.match(preset.notice, /se repiten/);
+  assert.equal(manual.notice, "", "el envío manual no hereda el botón");
+  assert.deepEqual(custom, ["official"]);
+});
+
+test("vista imprimible: cada enunciado una vez y los exámenes oficiales completos", async t => {
+  const edition = await publicEdition();
+  if (!edition) return t.skip("Sin edición pública local");
+  const { directory, blocks } = edition;
+  const { printContexts } = await import("../app/estudio-recorrido.mjs");
+  const code = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function printableView", "function incidentText");
+  let html = "";
+  const { paperRows, printableView } = run(code, {
+    printContexts, notify() {}, setSesion() {}, esc: String, readingText: String, window: {},
+    heading: (title, detail) => detail, setMain: (view, content) => { html = content; }, get: () => ({}),
+  }, "return { paperRows, printableView };");
+  const bank = [...blocks.values()].flat();
+  const count = pattern => html.match(pattern)?.length ?? 0;
+  const check = (rows, printed, name) => {
+    const contexts = new Set(rows.slice(0, printed).map(q => q.context?.trim()).filter(Boolean));
+    assert.equal(count(/class="print-question"/g), printed, name);
+    assert.equal(count(/<tr><th>\d+<\/th>/g), printed, name);
+    assert.equal(count(/<span>\d+\. /g), printed, name);
+    assert.equal(count(/class="print-context reading"/g), contexts.size, name);
+  };
+  for (const exam of directory.exams) {
+    const rows = paperRows(bank, exam);
+    printableView(rows, exam.title, null, { complete: true });
+    check(rows, rows.length, exam.id);
+    assert.doesNotMatch(html, /se imprimen las primeras/, exam.id);
+  }
+  const rows = bank.filter(q => Number.isInteger(q.c) && q.o?.length).slice(0, 150);
+  printableView(rows, "A medida");
+  check(rows, 100, "a medida");
+  assert.match(html, /se imprimen las primeras 100/);
+});
+
+test("vista imprimible: rango seguido y remisión cuando las preguntas van salteadas", async () => {
+  const { printContexts } = await import("../app/estudio-recorrido.mjs");
+  const seguidas = printContexts([{ context: "A" }, { context: "A " }, {}]);
+  assert.deepEqual([...seguidas.intro], [[0, { title: "Enunciado para las preguntas 1 a 2", text: "A" }]]);
+  assert.equal(seguidas.refs.size, 0);
+  const salteadas = printContexts([{ context: "A" }, { context: "B" }, { context: "A" }]);
+  assert.equal(salteadas.intro.get(0).title, "Enunciado 1, para las preguntas 1 y 3");
+  assert.equal(salteadas.intro.get(1).title, "Enunciado para la pregunta 2");
+  assert.deepEqual([...salteadas.refs], [[0, "Ver enunciado 1"], [2, "Ver enunciado 1"]]);
 });

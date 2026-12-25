@@ -19,6 +19,56 @@ export function questionCoverage(rows, topicFor, sectionFor) {
   return counts;
 }
 
+// «Oficiales recientes»: primero las oficiales sin responder, por año y sorteadas
+// dentro de cada uno; agotadas, las que hace más que se contestaron. Las no
+// oficiales solo completan una selección que no llega con las oficiales.
+export function officialSample(rows, bank, cards, count, random = Math.random) {
+  const answered = new Map();
+  for (const question of bank) {
+    const card = cards.get(question.id), key = questionKey(question);
+    if (card?.attempts > 0) answered.set(key, Math.max(answered.get(key) ?? 0, card.updated ?? 0));
+  }
+  const ranked = rows.map(question => ({ question, key: questionKey(question), draw: random(),
+    unofficial: Number(question.proof !== "oficial"), seen: Number(answered.has(questionKey(question))) }));
+  ranked.sort((a, b) => a.unofficial - b.unofficial || a.seen - b.seen ||
+    (a.seen ? answered.get(a.key) - answered.get(b.key) : (b.question.year || 0) - (a.question.year || 0)) ||
+    a.draw - b.draw);
+  const picked = new Map();
+  for (const row of ranked) {
+    if (picked.size >= count) break;
+    if (!picked.has(row.key)) picked.set(row.key, row);
+  }
+  const chosen = [...picked.values()];
+  return { rows: chosen.map(row => row.question), repeated: chosen.filter(row => row.seen).length };
+}
+
+// Hoja impresa: cada enunciado compartido sale una vez, antes de su primera
+// pregunta (índices en intro). Si sus preguntas no van seguidas, cada una
+// remite a él (refs).
+export function printContexts(rows) {
+  const groups = new Map();
+  rows.forEach((question, i) => {
+    const text = question.context?.trim();
+    if (!text) return;
+    if (!groups.has(text)) groups.set(text, []);
+    groups.get(text).push(i);
+  });
+  const intro = new Map(), refs = new Map();
+  let scattered = 0;
+  for (const [text, at] of groups) {
+    const numbers = at.map(i => i + 1);
+    let title = at.length === 1 ? `Enunciado para la pregunta ${numbers[0]}` :
+      `Enunciado para las preguntas ${numbers[0]} a ${numbers.at(-1)}`;
+    if (at.at(-1) - at[0] !== at.length - 1) {
+      const label = ++scattered;
+      title = `Enunciado ${label}, para las preguntas ${numbers.slice(0, -1).join(", ")} y ${numbers.at(-1)}`;
+      for (const i of at) refs.set(i, `Ver enunciado ${label}`);
+    }
+    intro.set(at[0], { title, text });
+  }
+  return { intro, refs };
+}
+
 // Respuestas, consultas y valoraciones van por posición: al insertar, mover o
 // quitar preguntas tienen que seguir a la suya por ID. Si la actual se ha
 // quitado, la posición pasa a la siguiente que quede.

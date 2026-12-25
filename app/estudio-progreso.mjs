@@ -368,6 +368,32 @@ function mergeCard(local, copy) {
   return merged;
 }
 
+// Dos tandas con la misma clave: si es la misma, gana la que lleve más
+// respuestas; si no, la empezada gana a la intacta y después la tocada más tarde.
+const lastTouch = run => run.answers.at(-1)?.date ?? run.date;
+function keptRun(a, b) {
+  const progressed = a.id === b.id ? a.answers.length - b.answers.length :
+    Number(a.answers.length > 0) - Number(b.answers.length > 0);
+  return (progressed || lastTouch(a) - lastTouch(b) || a.answers.length - b.answers.length ||
+    a.id.localeCompare(b.id)) >= 0 ? a : b;
+}
+
+// La ficha más reciente manda en el apartado abierto; posiciones, tandas,
+// apartados leídos e historial se unen para no perder trabajo.
+function mergeGuided(local, copy) {
+  const latest = copy.updated > local.updated ? copy : local;
+  const older = latest === copy ? local : copy;
+  const history = new Map([...local.history, ...copy.history].map(run => [run.id, run]));
+  const active = {};
+  for (const [key, run] of [...Object.entries(local.active), ...Object.entries(copy.active)]) {
+    if (!history.has(run.id)) active[key] = Object.hasOwn(active, key) ? keptRun(active[key], run) : run;
+  }
+  return { ...latest, section: latest.section ?? older.section,
+    positions: { ...older.positions, ...latest.positions }, active,
+    read: [...new Set([...local.read, ...copy.read])],
+    history: [...history.values()].sort((a, b) => a.date - b.date) };
+}
+
 export function importProgress(data) {
   if (data?.format !== "opofuente" || data.version !== 1 || !Array.isArray(data.cards) || !Array.isArray(data.exams)) {
     throw Error("Elige un archivo de progreso exportado por Testario.");
@@ -413,13 +439,7 @@ export function importProgress(data) {
       const key = guidedKey(item.id);
       const lookup = settings.get(key);
       lookup.onsuccess = () => {
-        if (!lookup.result) return settings.put(item, key);
-        const previous = lookup.result;
-        const latest = item.updated > previous.updated ? item : previous;
-        const history = new Map([...previous.history, ...item.history].map(run => [run.id, run]));
-        const active = Object.fromEntries(Object.entries(latest.active).filter(([, run]) => !history.has(run.id)));
-        settings.put({ ...latest, active, read: [...new Set([...previous.read, ...item.read])],
-          history: [...history.values()].sort((a, b) => a.date - b.date) }, key);
+        settings.put(lookup.result ? mergeGuided(lookup.result, item) : item, key);
       };
     }
     for (const [name, rows, merge] of [["cards", cards, mergeCard],

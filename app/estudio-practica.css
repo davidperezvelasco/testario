@@ -102,6 +102,8 @@
 /* Vista imprimible (Tests/Simulacros) y reglas de impresión */
 .of .printable { width: min(100%, var(--of-width)); margin-inline: auto; display: grid; gap: var(--of-s4); }
 .of .printable ol.print-questions { padding-inline-start: 26px; display: grid; gap: var(--of-s5); }
+.of .printable ol.print-questions > li.print-shared { list-style: none; }
+.of .printable .print-shared h3 { margin-block: 0 var(--of-s4); break-after: avoid; }
 .of .printable .print-sheet table { border-collapse: collapse; width: 100%; }
 .of .printable .print-sheet :is(th, td) { border: 1px solid var(--of-edge); padding: 6px 8px; text-align: center; }
 @media print {
@@ -110,6 +112,7 @@
   .of main { padding: 0 !important; }
   .of .print-sheet, .of .print-keys { break-before: page; }
   .of .printable ol.print-questions > li { break-inside: avoid; }
+  .of .printable ol.print-questions > li.print-shared { break-inside: auto; break-after: avoid; }
 }
 
 /* Métricas compartidas de Repaso y resultados */

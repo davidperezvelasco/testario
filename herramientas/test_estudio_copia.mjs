@@ -325,3 +325,60 @@ test("importar: copias anteriores sin fechas de marca", async () => {
   for (const [local, copy] of [[later, reflagged], [reflagged, later]]) assert.equal((await merged(local, copy))[0], 1);
   assert.throws(() => progress.importProgress(old({ updated: 0, doubtAt: "ayer" })), /registro de progreso inválido/);
 });
+
+// Fusión del progreso de un tema al importar.
+const tanda = (id, answered, date, extra = {}) => ({ id, kind: "final", section: null, date,
+  items: Array.from({ length: 15 }, (_, i) => ({ id: `q${i}`, section: "s1", title: "Apartado" })),
+  answers: Array.from({ length: answered }, (_, i) => ({ choice: 0, correct: true, date: date + i + 1 })), ...extra });
+const ficha = (updated, extra = {}) => ({ id: "tema", section: "s1", updated, positions: {}, read: [], active: {}, history: [], ...extra });
+const finished = run => ({ ...run, total: 15, correct: run.answers.length, groups: [] });
+const guidedBackup = row => ({ format: "opofuente", version: 1, cards: [], exams: [], guided: [row] });
+
+// Importa «copy» sobre «local» en los dos sentidos, dos veces, y exige el mismo resultado.
+async function bothWays(local, copy) {
+  await progress.allCards();
+  const results = [];
+  for (const [mine, theirs] of [[local, copy], [copy, local]]) {
+    reset();
+    await progress.importProgress(guidedBackup(structuredClone(mine)));
+    await progress.importProgress(guidedBackup(structuredClone(theirs)));
+    const once = await progress.guidedStudy("tema");
+    await progress.importProgress(guidedBackup(structuredClone(theirs)));
+    assert.deepEqual(await progress.guidedStudy("tema"), once, "repetir la importación no cambia nada");
+    results.push(once);
+  }
+  assert.deepEqual(results[0], results[1]);
+  return results[0];
+}
+
+test("copia: abrir otro apartado después no borra el test final ni su posición", async () => {
+  const merged = await bothWays(
+    ficha(100, { positions: { s1: 400 }, active: { final: tanda("f1", 10, 50) }, read: ["s1"] }),
+    ficha(200, { section: "s2", positions: { s2: 30 } }));
+  assert.equal(merged.active.final.answers.length, 10);
+  assert.deepEqual(merged.positions, { s1: 400, s2: 30 });
+  assert.equal(merged.section, "s2");
+  assert.deepEqual(merged.read, ["s1"]);
+});
+
+test("copia: de la misma tanda se conserva la que lleva más respuestas", async () => {
+  const merged = await bothWays(ficha(100, { active: { final: tanda("f1", 10, 50) } }),
+    ficha(200, { active: { final: tanda("f1", 5, 50) } }));
+  assert.equal(merged.active.final.answers.length, 10);
+});
+
+test("copia: entre tandas distintas, la empezada gana a la intacta y después la más reciente", async () => {
+  const untouched = await bothWays(ficha(100, { active: { final: tanda("f1", 10, 50) } }),
+    ficha(200, { active: { final: tanda("f2", 0, 150) } }));
+  assert.equal(untouched.active.final.id, "f1");
+  const later = await bothWays(ficha(100, { active: { final: tanda("f1", 10, 50) } }),
+    ficha(200, { active: { final: tanda("f2", 3, 150) } }));
+  assert.equal(later.active.final.id, "f2");
+});
+
+test("copia: una tanda terminada en un dispositivo no reaparece como pendiente", async () => {
+  const merged = await bothWays(ficha(300, { active: { final: tanda("f1", 10, 50) } }),
+    ficha(200, { history: [finished(tanda("f1", 15, 50))] }));
+  assert.deepEqual(merged.active, {});
+  assert.equal(merged.history.length, 1);
+});

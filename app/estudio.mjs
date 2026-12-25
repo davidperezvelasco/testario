@@ -1,7 +1,7 @@
 import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
 import { enableDownloads, watchUpdate, applyUpdate, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
-import { examRecord, examSheet, pendingQuestions, questionCoverage, questionKey, realign, realignCase, studyStreak } from "./estudio-recorrido.mjs";
+import { examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, realign, realignCase, studyStreak } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
 
@@ -1165,6 +1165,8 @@ function studySetup() {
     // Cantidad, orden y presentación no cambian el banco: no recargar.
     if (!["count", "order", "presentation"].includes(event.target.name)) cargarBanco();
   });
+  // Solo el botón «Oficiales recientes»; el orden del formulario a medida no cambia.
+  let officialPreset = false;
   document.querySelectorAll(".study-preset").forEach(btn => {
     btn.onclick = () => {
       const preset = btn.dataset.preset;
@@ -1186,7 +1188,9 @@ function studySetup() {
       // Si no hay tema ni bloque elegidos, carga un solo bloque (en vez de b1-b4).
       const elegido = !topic.value && !block.value ? eligeBloquePreset(preset === "official" ? 30 : 15) : "";
       if (elegido) block.value = elegido;
+      officialPreset = preset === "official";
       form.requestSubmit();
+      officialPreset = false;
       // El bloque al azar vale para esta tanda: no queda fijado en el formulario.
       if (elegido) block.value = "";
       studyFilters = new FormData(form);
@@ -1220,6 +1224,7 @@ function studySetup() {
     e.preventDefault();
     const data = new FormData(form);
     studyFilters = data;
+    const official = officialPreset;
     loadSession("study", async () => {
       const chosen = data.get("block");
       const key = wantedKeyFor(data);
@@ -1237,9 +1242,14 @@ function studySetup() {
       const presentation = data.get("presentation");
       const name = pdfTopicFor(data.get("topic"))?.title ?? directory.topics.find(t => t.id === data.get("topic"))?.title ??
         directory.blocks.find(b => b.id === chosen)?.name;
+      const recent = official ? officialSample(rows, bank, cards, count) : null;
+      const notice = !recent?.repeated ? "" : recent.repeated === recent.rows.length ?
+        "Ya has respondido las oficiales de esta selección: se repiten, empezando por las que hace más que contestaste." :
+        `Quedaban pocas oficiales sin responder: ${recent.repeated === 1 ? "1 pregunta de esta tanda es repetida" :
+          `${number.format(recent.repeated)} preguntas de esta tanda son repetidas`}.`;
       return { title: name || "Test de estudio", partial: bank.partial, newOnly: data.get("queue") === "new", rememberIds: full,
-        compact: presentation !== "test", recall: presentation === "recall", mix: order === "mix",
-        rows: order === "mix" ? mixTopics(studySample(rows, rows.length, true), count) :
+        compact: presentation !== "test", recall: presentation === "recall", mix: order === "mix", notice,
+        rows: recent ? recent.rows : order === "mix" ? mixTopics(studySample(rows, rows.length, true), count) :
           studySample(rows, count, order === "official" ? "official" : order === "recent") };
     });
   };
@@ -1379,7 +1389,8 @@ function examSetup() {
       const data = await loadExamRows(new FormData(form));
       const { rows, notice, cancelled } = data;
       if (cancelled) return;
-      printableView(rows, examTitle(data), () => examSetup());
+      // Un examen oficial se imprime entero.
+      printableView(rows, examTitle(data), () => examSetup(), { complete: Boolean(data.origin) });
       if (notice) notify(notice);
     } catch (error) { notify(error.message); }
   };
@@ -3984,18 +3995,22 @@ function resultQuestion(index) {
   if (get("next-result")) get("next-result").onclick = () => resultQuestion(index + 1);
 }
 
-function printableView(rows, title, onBack) {
+function printableView(rows, title, onBack, { complete = false } = {}) {
   const todos = (rows ?? []).filter(q => Array.isArray(q.o) && q.o.length);
   if (!todos.length) {
     notify("No hay preguntas para imprimir en esta selección.");
     return;
   }
   const MAX_PRINT = 100;
-  const usable = todos.slice(0, MAX_PRINT);
-  const recortado = todos.length > MAX_PRINT;
+  const usable = complete ? todos : todos.slice(0, MAX_PRINT);
+  const recortado = usable.length < todos.length;
   setSesion(null);
-  const questions = usable.map((q, i) => `<li>
-    ${q.context ? `<div class="print-context reading">${readingText(q.context)}</div>` : ""}
+  const { intro, refs } = printContexts(usable);
+  const shared = i => intro.has(i) ? `<li class="print-shared"><h3>${esc(intro.get(i).title)}</h3>
+    <div class="print-context reading">${readingText(intro.get(i).text)}</div></li>` : "";
+  // «value» fija el número: los enunciados ocupan su propio elemento, sin numerar.
+  const questions = usable.map((q, i) => `${shared(i)}<li value="${i + 1}">
+    ${refs.has(i) ? `<p class="muted">${esc(refs.get(i))}</p>` : ""}
     <p class="print-question">${esc(q.e)}</p>
     ${q.code ? `<pre class="reading-code" tabindex="0"><code>${esc(q.code)}</code></pre>` : ""}
     <ol class="print-options" type="A">${q.o.map(opt => `<li>${esc(opt)}</li>`).join("")}</ol>
