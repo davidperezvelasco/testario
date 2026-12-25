@@ -39,7 +39,10 @@ function read(store, method, key) {
 
 // Días de estudio: una clave por día en settings, así unir copias es unir conjuntos.
 const madridDay = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid", dateStyle: "short" });
-export const studyDay = (time = Date.now()) => madridDay.format(new Date(time));
+export function studyDay(time = Date.now()) {
+  const date = new Date(time);
+  return Number.isFinite(+date) ? madridDay.format(date) : null;
+}
 const putDay = (tx, day) => tx.objectStore("settings").put(day, `day:${day}`);
 export const allStudyDays = () => read("settings", "getAll", IDBKeyRange.bound("day:", "day:\uffff"));
 
@@ -47,7 +50,7 @@ export const allStudyDays = () => read("settings", "getAll", IDBKeyRange.bound("
 function knownDays(cards, exams, guided) {
   const times = [...cards.map(card => card.updated), ...exams.map(exam => exam.date),
     ...guided.flatMap(row => [row.updated, ...(row.history ?? []).map(run => run.date)])];
-  return [...new Set(times.filter(time => time > 0 && Number.isFinite(+new Date(time))).map(studyDay))];
+  return [...new Set(times.filter(time => time > 0).map(studyDay).filter(Boolean))];
 }
 
 export async function seedStudyDays() {
@@ -404,7 +407,23 @@ export async function exportProgress() {
 }
 
 function validDate(value) {
-  return (typeof value === "string" || value instanceof Date) && Number.isFinite(+new Date(value));
+  if (value instanceof Date) return Number.isFinite(+value);
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return false;
+  // Date.parse normaliza el 30 de febrero al mes siguiente.
+  return !/^\d{4}-\d{2}-\d{2}/.test(value) || validDay(value.slice(0, 10));
+}
+
+function checkTime(value, field, signed = false) {
+  if (!Number.isFinite(value) || (!signed && value < 0) || !Number.isFinite(+new Date(value))) {
+    throw Error(`El archivo contiene un registro de progreso inválido. Revisa la fecha de ${field}.`);
+  }
+  return true;
+}
+
+function validDay(day) {
+  if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const date = new Date(day);
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === day;
 }
 
 // La hoja de un simulacro es opcional (las copias antiguas no la traen), pero
@@ -421,22 +440,28 @@ function validExamSheet({ ids, answers, blocks }) {
 
 function validatedCard(row) {
   if (!row || typeof row.id !== "string" || !row.id || typeof row.block !== "string" ||
-      !Number.isFinite(row.updated) || row.updated < 0 ||
       !Number.isInteger(row.attempts) || !Number.isInteger(row.hits) || row.hits < 0 || row.hits > row.attempts ||
       ![true, false, null].includes(row.last) || ![undefined, 0, 1].includes(row.missRecovery) ||
       typeof row.doubt !== "boolean" || typeof row.errata !== "boolean" ||
-      (row.assisted !== undefined && (!Number.isInteger(row.assisted) || row.assisted < 0 || row.assisted > row.attempts)) ||
-      MARKS.some(field => row[`${field}At`] !== undefined && (!Number.isFinite(row[`${field}At`]) || row[`${field}At`] < 0))) {
+      (row.assisted !== undefined && (!Number.isInteger(row.assisted) || row.assisted < 0 || row.assisted > row.attempts))) {
     throw Error("El archivo contiene un registro de progreso inválido.");
+  }
+  checkTime(row.updated, "cards.updated");
+  for (const field of MARKS) {
+    const key = `${field}At`;
+    if (row[key] !== undefined) checkTime(row[key], `cards.${key}`);
   }
   if (row.card !== undefined) {
     const card = row.card;
     const fields = ["stability", "difficulty", "elapsed_days", "scheduled_days", "reps", "lapses", "learning_steps"];
-    if (!card || !validDate(card.due) || (card.last_review != null && !validDate(card.last_review)) ||
-        ![0, 1, 2, 3].includes(card.state) || fields.some(key => !Number.isFinite(card[key]) || card[key] < 0)) {
+    if (!card || ![0, 1, 2, 3].includes(card.state) || fields.some(key => !Number.isFinite(card[key]) || card[key] < 0)) {
       throw Error("El archivo contiene una ficha de repaso inválida.");
     }
-    row.card = { ...card, due: new Date(card.due), last_review: card.last_review ? new Date(card.last_review) : undefined };
+    for (const key of ["due", "last_review"]) {
+      if (key === "last_review" && card[key] == null) continue;
+      if (!validDate(card[key])) throw Error(`La fecha de cards.card.${key} no es válida.`);
+    }
+    return { ...row, card: { ...card, due: new Date(card.due), last_review: card.last_review ? new Date(card.last_review) : undefined } };
   }
   return row;
 }
@@ -498,16 +523,18 @@ export function importProgress(data) {
   const cards = data.cards.map(validatedCard);
   const exams = data.exams.map(row => {
     if (!row || typeof row.id !== "string" || typeof row.title !== "string" ||
-        ["date", "correct", "wrong", "blank", "score", "denom"].some(key => !Number.isFinite(row[key])) ||
+        ["correct", "wrong", "blank", "score", "denom"].some(key => !Number.isFinite(row[key])) ||
         ![0, 2, 3, 4].includes(row.denom) || !validExamSheet(row)) throw Error("El archivo contiene un simulacro inválido.");
+    checkTime(row.date, "exams.date");
     return row;
   });
   const cases = Object.entries(data.cases ?? {});
-  if (cases.some(([id, date]) => !validCaseId(id) || !Number.isFinite(date))) {
-    throw Error("El archivo contiene un supuesto inválido.");
+  for (const [id, date] of cases) {
+    if (!validCaseId(id)) throw Error("El archivo contiene un supuesto inválido.");
+    checkTime(date, "cases", true); // Una fecha negativa desmarca el supuesto.
   }
   const guided = data.guided ?? [];
-  if (!Array.isArray(guided) || !guided.every(validGuidedStudy)) {
+  if (!Array.isArray(guided) || !guided.every(row => validGuidedStudy(row, { time: checkTime }))) {
     throw Error("El archivo contiene un progreso de tema no válido.");
   }
   // Las copias antiguas no traen borradores.
@@ -518,8 +545,8 @@ export function importProgress(data) {
   }
   // Las copias antiguas no traen días: se deducen de sus fechas.
   const days = data.days ?? knownDays(cards, exams, guided);
-  if (!Array.isArray(days) || !days.every(day => typeof day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(day))) {
-    throw Error("El archivo contiene un día de estudio inválido.");
+  if (!Array.isArray(days) || !days.every(validDay)) {
+    throw Error("El archivo contiene un día de estudio inválido en days.");
   }
   return transaction(["cards", "exams", "settings"], "readwrite", tx => {
     const settings = tx.objectStore("settings");

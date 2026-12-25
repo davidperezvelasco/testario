@@ -47,7 +47,9 @@ async function worker() {
     if (net.offline) throw TypeError("sin red");
     net.calls.push(url);
     if (net.down(url)) return new Response("", { status: 503 });
-    return url === INDEX ? new Response(JSON.stringify(net.manifest)) : new Response("abc");
+    if (url === INDEX) return Response.json(net.manifest);
+    if (/\/(pdf-catalogo|glosario|descargas|examenes)-/.test(url)) return Response.json([]);
+    return new Response("abc");
   };
   await import(`../app/estudio-sw.mjs?offline-${++instance}`);
 
@@ -178,11 +180,11 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v55");
+  const shell = sw.store("opofuente-estudio-shell-v56");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
-  sw.net.manifest = { edition: "new", ...lazy };
+  sw.net.manifest = { edition: "new", blocks: [], ...lazy };
   sw.net.down = url => url === dataUrl(lazy.examsFile);
   const stored = async () => (await (await shell.match(INDEX)).json()).edition;
   // Revalidación en segundo plano y recarga explícita, con un fichero caído.
@@ -197,6 +199,52 @@ test("índice publicado: solo sustituye al guardado cuando sus ficheros perezoso
   assert.equal(sw.writes.at(-1), INDEX, "el índice se escribe el último");
   const runtime = sw.store("opofuente-estudio-runtime-v1").data;
   assert.ok(Object.values(lazy).every(name => runtime.has(dataUrl(name))));
+});
+
+test("catálogos: un 200 inválido no sustituye la edición completa y se recupera al volver la red", async () => {
+  const sw = await worker();
+  assert.ok((await sw.save(false)).ok);
+  const path = hash => `examenes-${hash}.json`;
+  const next = dataUrl(path(B));
+  const runtime = sw.store("opofuente-estudio-runtime-v1");
+  const online = globalThis.fetch;
+  const exams = [{ id: "x", title: "Examen", blocks: ["b1"] }];
+  let body;
+  globalThis.fetch = async request => keyOf(request) === next && !sw.net.offline ? new Response(body) : online(request);
+  sw.net.manifest = { blocks: [], examsFile: path(A) };
+  await sw.request(INDEX, "reload");
+  sw.net.manifest = { blocks: [], examsFile: path(B) };
+  for (body of ["<html>Acceso</html>", '[{"id":', "{}", "[null]", '[{"id":"x"}]']) {
+    assert.equal((await (await sw.request(INDEX, "reload")).json()).examsFile, path(A));
+    await sw.request(next); // La petición directa tampoco contamina la caché.
+    assert.equal(await runtime.match(next), undefined);
+    sw.net.offline = true;
+    assert.equal((await (await sw.request(INDEX)).json()).examsFile, path(A));
+    assert.deepEqual(await (await sw.request(dataUrl(path(A)))).json(), []);
+    assert.equal(await (await sw.request(chunkUrl(A))).text(), "abc");
+    sw.net.offline = false;
+  }
+  await runtime.put(next, new Response("<html>Portal antiguo</html>"));
+  body = JSON.stringify(exams);
+  assert.equal((await (await sw.request(INDEX, "reload")).json()).examsFile, path(B));
+  sw.net.offline = true;
+  assert.deepEqual(await (await sw.request(next)).json(), exams);
+  assert.equal((await sw.list())[0].partial, false);
+  sw.net.offline = false;
+  await runtime.put(next, Response.json({}));
+  assert.deepEqual(await (await sw.request(next)).json(), exams, "repara también al consultar sin revalidar el índice");
+  sw.net.offline = true;
+  assert.deepEqual(await (await sw.request(next)).json(), exams);
+});
+
+test("un índice ilegible o incompatible tampoco sustituye al guardado", async () => {
+  const sw = await worker();
+  const initial = await (await sw.request(INDEX)).json();
+  for (const body of ["<html>", "[", "{}", '{"blocks":[],"downloadsFile":"otra.json"}']) {
+    globalThis.fetch = async () => new Response(body);
+    assert.deepEqual(await (await sw.request(INDEX, "no-cache")).json(), initial);
+    assert.deepEqual(await (await sw.request(INDEX)).json(), initial);
+  }
 });
 
 // json() vive en la página: se ejecuta su bloque con red e índice simulados.
@@ -495,7 +543,7 @@ test("Continuar: una pregunta que solo falta en las descargas no borra la tanda"
 test("actualización: el armazón no sale de la caché HTTP y creditos.json es opcional", async () => {
   const install = async (failing, manifest = {}) => {
     const sw = await worker();
-    sw.net.manifest = manifest;
+    sw.net.manifest = { blocks: [], ...manifest };
     const online = globalThis.fetch;
     // Caché HTTP con max-age: en modo normal devuelve la copia anterior.
     globalThis.fetch = async (request, init) => {
@@ -504,7 +552,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v55");
+    const shell = sw.store("opofuente-estudio-shell-v56");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -536,7 +584,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
   await assert.rejects(update.done, /catálogo/);
   let retry;
   update.sw.net.offline = false;
-  globalThis.fetch = async request => Response.json(keyOf(request) === INDEX ? { pdfTopicsFile } : []);
+  globalThis.fetch = async request => Response.json(keyOf(request) === INDEX ? { blocks: [], pdfTopicsFile } : []);
   update.sw.handlers.install({ waitUntil: promise => { retry = promise; } });
   await retry;
   update.sw.net.offline = true;
@@ -803,6 +851,49 @@ test("Arranque: Repaso espera el inventario y valida el supuesto local sin pedir
   await boot;
   assert.deepEqual(calls, ["packs-list", "local.json"]);
   assert.deepEqual(answers, [true, false, undefined]);
+});
+
+test("Inicio: ni el inventario ni el progreso guiado tardíos cambian la vista o el foco", async () => {
+  const code = await pageBlock("function packPractices()", "// Antes un supuesto descargado") +
+    await pageBlock("async function home()", "async function continuePractice") +
+    await pageBlock("async function go(view)", "function exitSession") +
+    await pageBlock("function updateDownloads", "function packNeedsUpdate") +
+    await pageBlock("  const controlled = navigator.serviceWorker", "  await progress.migrateLegacy()");
+  for (const delay of ["packs-list", "guided", "install"]) for (const view of ["review", "study", "guided"]) {
+    let release, focus, html;
+    const gate = new Promise(resolve => { release = resolve; });
+    const pack = { id: "tema-x", kind: "tema", savedAt: 1 };
+    const saved = { packId: pack.id, title: "Tema X", index: 1, savedAt: 2, questionIds: ["a", "b"] };
+    const setMain = (name, content) => { focus = name; html = content; };
+    const api = run(code, {
+      navigator: { serviceWorker: { controller: delay !== "install" } }, enableDownloads: () => true,
+      downloadCommand: async type => {
+        assert.equal(type, "packs-list");
+        if (delay !== "guided") await gate;
+        return { packs: [pack] };
+      },
+      progress: { allGuidedStudies: async () => { if (delay === "guided") await gate; return []; } },
+      savedDownloads: new Map(), initialDownloads: null, loadedPacks: false, launchVersion: 0, homeVersion: undefined,
+      cards: new Map(), directory: {}, libraryChoice: {}, getProgram() {}, directoryPrograms: () => [],
+      packPracticeKey: "test", localStorage: { getItem: () => JSON.stringify({ [pack.id]: saved }) },
+      savedPractice: () => null, pausedExam: null, siguientePaso: () => ({}), civilDate: { format: () => "" },
+      esc: String, get: () => null, setMain, setSesion() {}, offerUpdate() {}, activeView: "home",
+      session: null, result: null, guided: {}, lazyForView: { [view]: ["pdfTopics"] },
+      ensureLazy: async () => { if (delay === "install") await gate; }, studyScopeForProgram() {}, studyScopePreselect: "",
+      pages: { [view]: () => setMain(view, view) },
+    }, "return { home, go, inventory };");
+    const start = api.home();
+    await settleAll();
+    const opening = api.go(view);
+    if (delay !== "install") await opening;
+    release();
+    await Promise.all([start, opening, api.inventory]);
+    await settleAll();
+    assert.equal(focus, view, delay);
+    assert.equal(html, view);
+    await api.home();
+    assert.match(html, /Continuar \(pregunta 2\)/);
+  }
 });
 
 test("Repaso sin caseFile: supuestos descargados y aviso de conexión", async () => {
@@ -1124,7 +1215,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v55");
+  const shell = sw.store("opofuente-estudio-shell-v56");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1244,7 +1335,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v55");
+  const shell = sw.store("opofuente-estudio-shell-v56");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1543,22 +1634,22 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v55");
+  const shell = sw.store("opofuente-estudio-shell-v56");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
   const open = () => sw.request(BASE, "default", "navigate");
-  sw.net.manifest = index(A);
+  sw.net.manifest = { blocks: [], ...index(A) };
   await sw.request(INDEX);
-  sw.net.manifest = index(B);
-  assert.deepEqual(await (await sw.request(INDEX)).json(), index(A));
+  sw.net.manifest = { blocks: [], ...index(B) };
+  assert.deepEqual(await (await sw.request(INDEX)).json(), { blocks: [], ...index(A) });
   sw.net.offline = true;
-  assert.deepEqual(await (await sw.request(INDEX)).json(), index(B));
+  assert.deepEqual(await (await sw.request(INDEX)).json(), { blocks: [], ...index(B) });
   for (const name of [...Object.values(index(A)), ...Object.values(index(B))]) {
-    assert.equal(await (await sw.request(dataUrl(name))).text(), "abc");
+    assert.deepEqual(await (await sw.request(dataUrl(name))).json(), []);
   }
   sw.net.offline = false;
-  sw.net.manifest = third;
+  sw.net.manifest = { blocks: [], ...third };
   await sw.request(INDEX);
   await sw.request(INDEX); // Otra revalidación idéntica no desplaza B.
   sw.net.offline = true;
@@ -1568,6 +1659,17 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   await open();
   await assert.rejects(sw.request(dataUrl(index(A).pdfTopicsFile)), /sin red/);
   for (const name of [...Object.values(index(B)), ...Object.values(third)]) assert.ok((await sw.request(dataUrl(name))).ok);
+});
+
+test("sin trabajador: una estructura incorrecta no deja un catálogo vacío en memoria", async () => {
+  const block = await pageBlock("const lazyPromises", "// Vistas que necesitan");
+  const directory = { examsFile: "e" }, cached = new Map([["e", {}]]);
+  const load = run(block, { directory, cached, json: async file => cached.get(file) }, "return loadExams;");
+  await assert.rejects(load(), /catálogo/);
+  assert.equal(directory.exams, undefined);
+  assert.equal(cached.has("e"), false);
+  cached.set("e", [{ id: "x", title: "Examen", blocks: [] }]);
+  assert.deepEqual(await load(), cached.get("e"));
 });
 
 test("Continuar espera al PDF, al glosario y a la procedencia aunque falle otro catálogo", async () => {
@@ -1584,7 +1686,7 @@ test("Continuar espera al PDF, al glosario y a la procedencia aunque falle otro 
     json: async file => {
       if (file === "d") throw Error("sin red");
       await gate;
-      return file === "e" ? [{ id: "x", keyOrigin: "editorial" }] : [file];
+      return file === "e" ? [{ id: "x", keyOrigin: "editorial" }] : file === "p" ? [{ id: "p" }] : [["g", "Glosario", "Texto"]];
     },
     notify: assert.fail, resumeSaved: () => { shown = api.state(); },
   }, "let launchVersion = 0, definitions; return { continuePractice, state: () => [answerProof(q), directory.pdfTopics, definitions] };");
@@ -1594,7 +1696,7 @@ test("Continuar espera al PDF, al glosario y a la procedencia aunque falle otro 
   assert.equal(shown, undefined);
   release();
   await pending;
-  assert.deepEqual(shown, ["Respuesta orientativa", ["p"], ["g"]]);
+  assert.deepEqual(shown, ["Respuesta orientativa", [{ id: "p" }], [["g", "Glosario", "Texto"]]]);
 });
 
 test("Mi progreso usa el resumen inicial y cuenta cada control una vez", async () => {

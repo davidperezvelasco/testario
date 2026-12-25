@@ -1469,7 +1469,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
             <div class="grow" style="min-width:210px"><h2>${run.correct} de ${run.total} aciertos</h2>
               <p class="tight sub">${hint}</p>
               ${proposalNote(run.items.map(item => bank.get(item.id)).filter(Boolean))}
-              <p class="tight sub">${date.format(run.date)}</p>
+              <p class="tight sub">${Number.isFinite(+new Date(run.date)) ? date.format(run.date) : "Fecha no disponible"}</p>
             </div></div></section>
           ${fallosPrimero ? fallos : ""}
           <div class="row ${fallosPrimero ? "gap" : "space"} wrap">${principal}${secundarias}</div>

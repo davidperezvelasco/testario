@@ -442,18 +442,19 @@ export function anchorDelta(boxes, anchor, line) {
   return box.height > 0 ? box.top + anchor.fraction * box.height - line : undefined;
 }
 
-export function validGuidedStudy(row) {
+const validTime = value => Number.isFinite(value) && value >= 0 && Number.isFinite(+new Date(value));
+
+export function validGuidedStudy(row, { time = validTime } = {}) {
   const id = value => typeof value === "string" && /^[\w:.-]+$/.test(value);
-  const time = value => Number.isFinite(value) && value >= 0;
   const object = value => value && typeof value === "object" && !Array.isArray(value);
   const attempt = a => object(a) && id(a.id) && ["checkpoint", "final", "retry"].includes(a.kind) &&
-    (a.section === null || id(a.section)) && time(a.date) && Array.isArray(a.items) && a.items.length > 0 && a.items.length <= 20 &&
+    (a.section === null || id(a.section)) && time(a.date, "guided.date") && Array.isArray(a.items) && a.items.length > 0 && a.items.length <= 20 &&
     a.items.every(item => object(item) && id(item.id) && (item.section === null || id(item.section)) && typeof item.title === "string") &&
     Array.isArray(a.answers) && a.answers.length <= a.items.length &&
     a.answers.every(answer => object(answer) && Number.isInteger(answer.choice) && answer.choice >= 0 &&
-      answer.choice < 4 && typeof answer.correct === "boolean" && time(answer.date));
-  return object(row) && id(row.id) && time(row.updated) && (row.section === null || id(row.section)) &&
-    object(row.positions) && Object.entries(row.positions).every(([key, value]) => id(key) && time(value)) &&
+      answer.choice < 4 && typeof answer.correct === "boolean" && time(answer.date, "guided.answers.date"));
+  return object(row) && id(row.id) && time(row.updated, "guided.updated") && (row.section === null || id(row.section)) &&
+    object(row.positions) && Object.entries(row.positions).every(([key, value]) => id(key) && Number.isFinite(value) && value >= 0) &&
     (row.anchors === undefined || (object(row.anchors) && Object.entries(row.anchors).every(([key, value]) =>
       id(key) && object(value) && Number.isInteger(value.block) && value.block >= 0 &&
       Number.isFinite(value.fraction) && Math.abs(value.fraction) <= 1))) &&

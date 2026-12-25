@@ -151,7 +151,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v55/);
+  assert.match(sw, /opofuente-estudio-shell-v56/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];
@@ -183,7 +183,7 @@ test("U8 SW v12: indice.json sirve la copia y revalida en segundo plano", async 
   const handlers = {};
   const store = new Map();
   const guardada = { ok: true, cuerpo: "catalogo-viejo", json: async () => ({}) };
-  const fresca = { ok: true, cuerpo: "catalogo-nuevo", clone() { return this; }, json: async () => ({}) };
+  const fresca = { ok: true, cuerpo: "catalogo-nuevo", clone() { return this; }, json: async () => ({ blocks: [] }) };
   store.set("https://example.test/app/estudio-datos/indice.json", guardada);
   globalThis.self = {
     registration: { scope: "https://example.test/app/" },
@@ -275,7 +275,7 @@ test("UX-06 SW: save() pide el catálogo perezoso bajo estudio-datos/, no en la 
       return respuesta;
     }
     if (url.includes("/descargas-")) {
-      return { ok: true, status: 200, json: async () => catalogo };
+      return Response.json(catalogo);
     }
     return { ok: true, status: 200, blob: async () => new Blob(["abc"]),
       headers: { get: () => null } };

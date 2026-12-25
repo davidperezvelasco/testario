@@ -338,6 +338,7 @@ def failed_update(browser, url):
     pdf = next(item for item in pack["pdfs"] if item["path"] == "pdf/lecturas/b1-t01.pdf")
     old, pdf["version"] = pdf["version"], "0" * len(pdf["version"])
     name = "descargas-" + "f" * 16 + ".json"
+    previous = manifest["downloadsFile"]
     manifest.pop("downloads", None)
     manifest["downloadsFile"] = name
     TestServer.replaced.update({
@@ -355,6 +356,21 @@ def failed_update(browser, url):
         page.locator(f'{row} [data-pack-action="download"]').click()
 
     try:
+        # Los 200 defectuosos no deben confirmar el índice ni quedarse en
+        # caché HTTP. La copia anterior sigue abriendo al recargar sin red.
+        path = "/estudio-datos/" + name
+        for invalid in (b"<html>Acceso</html>", b'[{"id":', b'{"error":true}', b'[{}]'):
+            TestServer.replaced[path] = invalid
+            current = page.evaluate("""async () =>
+                (await (await fetch("estudio-datos/indice.json", {cache: "no-cache"})).json()).downloadsFile""")
+            assert current == previous, current
+        context.set_offline(True)
+        page.reload()
+        open_downloads(page)
+        tab(page, "tema")
+        expect(page.locator(row).get_by_text("Listo sin conexión")).to_be_visible()
+        context.set_offline(False)
+        TestServer.replaced[path] = json.dumps(catalog).encode("utf-8")
         # La primera recarga sirve el índice guardado y deja el nuevo, con su catálogo, en caché.
         page.reload()
         wait_ready(page)

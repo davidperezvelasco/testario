@@ -1,5 +1,6 @@
 // Copia de seguridad (borradores de supuestos) y enlaces del visor PDF.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 // IndexedDB simulado: lo justo para estudio-progreso.mjs.
@@ -103,6 +104,51 @@ test("copia: las antiguas sin borradores siguen valiendo y uno inválido no camb
 });
 
 const miss = { id: "q1", b: "b1", o: ["a", "b"], c: 0 };
+
+test("copia: una sola fecha imposible rechaza todo antes de abrir la transacción", async () => {
+  await progress.allCards();
+  reset();
+  await progress.answer(miss, true);
+  await progress.storeCaseDraft("local", "Sin cambios");
+  const before = await progress.exportProgress();
+  const card = { ...before.cards[0], id: "otra" };
+  const extreme = 10 ** 16;
+  const attempt = { id: "a", kind: "final", section: null, date: 1,
+    items: [{ id: "p", title: "Test", section: null }], answers: [{ choice: 1, correct: true, date: 2 }] };
+  const topic = { id: "t", updated: 1, section: null, positions: {}, active: {}, read: [], history: [] };
+  const mixed = { ...backup({ nuevo: "Tampoco entra" }), cards: [card], days: ["2024-02-29"] };
+  for (const [field, invalid] of [
+    ...["updated", "doubtAt", "errataAt"].map(key => [key, { cards: [card, { ...card, id: "mala", [key]: extreme }] }]),
+    ...["due", "last_review"].map(key => [key, { cards: [{ ...card, card: { ...card.card, [key]: "2025-02-29T12:00:00Z" } }] }]),
+    ["exams.date", { exams: [{ id: "e", date: extreme, title: "Test", correct: 1, wrong: 0, blank: 0, score: 1, denom: 3 }] }],
+    ["cases", { cases: { x: -extreme } }],
+    ["guided.updated", { guided: [{ ...topic, updated: extreme }] }],
+    ["guided.date", { guided: [{ ...topic, active: { final: { ...attempt, date: extreme } } }] }],
+    ["answers.date", { guided: [{ ...topic, history: [{ ...attempt, total: 1, correct: 1, groups: [],
+      answers: [{ ...attempt.answers[0], date: extreme }] }] }] }],
+    ["days", { days: ["2024-02-29", "2026-02-29"] }],
+  ]) {
+    assert.throws(() => progress.importProgress({ ...mixed, ...invalid }), error => error.message.includes(field), field);
+  }
+  assert.deepEqual(await progress.exportProgress(), before);
+  await progress.importProgress({ ...mixed, cases: { x: -123 } });
+  assert.deepEqual(await progress.allCaseCompletions(), { x: -123 });
+});
+
+test("Mi progreso: una fecha antigua irrepresentable no rompe el calendario ni impide exportar", async () => {
+  await progress.allCards();
+  reset();
+  await progress.answer(miss, true);
+  const cards = stores.get("cards").data;
+  cards.set("rota", { ...cards.get(miss.id), id: "rota", updated: 10 ** 16 });
+  const source = await readFile(new URL("../app/estudio.mjs", import.meta.url), "utf8");
+  const block = source.slice(source.indexOf("function weekPanel"), source.indexOf("function packPractices"));
+  const { studyStreak } = await import("../app/estudio-recorrido.mjs");
+  const render = new Function("progress", "cards", "studyStreak", "madridDay", block + "\nreturn weekPanel;")(
+    progress, cards, studyStreak, { format: progress.studyDay });
+  assert.match(render(await progress.allStudyDays()), /1 de 15 preguntas hoy/);
+  assert.equal(JSON.parse(JSON.stringify(await progress.exportProgress())).cards.length, 2);
+});
 
 test("racha: cuenta hacia atrás sin límite semanal, con año y cambio de hora", async () => {
   const { studyStreak } = await import("../app/estudio-recorrido.mjs");

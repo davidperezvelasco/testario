@@ -66,7 +66,7 @@ const setProgram = id => {
   try { localStorage.setItem(programStorageKey, id); } catch { /* La memoria de la sesión sí queda. */ }
   return id;
 };
-let launchVersion = 0;
+let launchVersion = 0, homeVersion;
 let busy = false;
 let savedDownloads = new Map(), packSelection = "", loadedPacks = false, initialDownloads;
 const android = location.hostname === "appassets.androidplatform.net";
@@ -156,7 +156,7 @@ async function refreshIndex() {
   if (Array.isArray(directory.downloads) && next.downloadsFile && next.downloadsFile !== directory.downloadsFile) {
     const catalog = await fetch(new URL(next.downloadsFile, url))
       .then(found => found.ok ? found.json() : null).catch(() => null);
-    if (Array.isArray(catalog)) next.downloads = catalog;
+    if (Array.isArray(catalog) && catalog.every(pack => pack?.id && pack.file)) next.downloads = catalog;
     // Sin catálogo nuevo se conserva el par anterior y el próximo 404 repite.
     else delete next.downloadsFile;
   }
@@ -251,7 +251,14 @@ function loadLazy(field, fileField) {
   let pending = lazyPromises.get(field);
   if (!pending) {
     pending = json(file).then(data => {
-      directory[field] = Array.isArray(data) ? data : [];
+      // También sin trabajador (primera visita), una respuesta dañada debe
+      // poder reintentarse al volver a la vista.
+      if (!Array.isArray(data) || data.some(row => field === "glossary"
+        ? !Array.isArray(row) || typeof row[0] !== "string" : !row?.id)) {
+        cached.delete(file);
+        throw Error("No se pudo leer el catálogo. Vuelve a intentarlo con conexión.");
+      }
+      directory[field] = data;
       if (field === "glossary") definitions = glossaryLookup(directory.glossary);
       return directory[field];
     }).finally(() => lazyPromises.delete(field));
@@ -470,7 +477,7 @@ function weekPanel(days = []) {
     return { label: dayNames[i], day: date.getUTCDate(), done: activeDays.has(date.toISOString().slice(0, 10)), today: i === mondayOffset };
   });
   const streak = studyStreak(activeDays, todayStr);
-  const todayCount = [...cards.values()].filter(card => card.updated && madridDay.format(new Date(card.updated)) === todayStr).length;
+  const todayCount = [...cards.values()].filter(card => card.updated > 0 && progress.studyDay(card.updated) === todayStr).length;
   const icoCheck = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>`;
   return `<section class="panel pad gap" id="semana">
       <div class="split wrap"><h2>Esta semana</h2><span class="label">${streak ? `${streak} ${streak === 1 ? "día seguido" : "días seguidos"}` : "Sin racha aún"}</span></div>
@@ -604,8 +611,11 @@ function clearSavedPractice(state) {
 }
 
 async function home() {
+  const version = ++launchVersion;
+  homeVersion = version;
   setSesion(null);
   if (initialDownloads) await initialDownloads;
+  if (version !== launchVersion) return;
   getProgram();
   const due = [...cards.values()].filter(card => !excludedReviews.has(card.id) && progress.isDue(card)).length;
   const resumePack = [...savedDownloads.values()].flatMap(item => [packPractice(item), packPractice(item, true)]).filter(Boolean)
@@ -619,6 +629,7 @@ async function home() {
     estudios = await progress.allGuidedStudies();
     paso = siguientePaso(libraryChoice.program, estudios, directory?.pdfTopics ?? directory?.guidedSummary ?? []);
   } catch { /* Sin progreso guiado legible: Inicio usa la práctica guardada o el estado vacío. */ }
+  if (version !== launchVersion) return;
   const pasoTema = paso.temaId ? (directory.pdfTopics ?? directory.guidedSummary ?? []).find(t => t.id === paso.temaId) ?? null : null;
   const programaIds = new Set((directory.pdfTopics ?? directory.guidedSummary ?? []).filter(t => t.program === libraryChoice.program).map(t => t.id));
   const guidedTs = estudios.filter(row => programaIds.has(row?.id) && row.updated)
@@ -4674,7 +4685,9 @@ async function init() {
     const before = [...savedDownloads.values()].map(pack => `${pack.id}:${pack.savedAt ?? ""}`).sort().join("|");
     updateDownloads(data);
     const after = [...savedDownloads.values()].map(pack => `${pack.id}:${pack.savedAt ?? ""}`).sort().join("|");
-    if ((!activeView || activeView === "home") && before !== after) home();
+    // Con controlador, Inicio ya espera este inventario. La primera instalación
+    // puede terminar mientras otra vista está cargando y aún se ve Inicio.
+    if (!controlled && homeVersion === launchVersion && before !== after && (!activeView || activeView === "home")) home();
   }).catch(() => {}) : null;
   initialDownloads = controlled ? inventory : Promise.resolve();
   await progress.migrateLegacy();
