@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v55";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v56";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -35,7 +35,7 @@ self.addEventListener("install", event => {
       // principio (los packs y PDFs siguen siendo bajo demanda).
       // Si falla alguno, se rechaza la instalación y sigue activa la edición anterior.
       const index = await cache.match(new URL(MANIFEST, BASE));
-      await saveLazy(await index.json());
+      await saveLazy(await readIndex(index));
       // Descargas con PDF hechas con una versión anterior: completar el lector.
       try {
         if ((await records()).some(pack => pack.withPdfs)) await savePdfLibrary();
@@ -47,10 +47,51 @@ const CURRENT_CACHES = [SHELL_CACHE, RUNTIME_CACHE, CONTENT_CACHE, RECORD_CACHE]
 const LAZY_JSON = /^estudio-datos\/(?:pdf-catalogo|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/;
 
 const PREVIOUS = new URL("estudio-datos/.catalogos-anteriores", BASE).href;
-const lazyPaths = manifest => ["pdfTopicsFile", "glossaryFile", "downloadsFile", "examsFile"]
+const lazyFiles = { pdfTopicsFile: "pdf-catalogo", glossaryFile: "glosario", downloadsFile: "descargas", examsFile: "examenes" };
+const lazyPaths = manifest => Object.keys(lazyFiles)
   .map(field => manifest[field]).filter(Boolean).map(name => "estudio-datos/" + name);
 const catalogs = manifest => [...lazyPaths(manifest),
   ...(manifest.examenesFile ? ["estudio-datos/" + manifest.examenesFile] : [])];
+
+class InvalidCatalog extends Error {
+  constructor() { super("No se pudo leer el catálogo. Vuelve a intentarlo con conexión."); }
+}
+
+async function readIndex(response) {
+  const index = await response.json().catch(() => null);
+  if (!Array.isArray(index?.blocks) || index.blocks.some(block => typeof block?.name !== "string" || !block.id || !block.file) ||
+      Object.entries(lazyFiles).some(([field, prefix]) =>
+    index[field] != null && (typeof index[field] !== "string" || !index[field].startsWith(prefix + "-") ||
+      !LAZY_JSON.test("estudio-datos/" + index[field])))) throw new InvalidCatalog();
+  return index;
+}
+
+// Un portal de acceso puede devolver HTML con estado 200. Se revisan también
+// las entradas de versiones que solo comprobaban el estado HTTP.
+async function validCatalog(path, response) {
+  if (!LAZY_JSON.test(path)) return true;
+  const rows = await response.clone().json().catch(() => null);
+  if (path.startsWith("estudio-datos/descarga-examenes-temario-")) {
+    return rows && typeof rows === "object" && !Array.isArray(rows) && Object.values(rows).every(Array.isArray);
+  }
+  if (!Array.isArray(rows)) return false;
+  const text = value => typeof value === "string" && value.length > 0;
+  if (path.startsWith("estudio-datos/glosario-")) return rows.every(row =>
+    Array.isArray(row) && text(row[0]) && text(row[1]) && typeof row[2] === "string" && (row[3] == null || Array.isArray(row[3])));
+  return rows.every(row => {
+    if (!text(row?.id) || !text(row.title)) return false;
+    if (path.startsWith("estudio-datos/examenes-")) return Array.isArray(row.blocks);
+    if (path.startsWith("estudio-datos/descargas-")) return text(row.file) && row.files &&
+      typeof row.files === "object" && !Array.isArray(row.files) && Array.isArray(row.pdfs);
+    return text(row.program) && Array.isArray(row.sections);
+  });
+}
+
+async function cachedResource(cache, request, path) {
+  const saved = await cache.match(request);
+  if (!saved || await validCatalog(path, saved)) return saved;
+  await cache.delete(request);
+}
 
 // El índice puede revalidarse muchas veces sin cambiar de catálogos.
 async function rememberPrevious(shell, previous, manifest) {
@@ -143,12 +184,13 @@ async function saveRuntime(paths, message) {
   const cache = await caches.open(RUNTIME_CACHE);
   const results = await Promise.allSettled(paths.map(async path => {
     const url = new URL(path, BASE).href;
-    if (await cache.match(url)) return;
-    const response = await fetchData(url);
+    if (await cachedResource(cache, url, path)) return;
+    const response = await fetchData(LAZY_JSON.test(path) ? uncached(path) : url);
     if (!response.ok) throw Error(message);
+    if (!await validCatalog(path, response)) throw new InvalidCatalog();
     await cache.put(url, response);
   }));
-  const failed = results.find(result => result.status === "rejected");
+  const failed = results.find(result => result.reason instanceof InvalidCatalog) ?? results.find(result => result.status === "rejected");
   if (failed) throw failed.reason;
 }
 
@@ -160,13 +202,16 @@ let updating = Promise.resolve();
 function keepIndex(cache, request, response) {
   const copy = response.clone();
   // Dos revalidaciones concurrentes deben encadenar la misma pareja de ediciones.
-  updating = updating.then(async () => {
-    const manifest = await copy.clone().json();
+  const update = updating.then(async () => {
+    const manifest = await readIndex(copy.clone());
     await saveLazy(manifest);
     await rememberPrevious(cache, await cache.match(request), manifest);
     await cache.put(request, copy);
-  }).catch(() => { /* Sigue disponible la última edición completa. */ });
-  return updating;
+  });
+  updating = update.catch(() => { /* Sigue disponible la última edición completa. */ });
+  // La consulta de nombres retirados puede aprovechar el índice de red si
+  // falta otro fichero, pero nunca una edición de formato inválido.
+  return update.catch(error => { if (error instanceof InvalidCatalog) throw error; });
 }
 
 async function core(request) {
@@ -196,18 +241,21 @@ async function shell(request) {
 
 // Recursos pesados que no deben frenar la instalación (PDF.js, legal, iconos
 // grandes): se guardan la primera vez que se usan y luego salen de caché.
-async function runtime(request, event) {
+async function runtime(request, event, path) {
   const cache = await caches.open(RUNTIME_CACHE);
-  const saved = await cache.match(request);
+  const saved = await cachedResource(cache, request, path);
   if (saved) return saved;
   // Los packs descargados (índices de texto, exámenes) viven en CONTENT_CACHE:
   // sin red también deben poder servirse desde runtime().
   const content = await caches.open(CONTENT_CACHE);
   const downloaded = await content.match(request);
-  if (downloaded) return downloaded;
-  const response = await fetch(request);
+  if (downloaded && await validCatalog(path, downloaded)) return downloaded;
+  const response = await fetch(request, LAZY_JSON.test(path) ? { cache: "reload" } : {});
   // Se entrega mientras se guarda: la página tiene que ver llegar los datos.
-  if (response.ok) event.waitUntil(cache.put(request, response.clone()).catch(() => {}));
+  if (response.ok) {
+    const copy = response.clone();
+    event.waitUntil(validCatalog(path, copy).then(valid => valid && cache.put(request, copy)).catch(() => {}));
+  }
   return response;
 }
 
@@ -257,7 +305,7 @@ self.addEventListener("fetch", event => {
   if (relative.startsWith("vendor/pdfjs/") || relative.startsWith("estudio-icon/") || relative.startsWith("estudio-icon-")
       || PDFTEXT.test(relative)
       || LAZY_JSON.test(relative)) {
-    event.respondWith(runtime(request, event));
+    event.respondWith(runtime(request, event, relative));
     return;
   }
   if (!relative.startsWith("estudio-datos/") && !target.pathname.endsWith(".pdf")) return;
@@ -361,12 +409,14 @@ const savePdfLibrary = () => saveRuntime(PDF_LIBRARY,
 async function save(id, withPdfs, reply) {
   const manifestUrl = new URL(MANIFEST, BASE);
   const manifest = await (await core(new Request(manifestUrl))).json();
-  const catalog = manifest.downloads ?? [];
+  let catalog = manifest.downloads ?? [];
   if (!manifest.downloads && manifest.downloadsFile) {
-    const respuesta = await fetchData(new URL(manifest.downloadsFile, manifestUrl));
-    if (!respuesta.ok) throw Error("No se pudo leer el catálogo de descargas. Vuelve a intentarlo con conexión.");
-    const datosCatalogo = await respuesta.json();
-    if (Array.isArray(datosCatalogo)) catalog.push(...datosCatalogo);
+    const path = "estudio-datos/" + manifest.downloadsFile;
+    const request = uncached(path);
+    const saved = await cachedResource(await caches.open(RUNTIME_CACHE), request, path);
+    const response = saved ?? await fetchData(request);
+    if (!response.ok || (!saved && !await validCatalog(path, response))) throw new InvalidCatalog();
+    catalog = await response.json();
   }
   const pack = catalog.find(item => item.id === id);
   if (!pack) throw Error("Esta descarga ya no está disponible.");
