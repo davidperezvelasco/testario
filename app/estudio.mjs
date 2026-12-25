@@ -270,6 +270,14 @@ async function ensureLazy(fields) {
 const prepareSession = () => Promise.allSettled(["glossary", "exams", "downloads", "pdfTopics"]
   .map(field => lazyLoaders[field]()));
 
+// Antes de corregir un simulacro se esperan un momento; sin ellos se entrega igual.
+const CATALOG_WAIT_MS = 3000;
+function waitCatalogs() {
+  let timer;
+  return Promise.race([prepareSession(), new Promise(resolve => { timer = setTimeout(resolve, CATALOG_WAIT_MS); })])
+    .finally(() => clearTimeout(timer));
+}
+
 // Vistas que necesitan un perezoso antes de pintar (go espera su carga).
 const lazyForView = { exam: ["exams", "pdfTopics"], agenda: ["exams"], study: ["downloads", "pdfTopics"],
   library: ["downloads", "glossary", "pdfTopics"], guided: ["downloads", "glossary", "pdfTopics"],
@@ -752,6 +760,8 @@ const acceptsProposals = exam => ["editorial", "propuesta"].includes(exam.keyOri
 const orientativePaper = exam => exam.keyOrigin === "editorial" ||
   (acceptsProposals(exam) && !exam.keyCounts?.definitiva && !exam.keyCounts?.provisional);
 const paperTitle = exam => orientativePaper(exam) ? exam.title + " · Práctica orientativa" : exam.title;
+const examTitle = ({ origin, partial, orientative }) => origin ? paperTitle(origin) :
+  `Simulacro${orientative ? " · con orientativas" : ""}${partial ? " · solo descargas" : ""}`;
 function paperRows(bank, exam) {
   return bank.filter(q => q.exam === exam.id && usableForStudy(q) &&
     (acceptsProposals(exam) || q.proof === "oficial" || q.keyStatus === "provisional" ||
@@ -1272,6 +1282,7 @@ function examSetup() {
         <label class="field" id="exam-length">Preguntas<select name="count">${countOptions([15, 30, 50, 80, 100], formato.questions ?? 80)}</select></label>
         <label class="field">Duración (minutos)<input name="minutes" type="number" min="1" max="240" value="${formato.minutes}" required></label>
         <label class="field">Penalización por fallo<select name="denom">${[[3, "−1/3 de un acierto"], [4, "−1/4 de un acierto"], [2, "−1/2 de un acierto"], [0, "Sin penalización"]].map(([value, label]) => `<option value="${value}"${value === formato.denom ? " selected" : ""}>${label}</option>`).join("")}</select></label>
+        <label id="exam-orientative"><input type="checkbox" name="orientativas"> Incluir orientativas</label>
       </div>
       <div class="actions"><button class="button primary">Iniciar simulacro</button><button type="button" class="button quiet" id="exam-printable">Vista imprimible</button></div>
       <p class="muted" id="exam-note" aria-live="polite">Preguntas con clave oficial del banco.</p>
@@ -1300,11 +1311,14 @@ function examSetup() {
   program.value = programScope(getProgram());
   program.onchange = programBlocks;
   programBlocks();
+  const bankNote = () => form.elements.orientativas.checked ?
+    "Incluye respuestas orientativas, sin plantilla oficial." : "Preguntas con clave oficial del banco.";
   form.elements.origin.onchange = () => {
     const official = Boolean(form.elements.origin.value);
     get("exam-block").hidden = official;
     get("exam-program").hidden = official;
     get("exam-length").hidden = official;
+    get("exam-orientative").hidden = official;
     const chosen = (directory.exams ?? []).find(paper => paper.id === form.elements.origin.value);
     const formato = formatoSimulacro();
     form.elements.minutes.value = chosen?.minutes ?? formato.minutes;
@@ -1319,8 +1333,9 @@ function examSetup() {
       external(chosen.sourceUrl, chosen.sourceUrl === chosen.keyUrl ? "Cuadernillo con respuestas" : "Cuestionario o fuente"),
       chosen.sourceUrl !== chosen.keyUrl ? external(chosen.keyUrl, orientativePaper(chosen) ? "Referencia de las respuestas" : "Plantilla de respuestas") : "",
       external(chosen.decisionUrl, "Resolución posterior"),
-    ].filter(Boolean).join(" ") : "Preguntas con clave oficial del banco.";
+    ].filter(Boolean).join(" ") : bankNote();
   };
+  if (form.elements.orientativas) form.elements.orientativas.onchange = () => { get("exam-note").textContent = bankNote(); };
   const loadExamRows = async data => {
     const origin = (directory.exams ?? []).find(exam => exam.id === data.get("origin"));
     const block = data.get("block");
@@ -1338,15 +1353,20 @@ function examSetup() {
       if (!rows.length || rows.length !== origin.count) throw Error("El examen está incompleto. Actualiza el material.");
       return { origin, rows };
     }
+    // Sin el catálogo no se sabe qué claves son oficiales.
+    if (!directory.exams) throw Error("No se pudo cargar la procedencia de las claves. Comprueba la conexión.");
     const orientative = new Set((directory.exams ?? []).filter(orientativePaper).map(exam => exam.id));
+    const withOrientative = Boolean(data.get("orientativas"));
+    // La misma regla que la corrección: answerProof().
     const rows = bank.filter(p => usableForStudy(p) && p.proof === "oficial" && !orientative.has(p.exam) &&
-      !p.outsideProgram && (!scope || matchesStudyScope(p.b, p.t, scope)));
+      (withOrientative || answerProof(p) !== "Respuesta orientativa") && !p.outsideProgram && (!scope || matchesStudyScope(p.b, p.t, scope)));
     const wanted = Number(data.get("count")), sample = studySample(rows, wanted);
     if (bank.partial && sample.length && !await askConfirm({ title: "Solo con tus descargas",
       message: `Sin descargar: ${missing}. El simulacro saldrá solo con las preguntas que tienes guardadas.`,
       confirmLabel: "Usar mis descargas", cancelLabel: "Cancelar" })) return { origin, rows: [], cancelled: true };
-    return { origin, rows: sample, partial: bank.partial, notice: sample.length && sample.length < wanted ?
-      `Solo hay ${number.format(sample.length)} preguntas con clave oficial para esta selección.` : "" };
+    return { origin, rows: sample, partial: bank.partial, orientative: withOrientative,
+      notice: sample.length && sample.length < wanted ? `Solo hay ${number.format(sample.length)} preguntas${
+        withOrientative ? "" : " con clave oficial"} para esta selección.` : "" };
   };
   if (get("exam-resume")) get("exam-resume").onclick = resumeExam;
   if (get("exam-discard")) get("exam-discard").onclick = async () => {
@@ -1356,9 +1376,10 @@ function examSetup() {
   };
   if (get("exam-printable")) get("exam-printable").onclick = async () => {
     try {
-      const { origin, rows, notice, partial, cancelled } = await loadExamRows(new FormData(form));
+      const data = await loadExamRows(new FormData(form));
+      const { rows, notice, cancelled } = data;
       if (cancelled) return;
-      printableView(rows, origin ? paperTitle(origin) : partial ? "Simulacro · solo descargas" : "Simulacro", () => examSetup());
+      printableView(rows, examTitle(data), () => examSetup());
       if (notice) notify(notice);
     } catch (error) { notify(error.message); }
   };
@@ -1366,9 +1387,10 @@ function examSetup() {
     e.preventDefault();
     const data = new FormData(form);
     loadSession("exam", async () => {
-      const { origin, rows, notice, partial, cancelled } = await loadExamRows(data);
+      const loaded = await loadExamRows(data);
+      const { rows, notice, partial, cancelled } = loaded;
       return {
-        title: origin ? paperTitle(origin) : partial ? "Simulacro · solo descargas" : "Simulacro", rows, notice, partial, cancelled,
+        title: examTitle(loaded), rows, notice, partial, cancelled,
         denom: Number(data.get("denom")), duration: Number(data.get("minutes")),
       };
     });
@@ -1389,11 +1411,15 @@ function startQuickCards() {
   });
 }
 
-// Preguntas de los supuestos guardados para usar sin conexión.
+// Preguntas de los supuestos guardados para usar sin conexión y las de la red,
+// siempre con el enunciado de su caso y sin repetirlo.
+const caseQuestions = cases => cases.flatMap(c => (c?.questions ?? []).map(q =>
+  !c.context || q.context?.includes(c.context) ? q :
+    { ...q, context: [c.context, q.context].filter(Boolean).join("\n\n") }));
 async function downloadedCaseQuestions() {
   const packs = await Promise.all([...savedDownloads.values()].filter(item => item.kind === "caso")
     .map(item => json(item.file).catch(() => null)));
-  return packs.flatMap(pack => pack?.case?.questions ?? []);
+  return caseQuestions(packs.map(pack => pack?.case));
 }
 
 function startReview(items, title) {
@@ -1412,12 +1438,13 @@ function startReview(items, title) {
     };
     const blocks = [...new Set(items.map(c => c.block))].filter(id => directory.blocks.some(b => b.id === id));
     if (blocks.length) await add(() => questions(blocks));
-    // Los supuestos traen preguntas de cualquier bloque que no están en el banco.
-    await add(() => json(directory.caseFile).then(cases => cases.flatMap(c => c.questions), async () => {
-      const rows = await downloadedCaseQuestions();
-      rows.partial = true;
-      return rows;
-    }));
+    // Los supuestos se piden siempre: traen preguntas que no están en el banco y
+    // el enunciado de otras que el banco guarda sin él.
+    const fromCases = new Map((await json(directory.caseFile).then(caseQuestions, () => {
+      partial ||= missing() > 0;
+      return downloadedCaseQuestions();
+    })).filter(gradable).map(p => [p.id, p]));
+    for (const [id, p] of fromCases) if (!references.has(id)) references.set(id, p);
     // Último recurso: el banco completo (preguntas movidas o tarjetas sin bloque).
     await add(() => questions());
     const lost = missing();
@@ -1426,7 +1453,8 @@ function startReview(items, title) {
       partial ? ": comprueba la conexión." : ` porque ya no ${lost === 1 ? "está" : "están"} en esta edición.`}` : "";
     const rows = items.sort((a, b) => Number(b.doubt) - Number(a.doubt) ||
       Number(a.card?.due ?? 0) - Number(b.card?.due ?? 0))
-      .map(c => references.get(c.id)).filter(Boolean).slice(0, 50);
+      .map(c => references.get(c.id)).filter(Boolean).slice(0, 50)
+      .map(p => p.context || !fromCases.get(p.id)?.context ? p : { ...p, context: fromCases.get(p.id).context });
     return { title, partial, rows, notice };
   });
 }
@@ -3203,8 +3231,11 @@ function avisoVigencia(q) {
 }
 
 function answerProof(q) {
+  if (q.collectionAuthor === "haddouche") return "Respuesta orientativa";
+  // Catálogo sin cargar (recarga sin red): no es lo mismo que orientativa.
+  if (q.exam && !directory.exams) return "Procedencia no disponible";
   const exam = q.exam && (directory.exams ?? []).find(item => item.id === q.exam);
-  if (q.collectionAuthor === "haddouche" || (q.exam && (!exam || orientativePaper(exam)))) return "Respuesta orientativa";
+  if (q.exam && (!exam || orientativePaper(exam))) return "Respuesta orientativa";
   const source = q.proof === "oficial" ? "Plantilla oficial" : "Respuesta cotejada con fuente";
   const labels = { definitiva: "Plantilla oficial", oficial: "Plantilla oficial",
     cotejada_fuente: source, fuente: source,
@@ -3793,6 +3824,7 @@ async function finishSession() {
     denom: s.denom, score: correct - (s.denom ? wrong / s.denom : 0) };
   try {
     if (s.mode === "exam") {
+      await waitCatalogs();
       await progress.finishExam(s, { ...summary, ...examSheet(s) });
       clearInterval(countdown);
       await refreshCards();
@@ -4550,6 +4582,8 @@ async function init() {
   } else if (session?.mode === "exam") {
     renderSession();
     startClock();
+    // En paralelo: el examen no espera a los catálogos de la corrección.
+    prepareSession();
   } else home();
   const primaryNav = get("primary-nav");
   if (primaryNav) primaryNav.inert = false;

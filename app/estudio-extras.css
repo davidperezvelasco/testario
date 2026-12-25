@@ -132,9 +132,11 @@
 .of .of-extras .archive-filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--of-s3) var(--of-s4); }
 .of .of-extras .archive-filters .field:first-child { flex: 1 1 16rem; }
 .of .of-extras .archive-filters .field:nth-child(2) { flex: 0 1 10rem; }
-.of .of-extras .archive-filters label:has(input[type="checkbox"]) {
+.of .of-extras .archive-filters label:has(input[type="checkbox"]),
+.of .of-extras #exam-orientative {
   display: flex; align-items: center; gap: 8px; min-height: 52px; font-weight: 650; cursor: pointer;
 }
+.of .of-extras #exam-orientative input,
 .of .of-extras .archive-filters input[type="checkbox"] { width: 20px; height: 20px; min-width: 20px; min-height: 20px; accent-color: var(--of-brand); flex: none; margin: 0; }
 .of .of-extras #archive-count { margin-top: var(--of-s3); }
 .of .of-extras .archive-item {
