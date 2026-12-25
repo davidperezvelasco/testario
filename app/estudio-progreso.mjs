@@ -382,6 +382,28 @@ export function flag(p, field) {
   });
 }
 
+// Marca como duda sin quitar ninguna ni contar intentos: lo ya marcado conserva
+// su fecha.
+export function markDoubts(questions) {
+  return keepAfter(transaction("cards", "readwrite", tx => {
+    const store = tx.objectStore("cards");
+    for (const p of questions) {
+      if (p.keyState === "sin_verificar") continue;
+      const read = store.get(p.id);
+      read.onsuccess = () => {
+        try {
+          const card = read.result ?? empty(p.id, p.b);
+          if (card.doubt) return;
+          keepMarkDates(card);
+          store.put({ ...card, block: p.b, doubt: true, doubtAt: Date.now() });
+        } catch {
+          tx.abort();
+        }
+      };
+    }
+  }));
+}
+
 export async function discardExam(exam) {
   const saved = await transaction("settings", "readwrite", (tx, set) => {
     const settings = tx.objectStore("settings");

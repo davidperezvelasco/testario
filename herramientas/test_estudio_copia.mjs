@@ -753,3 +753,28 @@ test("repaso con apuntes: un día, consulta anotada, duda intacta y pendientes a
     assert.deepEqual([(await card(id)).attempts, (await card(id)).assisted, await due(id)], [1, undefined, 3 * day], id);
   }
 });
+
+test("en blanco a Repaso: marca como duda una sola vez, sin intentos, viaja en la copia y se retira al acertar", async context => {
+  await progress.allCards();
+  reset();
+  context.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-20T10:00:00Z") });
+  await progress.flag({ id: "vieja", b: "b1" }, "doubt");
+  context.mock.timers.setTime(Date.parse("2026-12-25T10:00:00Z"));
+  const rows = [{ id: "vieja", b: "b1" }, { id: "nueva", b: "b2", c: 0 }, { id: "sin", b: "b1", keyState: "sin_verificar" }];
+  await progress.markDoubts(rows);
+  await progress.markDoubts(rows);
+  const cards = new Map((await progress.allCards()).map(card => [card.id, card]));
+  assert.deepEqual([...cards.keys()].sort(), ["nueva", "vieja"]);
+  assert.equal(cards.get("vieja").doubtAt, Date.parse("2026-12-20T10:00:00Z"));
+  const fresh = cards.get("nueva");
+  assert.deepEqual([fresh.doubt, fresh.block, fresh.attempts, fresh.last, progress.isDue(fresh), progress.needsRetry(fresh)],
+    [true, "b2", 0, null, true, false]);
+  assert.deepEqual(await progress.allStudyDays(), [], "marcar no cuenta como estudiar");
+
+  const data = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  reset();
+  await progress.importProgress(data);
+  assert.equal(stores.get("cards").data.get("nueva").doubt, true);
+  await progress.answer(rows[1], true, progress.Rating.Good, true);
+  assert.equal(stores.get("cards").data.get("nueva").doubt, false);
+});

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { mixTopics } from "../app/estudio-orientacion.mjs";
-import { answeredAt, closingSoon, GSI_QUOTA, quotaSample, TAI_QUOTA } from "../app/estudio-recorrido.mjs";
+import { answeredAt, closingSoon, cylGroup, CYL_QUOTA, GSI_QUOTA, quotaSample, TAI_QUOTA } from "../app/estudio-recorrido.mjs";
 
 const BASE = "https://example.test/app/";
 const INDEX = BASE + "estudio-datos/indice.json";
@@ -182,7 +182,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v61");
+  const shell = sw.store("opofuente-estudio-shell-v62");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -554,7 +554,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v61");
+    const shell = sw.store("opofuente-estudio-shell-v62");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1218,7 +1218,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v61");
+  const shell = sw.store("opofuente-estudio-shell-v62");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1338,7 +1338,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v61");
+  const shell = sw.store("opofuente-estudio-shell-v62");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1473,7 +1473,7 @@ test("simulacro aleatorio: oposición activa preseleccionada, sin fuera de progr
     const loadExamRows = run(scopes + setup + select, {
       get: () => form, getProgram: () => scope, programScope: id => id, directory, questions: async () => bank,
       option: value => `[${value}]`, number: new Intl.NumberFormat("es-ES"), usableForStudy: () => true,
-      studySample: (rows, count) => rows.slice(0, count), quotaSample, TAI_QUOTA, GSI_QUOTA, answeredAt, cards: new Map(),
+      studySample: (rows, count) => rows.slice(0, count), quotaSample, TAI_QUOTA, GSI_QUOTA, CYL_QUOTA, cylGroup, answeredAt, cards: new Map(),
     }, "return loadExamRows;");
     assert.equal(form.elements.program.value, scope);
     assert.equal(form.elements.block.innerHTML, ["", ...blocks].map(id => `[${id}]`).join(""));
@@ -1641,7 +1641,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v61");
+  const shell = sw.store("opofuente-estudio-shell-v62");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -1807,7 +1807,7 @@ test("simulacro aleatorio publicado: ninguna candidata oficial se corrige como o
   const { loadExamRows, answerProof } = run(block, {
     directory, questions: async ids => ids.flatMap(id => blocks.get(id)),
     studySample: rows => rows, number: new Intl.NumberFormat("es-ES"),
-    quotaSample, GSI_QUOTA, TAI_QUOTA, answeredAt, cards: new Map(),
+    quotaSample, GSI_QUOTA, TAI_QUOTA, CYL_QUOTA, cylGroup, answeredAt, cards: new Map(),
   }, "return { loadExamRows, answerProof };");
   for (const program of directory.programs) {
     for (const id of blocks.keys()) {
@@ -2047,7 +2047,7 @@ test("vista imprimible: cada enunciado una vez y los exámenes oficiales complet
     await pageBlock("function printableView", "function incidentText");
   let html = "";
   const { paperRows, printableView } = run(code, {
-    printContexts, notify() {}, setSesion() {}, esc: String, readingText: String, window: {},
+    printContexts, notify() {}, setSesion() {}, esc: String, readingText: String, window: {}, android: false,
     heading: (title, detail) => detail, setMain: (view, content) => { html = content; }, get: () => ({}),
   }, "return { paperRows, printableView };");
   const bank = [...blocks.values()].flat();
@@ -2620,4 +2620,118 @@ test("simulacro GSI publicado: 200 sorteos por cantidad y el oficial intacto", a
   }
   const paper = directory.exams.find(e => /GSI libre 2004/.test(`${e.id} ${e.title}`));
   if (paper) assert.equal((await loadExamRows(new Map([["origin", paper.id]]))).rows.length, paper.count);
+});
+
+// loadExamRows de la página para Soporte CyL, anotando como respondido cada sorteo.
+async function cylExam(context, cards) {
+  const block = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("function matchesStudyScope", "function studyTopicOptions") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody") +
+    await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
+  const { loadExamRows } = run(block, {
+    number: new Intl.NumberFormat("es-ES"), studySample: assert.fail, quotaSample, GSI_QUOTA, TAI_QUOTA, CYL_QUOTA,
+    cylGroup, answeredAt, cards, ...context,
+  }, "return { loadExamRows };");
+  let time = 0;
+  return async (fields = {}) => {
+    const drawn = await loadExamRows(new Map(Object.entries({ program: "cyl", count: "80", ...fields })));
+    time++;
+    for (const p of drawn.rows) cards.set(p.id, { attempts: 1, updated: time });
+    return drawn;
+  };
+}
+const cylCommon = rows => rows.filter(p => cylGroup(p) === "comun").length;
+const drawnKeys = draws => draws.flatMap(d => d.rows.map(p => p.studyKey || p.id));
+
+test("simulacro CyL: 16 comunes y 64 específicas, sin repetir y completando el grupo escaso", async () => {
+  const q = (group, i) => ({ id: `${group}-${i}`, b: "cyl", t: `cyl-soporte-2026-${group}-t01`, c: 0,
+    proof: "oficial", keyState: "definitiva" });
+  const make = (common, own) => [...Array.from({ length: common }, (_, i) => q("comun", i)),
+    ...Array.from({ length: own }, (_, i) => q("especifico", i))];
+  const context = bank => ({ directory: { exams: [], blocks: [{ id: "cyl", name: "CyL" }], studyIndex: [] },
+    questions: async () => bank, scopeBlocks: () => ["cyl"] });
+  const load = await cylExam(context(make(100, 400)), new Map());
+  const draws = [await load(), await load(), await load()];
+  assert.equal(new Set(drawnKeys(draws)).size, 240);
+  for (const d of draws) assert.deepEqual([cylCommon(d.rows), d.rows.length, d.notice], [16, 80, ""]);
+  for (const [count, common] of [[15, 3], [30, 6], [50, 10], [100, 20]]) {
+    const { rows } = await (await cylExam(context(make(100, 400)), new Map()))({ count: String(count) });
+    assert.deepEqual([rows.length, cylCommon(rows)], [count, common], String(count));
+  }
+  const fewCommon = await (await cylExam(context(make(5, 200)), new Map()))();
+  assert.deepEqual([fewCommon.rows.length, cylCommon(fewCommon.rows), fewCommon.notice],
+    [80, 5, "Sin preguntas suficientes de materias comunes: se completa con las específicas."]);
+  const fewOwn = await (await cylExam(context(make(100, 40)), new Map()))();
+  assert.deepEqual([fewOwn.rows.length, cylCommon(fewOwn.rows), fewOwn.notice],
+    [80, 40, "Sin preguntas suficientes de materias específicas: se completa con las comunes."]);
+});
+
+test("simulacro CyL publicado: cinco sorteos encadenados y cifra exacta de repetidas", async t => {
+  const edition = await publicEdition();
+  if (!edition) return t.skip("Sin edición pública local");
+  const { directory, blocks } = edition;
+  const load = await cylExam({ directory, questions: async ids => ids.flatMap(id => blocks.get(id)),
+    scopeBlocks: () => ["c1", "cyl"] }, new Map());
+  const seen = new Set();
+  for (let i = 1; i <= 5; i++) {
+    const { rows, notice } = await load();
+    const repeated = drawnKeys([{ rows }]).filter(key => seen.has(key)).length;
+    drawnKeys([{ rows }]).forEach(key => seen.add(key));
+    assert.deepEqual([rows.length, cylCommon(rows)], [80, 16], `sorteo ${i}`);
+    if (i <= 3) assert.equal(repeated, 0, `sorteo ${i}`);
+    assert.equal(Number(/(\d+) de estas 80/.exec(notice)?.[1] ?? 0), repeated, `sorteo ${i}: ${notice}`);
+    t.diagnostic(`sorteo ${i}: ${repeated} repetidas`);
+  }
+});
+
+test("simulacro TAI por bloque: agota las no respondidas antes de repetir", async () => {
+  const bank = Array.from({ length: 70 }, (_, i) => ({ id: `q${i}`, b: "b1", t: "b1-t01", c: 0,
+    proof: "oficial", keyState: "definitiva" }));
+  const load = await cylExam({ directory: { exams: [], blocks: [{ id: "b1", name: "B1" }], studyIndex: [] },
+    questions: async () => bank, scopeBlocks: () => ["b1"] }, new Map());
+  const fields = { program: "tai", block: "b1", count: "30" };
+  const draws = [await load(fields), await load(fields)];
+  assert.equal(new Set(drawnKeys(draws)).size, 60);
+  const third = await load(fields);
+  assert.equal(new Set(drawnKeys([...draws, third])).size, 70);
+  assert.match(third.notice, /^20 de estas 30 ya las habías respondido\.$/);
+});
+
+test("resultado del simulacro: las preguntas en blanco se pueden añadir a Repaso, también con fallos", async () => {
+  const block = await pageBlock("function showResult", "function resultQuestion");
+  const show = (mode, known = []) => {
+    const control = {}, marked = [], notices = [];
+    let html = "";
+    const cards = new Map(known.map(id => [id, { id, doubt: true }]));
+    run(block, {
+      result: { mode, title: "Simulacro", questions: ["a", "b", "c", "d"].map(id => ({ id, c: 0 })),
+        answers: { 0: 0, 1: 1 }, summary: { correct: 1, wrong: 1, blank: 2, score: 1, denom: 3 } },
+      cards, gradable: () => true, setSesion() {}, resultGroups: () => [], heading: () => "", esc: text => text,
+      archivedNotes: () => "", metrics: () => "", resultSheet: () => "", proposalNote: () => "",
+      score: new Intl.NumberFormat("es-ES"), number: new Intl.NumberFormat("es-ES"), bindSheet() {},
+      button: (label, id) => `[${id}|${label}]`, setMain: (view, content) => { html = content; },
+      get: id => id === "doubt-blanks" && html.includes(`id="${id}"`) ? control : null,
+      main: { querySelectorAll: () => [] }, notify: text => notices.push(text),
+      progress: { markDoubts: async rows => { marked.push(...rows.map(p => p.id)); } }, refreshCards: async () => {},
+    }, "showResult();");
+    return { html, control, marked, notices };
+  };
+  const exam = show("exam");
+  assert.match(exam.html, /\[first-miss\|/);
+  assert.match(exam.html, /id="doubt-blanks">Añadir las 2 en blanco a Repaso</);
+  await exam.control.onclick({ currentTarget: exam.control });
+  assert.deepEqual([exam.marked, exam.control.disabled, exam.notices],
+    [["c", "d"], true, ["2 preguntas añadidas a Repaso."]]);
+  const done = show("exam", ["c", "d"]);
+  assert.match(done.html, /id="doubt-blanks" disabled>En blanco ya en Repaso</);
+  assert.equal(done.control.onclick, undefined);
+  assert.doesNotMatch(show("study").html, /doubt-blanks/);
+});
+
+test("vista imprimible en Android: sin botón Imprimir", async () => {
+  const source = await pageBlock("function printableView", "function incidentText");
+  assert.match(source, /\$\{android \? "" : `<button [^`]*id="print-now">/);
+  assert.match(source, /if \(get\("print-now"\)\)/);
+  assert.match(await readFile(new URL("../app/legal.html", import.meta.url), "utf8"), /Android todavía no permite exportar/);
 });

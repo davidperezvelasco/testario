@@ -5,18 +5,20 @@
 - Si las pruebas pasan: minifica/verifica la web, comprueba la publicación,
   reconstruye el ZIP privado, lo prueba en Edge sin red, hace commit/push a
   main y despliega en gh-pages. Si algo falla, deja los cambios locales.
-- No reconstruye el APK (se regenera aparte cuando cambia el shell). Los
-  informes van a informes/publicacion/.
+- No reconstruye el APK (se regenera aparte cuando cambia el shell); el resumen
+  avisa de los que se quedan atrás. Los informes van a informes/publicacion/.
 """
 import argparse
 import datetime as dt
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 CLAUDE = r"C:\Users\David\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code\bin\claude.exe"
@@ -111,6 +113,35 @@ def construir_y_verificar():
     return True, "ok"
 
 
+APKS = ("testario-publico.apk", "opofuente-tablet.apk")
+
+
+def version_armazon(datos):
+    hallado = re.search(rb"opofuente-estudio-shell-(v\d+)", datos)
+    return hallado.group(1).decode() if hallado else None
+
+
+def estado_apks(root=ROOT):
+    """Línea del resumen: APK cuyo armazón (SHELL_CACHE) no es el de app/."""
+    web = version_armazon((root / "app" / "estudio-sw.mjs").read_bytes())
+    atrasadas = []
+    for nombre in APKS:
+        ruta = root / "publicacion" / nombre
+        if not ruta.is_file():
+            atrasadas.append(f"{nombre} no existe")
+            continue
+        try:
+            with ZipFile(ruta) as apk:
+                version = version_armazon(apk.read("assets/web/estudio-sw.mjs"))
+        except (OSError, KeyError, BadZipFile):
+            version = None
+        if version != web:
+            atrasadas.append(f"{nombre} lleva {version or 'una versión ilegible'}")
+    if not atrasadas:
+        return f"- APK al día ({web})."
+    return f"- AVISO, APK desfasadas: app/ va por {web}; {'; '.join(atrasadas)}."
+
+
 def ronda():
     INFORMES.mkdir(parents=True, exist_ok=True)
     disponible, detalle = claude_available()
@@ -170,7 +201,8 @@ def ronda():
         log("Sonnet agotó el tiempo; se revisan los cambios locales")
     if not git("status", "--porcelain").stdout.strip():
         log("Sonnet no dejó cambios; fin de la ronda")
-        resumen_path.write_text(f"# Ronda automática {fecha}\n\nSin cambios de código.\n", encoding="utf-8")
+        resumen_path.write_text(f"# Ronda automática {fecha}\n\nSin cambios de código.\n{estado_apks()}\n",
+                                encoding="utf-8")
         return 0
 
     log("pruebas tras Sonnet")
@@ -221,7 +253,8 @@ def ronda():
         f"- Pruebas OK: node, pytest, {', '.join(etiqueta for etiqueta, _, _ in PUERTAS)}.\n"
         f"- Commit en main: `{git('rev-parse', '--short', 'HEAD').stdout.strip()}`\n"
         f"- Despliegue gh-pages: {'OK' if deploy_ok else 'FALLÓ'}\n"
-        "- ZIP privado reconstruido; APK no regenerado (hacerlo cuando cambie el shell).\n",
+        "- ZIP privado reconstruido; las APK no se regeneran aquí.\n"
+        f"{estado_apks()}\n",
         encoding="utf-8")
     log("ronda terminada; resumen en " + resumen_path.name)
     return 0 if deploy_ok else 1

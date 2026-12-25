@@ -127,6 +127,9 @@ export function examRecord({ ids, answers }, bank) {
 export const TAI_QUOTA = { b1: 21, b2: 13, b3: 24, b4: 22 };
 // GSI: reparto de sus primeros ejercicios libres recientes (sobre 100).
 export const GSI_QUOTA = { b1: 19, b2: 34, b3: 25, b4: 22 };
+// Soporte CyL: materias comunes y específicas (exámenes de 2022 y 2026, sobre 80).
+export const CYL_QUOTA = { comun: 16, especifico: 64 };
+export const cylGroup = question => question.t?.includes("-comun-") ? "comun" : "especifico";
 
 function mixed(items, random) {
   const copy = [...items];
@@ -137,11 +140,13 @@ function mixed(items, random) {
   return copy;
 }
 
-// Sorteo con reparto por bloque en proporción a `weights` (restos mayores). Lo
-// que no dé un bloque (nombrado en `short`) lo completan los demás. Primero salen
-// las no respondidas y después las que hace más que se contestaron (`answered`,
-// de answeredAt); `repeated` cuenta las ya respondidas.
-export function quotaSample(rows, count, weights, random = Math.random, answered = new Map()) {
+// Sorteo con reparto por grupo (`groupOf`; por defecto, el bloque) en proporción
+// a `weights` (restos mayores). Lo que no dé un grupo (nombrado en `short`) lo
+// completan los demás. Primero salen las no respondidas y después las que hace más que se contestaron (`answered`,
+// de answeredAt); `repeated` cuenta las ya respondidas. La normativa derogada
+// solo entra cuando no queda otra.
+export function quotaSample(rows, count, weights, random = Math.random, answered = new Map(),
+  groupOf = question => question.b) {
   const blocks = Object.keys(weights);
   const total = blocks.reduce((sum, block) => sum + weights[block], 0);
   const exact = blocks.map(block => count * weights[block] / total);
@@ -149,7 +154,8 @@ export function quotaSample(rows, count, weights, random = Math.random, answered
   blocks.map((_, i) => i).sort((a, b) => (exact[b] - quotas[b]) - (exact[a] - quotas[a]) || a - b)
     .slice(0, count - quotas.reduce((sum, n) => sum + n, 0)).forEach(i => quotas[i]++);
   const last = question => answered.get(questionKey(question)) ?? -1;
-  const pool = mixed(rows, random).sort((a, b) => last(a) - last(b)), seen = new Set(), picked = [];
+  const old = question => Number(question.vigencia === "historica");
+  const pool = mixed(rows, random).sort((a, b) => old(a) - old(b) || last(a) - last(b)), seen = new Set(), picked = [];
   const take = (matches, limit) => {
     let taken = 0;
     for (const question of pool) {
@@ -162,7 +168,7 @@ export function quotaSample(rows, count, weights, random = Math.random, answered
     }
     return taken;
   };
-  const short = blocks.filter((block, i) => take(question => question.b === block, quotas[i]) < quotas[i]);
+  const short = blocks.filter((block, i) => take(question => groupOf(question) === block, quotas[i]) < quotas[i]);
   take(() => true, count - picked.length);
   return { rows: mixed(picked, random), short,
     repeated: picked.filter(question => answered.has(questionKey(question))).length };

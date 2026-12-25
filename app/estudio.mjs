@@ -1,7 +1,7 @@
 import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
 import { enableDownloads, watchUpdate, applyUpdate, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
-import { answeredAt, closingSoon, examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, quotaSample, realign, realignCase, studyStreak, GSI_QUOTA, TAI_QUOTA } from "./estudio-recorrido.mjs";
+import { answeredAt, closingSoon, cylGroup, CYL_QUOTA, examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, quotaSample, realign, realignCase, studyStreak, GSI_QUOTA, TAI_QUOTA } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
 
@@ -1494,21 +1494,26 @@ function examSetup(ajustes) {
       (withOrientative || answerProof(p) !== "Respuesta orientativa") && !p.outsideProgram && (!scope || matchesStudyScope(p.b, p.t, scope)));
     const wanted = Number(data.get("count"));
     // TAI con todos los bloques: como la primera parte, sin preguntas de supuestos.
-    // GSI: ni normativa derogada ni claves discutibles. Los dos, con reparto por
-    // bloques y dejando para el final lo ya respondido.
-    const gsi = scope === "gsi";
-    const pool = gsi ? rows.filter(p => p.vigencia !== "historica" && p.vigencia !== "discrepancia" &&
-      (!block || p.b === block)) : scope === "tai" && !block ? rows.filter(p => !p.context) : null;
+    // GSI: ni normativa derogada ni claves discutibles. TAI y GSI reparten por
+    // bloques y CyL entre materias comunes y específicas; con oposición elegida,
+    // lo ya respondido queda para el final.
+    const gsi = scope === "gsi", cyl = scope === "cyl";
+    const inBlock = block ? rows.filter(p => p.b === block) : rows;
+    const pool = gsi ? inBlock.filter(p => p.vigencia !== "historica" && p.vigencia !== "discrepancia") :
+      cyl || (scope === "tai" && block) ? inBlock : scope === "tai" ? rows.filter(p => !p.context) : null;
+    // Un solo bloque de TAI o GSI no tiene nada que repartir.
     const { rows: sample, short, repeated = 0 } = pool ?
-      quotaSample(pool, wanted, block ? { [block]: 1 } : gsi ? GSI_QUOTA : TAI_QUOTA, Math.random,
-        answeredAt(bank, cards)) : { rows: studySample(rows, wanted), short: [] };
+      quotaSample(pool, wanted, cyl ? CYL_QUOTA : block ? { [block]: 1 } : gsi ? GSI_QUOTA : TAI_QUOTA, Math.random,
+        answeredAt(bank, cards), cyl ? cylGroup : undefined) : { rows: studySample(rows, wanted), short: [] };
     if (bank.partial && sample.length && !await askConfirm({ title: "Solo con tus descargas",
       message: `Sin descargar: ${missing}. El simulacro saldrá solo con las preguntas que tienes guardadas.`,
       confirmLabel: "Usar mis descargas", cancelLabel: "Cancelar" })) return { origin, rows: [], cancelled: true };
     return { origin, rows: sample, partial: bank.partial, orientative: withOrientative,
       notice: [sample.length && sample.length < wanted ? `Solo hay ${number.format(sample.length)} preguntas${
         withOrientative ? "" : " con clave oficial"} para esta selección.` :
-        short.length ? `Sin preguntas suficientes de ${blockLabels(short)}: se completa con los demás bloques.` : "",
+        !short.length ? "" : cyl ? `Sin preguntas suficientes de materias ${
+          short[0] === "comun" ? "comunes: se completa con las específicas" : "específicas: se completa con las comunes"}.` :
+          `Sin preguntas suficientes de ${blockLabels(short)}: se completa con los demás bloques.`,
       repeated ? `${number.format(repeated)} de estas ${number.format(sample.length)} ya ${
         repeated === 1 ? "la" : "las"} habías respondido.` : ""].filter(Boolean).join(" ") };
   };
@@ -4195,6 +4200,10 @@ function showResult() {
   const groups = resultGroups(result);
   const weak = groups.length > 1 ? groups[0] : null;
   const rest = (result.pending ?? []).map(id => cards.get(id)).filter(Boolean);
+  // Lo dejado en blanco solo llega a Repaso si se pide.
+  const unmarked = exam ? blanks.map(i => result.questions[i]).filter(q => !cards.get(q.id)?.doubt) : [];
+  const doubtLabel = !exam || !blanks.length ? "" : !unmarked.length ? "En blanco ya en Repaso" :
+    blanks.length === 1 ? "Añadir la pregunta en blanco a Repaso" : `Añadir las ${blanks.length} en blanco a Repaso`;
   const restLabel = `Seguir con las pendientes (${number.format(rest.length)})`;
   const primary = missed.length ? button(`Repasar fallos (${missed.length})`, "first-miss", "primary")
     : blanks.length ? button(`Revisar omitidas (${blanks.length})`, "first-blank", "primary")
@@ -4233,6 +4242,8 @@ function showResult() {
       </section>` : ""}
       ${resultSheet(result)}
       <div class="actions">${primary}${secondary.join("")}</div>
+      ${doubtLabel ? `<div class="actions"><button type="button" class="button quiet" id="doubt-blanks"${
+        unmarked.length ? "" : " disabled"}>${doubtLabel}</button></div>` : ""}
     </section>`);
   if (get("review-result")) get("review-result").onclick = () => resultQuestion(0);
   if (get("home-result")) get("home-result").onclick = () => go("home");
@@ -4246,6 +4257,19 @@ function showResult() {
   if (mode === "cases" && get("more-cases")) get("more-cases").onclick = () => go(result.caseReturn || "cases");
   if (get("first-miss")) get("first-miss").onclick = () => resultQuestion(result.questions.indexOf(missed[0]));
   if (get("first-blank")) get("first-blank").onclick = () => resultQuestion(blanks[0]);
+  if (unmarked.length && get("doubt-blanks")) get("doubt-blanks").onclick = async event => {
+    const control = event.currentTarget;
+    control.disabled = true;
+    try {
+      await progress.markDoubts(unmarked);
+      await refreshCards();
+      control.textContent = "En blanco ya en Repaso";
+      notify(unmarked.length === 1 ? "1 pregunta añadida a Repaso." : `${number.format(unmarked.length)} preguntas añadidas a Repaso.`);
+    } catch (error) {
+      control.disabled = false;
+      notify(error.message);
+    }
+  };
   if (get("retry-result")) get("retry-result").onclick = () => {
     const { context, guide, compact } = result;
     loadSession("study", async () => ({ title: "Volver a intentar las falladas", rows: missed, context, guide, compact, correctionReplay: true }), { ownStore: true });
@@ -4328,7 +4352,7 @@ function printableView(rows, title, onBack, { complete = false } = {}) {
   const sheet = usable.map((_, i) => `<tr><th>${i + 1}</th>${["A", "B", "C", "D"].map(letter => `<td>[ ] ${letter}</td>`).join("")}</tr>`).join("");
   const keys = usable.map((q, i) => `<span>${i + 1}. ${gradable(q) ? "ABCD"[q.c] + (q.keyState === "propuesta" ? " (propuesta)" : "") : "—"}</span>`).join(" ");
   setMain("printable", heading(title, `Vista imprimible: ${usable.length} preguntas${recortado ? ` (de ${todos.length}; límite ${MAX_PRINT} por hoja)` : ""}, hoja de respuestas y claves en páginas separadas.`) + `<div class="of-extras"><div class="printable">
-    <div class="actions print-actions"><button type="button" class="button primary" id="print-now">Imprimir</button>
+    <div class="actions print-actions">${android ? "" : `<button type="button" class="button primary" id="print-now">Imprimir</button>`}
       <button type="button" class="button quiet" id="print-back">Volver</button></div>
     ${recortado ? `<p class="muted">La selección tiene ${todos.length} preguntas; se imprimen las primeras ${MAX_PRINT}. Acota el tema o el bloque para una hoja más corta.</p>` : ""}
     <ol class="print-questions">${questions}</ol>
@@ -4337,7 +4361,8 @@ function printableView(rows, title, onBack, { complete = false } = {}) {
     </section>
     <section class="print-keys"><h2>Claves</h2><p class="print-key-list">${keys}</p></section>
   </div></div>`, false);
-  get("print-now").onclick = () => window.print();
+  // La WebView de la app Android no implementa window.print().
+  if (get("print-now")) get("print-now").onclick = () => window.print();
   get("print-back").onclick = () => onBack?.();
 }
 
