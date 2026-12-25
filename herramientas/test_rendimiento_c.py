@@ -33,12 +33,11 @@ def test_bloque_sin_descarga_duplicada_y_teoria_referenciada(tmp_path):
         {"id": "b1-q2", "c": 1, "keyState": "sin_verificar", "b": "b1"},
         {"id": "b1-q3", "c": 2, "keyState": "oficial", "outsideProgram": True, "b": "b1"},
     ]
-    (out / "b1-main.json").write_text(json.dumps(main_rows), encoding="utf-8")
     (out / "temario-x.json").write_text(json.dumps({"b1-t01": {"title": "Tema"}}), encoding="utf-8")
     directory = {
         "pdfTopics": [], "figureFiles": [], "theoryFile": "temario-x.json",
         "examenesFile": None, "repositoryCollection": {}, "exams": [],
-        "blocks": [{"id": "b1", "name": "Bloque 1", "file": "b1-main.json"}],
+        "blocks": [{"id": "b1", "name": "Bloque 1"}],
     }
     questions = {"b1": main_rows}
     cases = [{"id": "caso-1", "number": 1, "studyTitle": "Supuesto", "track": "tai-2026",
@@ -50,9 +49,11 @@ def test_bloque_sin_descarga_duplicada_y_teoria_referenciada(tmp_path):
     por_id = {pack["id"]: pack for pack in downloads}
     # Bloque: apunta al fichero principal, count = jugables, sin fichero nuevo.
     bloque = por_id["bloque-b1"]
-    assert bloque["file"] == "b1-main.json"
+    principal = directory["blocks"][0]["file"]
+    assert bloque["file"] == principal
+    assert json.loads((out / principal).read_text(encoding="utf-8")) == main_rows
     assert bloque["count"] == 1
-    assert bloque["files"]["estudio-datos/b1-main.json"] == (out / "b1-main.json").stat().st_size
+    assert bloque["files"][f"estudio-datos/{principal}"] == (out / principal).stat().st_size
     assert bloque["files"]["estudio-datos/temario-x.json"] == (out / "temario-x.json").stat().st_size
     assert not list(out.glob("descarga-bloque-*.json"))
     # Caso: sin teoría incrustada; referencia al fichero de temario y lo incluye.
@@ -62,6 +63,22 @@ def test_bloque_sin_descarga_duplicada_y_teoria_referenciada(tmp_path):
     assert payload["theoryFile"] == "temario-x.json"
     assert "estudio-datos/temario-x.json" in caso["files"]
     assert "x" * 80 not in (out / caso["file"]).read_text(encoding="utf-8")
+
+
+def test_apartado_pdf_identico_en_tema_y_bloque(tmp_path, monkeypatch):
+    topic = {"id": "t", "studyTopic": "t", "program": "tai", "block": "b1", "label": "T", "title": "Tema",
+             "pdf": "t.pdf", "version": "1", "sections": [{"heading": "Redes", "page": 12, "offset": .4}]}
+    (tmp_path / "biblioteca").mkdir()
+    (tmp_path / "biblioteca" / "t.pdf").write_bytes(b"pdf")
+    directory = {"pdfTopics": [topic], "figureFiles": [], "blocks": [{"id": "b1", "name": "Bloque"}]}
+    rows = [{"id": "a", "t": "t", "c": 0}, {"id": "b", "t": "t", "c": 1, "pdfSection": "Manual"},
+            {"id": "c", "t": "t", "c": 2}]
+    route = {"sections": [{"id": "s", "title": "Redes"}], "primarySections": {"a": "s", "b": "s"}}
+    monkeypatch.setattr("descargas_estudio.build_routes", lambda *args: {"t": route})
+    packs = build_downloads(tmp_path, _chunk_fake(tmp_path), directory, {"b1": rows}, [], [], {}, out_dir=tmp_path)
+    data = {pack["kind"]: json.loads((tmp_path / pack["file"]).read_text(encoding="utf-8")) for pack in packs}
+    for copy in (data["bloque"], data["tema"]["rows"]):
+        assert {q["id"]: q.get("pdfSection") for q in copy} == {"a": "Redes", "b": "Manual", "c": None}
 
 
 def test_strip_agente_js_respeta_literales_y_division():

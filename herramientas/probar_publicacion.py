@@ -358,6 +358,7 @@ eligible_for_study = sum("c" in q and q.get("keyState") != "sin_verificar" and n
 if sum(row[5] for row in index["studyIndex"]) != eligible_for_study:
     fail("tests", "el índice debe excluir las claves sin verificar y el material fuera del programa")
 pdf_by_id = {key: t for t in pdf_topics for key in (t["id"], t["studyTopic"])}
+block_sections = {q["id"]: q.get("pdfSection") for bank_rows in rows.values() for q in bank_rows}
 for bank_rows in rows.values():
     for q in bank_rows:
         hint = q.get("pdfHint")
@@ -861,6 +862,11 @@ for topic in pdf_topics:
         continue
     with open(os.path.join(OUT, pack["file"]), encoding="utf-8") as handle:
         payload = json.load(handle)
+    if payload["topic"].get("sections") != topic.get("sections"):
+        fail("PDF", f"{tid} tiene apartados diferentes en el catálogo y en la descarga")
+    for q in payload["rows"]:
+        if q["id"] not in block_sections or q.get("pdfSection") != block_sections[q["id"]]:
+            fail("PDF", f"{q['id']} no conserva el mismo apartado en el bloque y en {tid}")
     guided = payload.get("guided")
     if not guided or not guided["sections"]:
         fail("recorrido", f"falta la lectura guiada de {tid}")

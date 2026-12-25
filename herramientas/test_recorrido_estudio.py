@@ -29,6 +29,18 @@ def test_study_key_requires_same_technical_context_and_answer():
     assert issues["equivalentes_con_claves_distintas"]
 
 
+def test_modelos_tai_2024_punto_inicial_de_net_maui():
+    a = question("a", exam="tai-li-2024-modelo-a", e="¿Qué es .NET MAUI?",
+                 o=["NET MAUI es un marco multiplataforma", "Java"])
+    b = question("b", exam="tai-li-2024-modelo-b", e=a["e"],
+                 o=["Java.", ".NET MAUI es un marco multiplataforma."], c=1)
+    distinta = {**b, "id": "c", "c": 0}
+    publicar_estudio.assign_study_keys([a, b, distinta], defaultdict(list))
+    assert a["studyKey"] == b["studyKey"]
+    assert "studyKey" not in distinta
+    assert a["o"][0].startswith("NET ") and b["o"][1].startswith(".NET ")
+
+
 def section(sid, title, *, terms=(), **extra):
     return {"id": sid, "title": title, "terms": terms, "text": [f"Texto de {title}."],
             "essential": [], "page": 3, "lastPage": 3, "offset": .2, **extra}

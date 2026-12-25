@@ -93,6 +93,9 @@ def build_downloads(root, chunk, directory, questions, cases, open_cases, theory
 
     for block in directory["blocks"]:
         identifier = block["id"]
+        # Serializar después de resolver pdfSection, con las mismas preguntas
+        # que los temas y sin excluir del bloque las filas no jugables.
+        block["file"] = chunk(identifier, questions[identifier])
         rows = bank[identifier]
         if rows and identifier != "sin":
             # Sin fichero descarga-bloque-* duplicado: el pack apunta al

@@ -7,8 +7,11 @@ export function questionKey(q) {
   if (!checkedKeys.has(q)) {
     const model = /^tai-li-2024-modelo-[ab]$/.test(q.exam);
     const text = value => {
-      const clean = value.trim().normalize();
-      return model ? clean.replace(/\s+/g, "").replace(/\.$/, "") : clean;
+      let clean = value.trim().normalize();
+      if (!model) return clean;
+      // Igual que study_text: el modelo A perdió el punto inicial de .NET.
+      if (q.e === "¿Qué es .NET MAUI?" && clean.startsWith("NET MAUI es un marco ")) clean = "." + clean;
+      return clean.replace(/\s+/g, "").replace(/\.$/, "");
     };
     checkedKeys.set(q, JSON.stringify([q.studyKey, text(q.e), q.o.map(text).sort(),
       q.context || "", q.code || "", text(q.o[q.c])]));

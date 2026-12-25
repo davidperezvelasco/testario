@@ -613,6 +613,9 @@ def study_text(q, value):
     # Los dos modelos difieren en el espaciado de la extracción y el punto final.
     text = unicodedata.normalize("NFC", value.strip())
     if q.get("exam") in ("tai-li-2024-modelo-a", "tai-li-2024-modelo-b"):
+        # La extracción del modelo A perdió el punto inicial de esta opción.
+        if q["e"] == "¿Qué es .NET MAUI?" and text.startswith("NET MAUI es un marco "):
+            text = "." + text
         return "".join(text.split()).removesuffix(".")
     return text
 
@@ -1708,7 +1711,7 @@ def main():
             if "c" in q and q.get("keyState") != "sin_verificar" and not q.get("outsideProgram"):
                 has_pdf = any(q.get(key) in pdf_ids for key in ("pdfTopic", "t", "theory"))
                 study_index[(bid, q.get("t", ""), tuple(q.get("tags", [])), bool(q.get("x")), has_pdf)] += 1
-        blocks.append({"id": bid, "name": name, "file": chunk(bid, rows),
+        blocks.append({"id": bid, "name": name,
                        "playable": sum("c" in q for q in rows),
                        "explained": sum("x" in q for q in rows)})
     # Títulos legibles para los exámenes cuyo nombre de fichero (web:*) o de

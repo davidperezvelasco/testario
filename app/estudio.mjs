@@ -147,21 +147,31 @@ function notify(message) {
 // Ficheros del índice con hash: <base>-<16 hex>.json.
 const hashedName = /-[a-f0-9]{16}\.json$/;
 let indexRefresh;
-// Pide el índice vigente. El catálogo de descargas en memoria es de la misma
-// edición que su índice: si cambia downloadsFile, se sustituyen juntos.
+// Preparar juntos el índice y los catálogos en uso. Si falla alguno, el
+// siguiente 404 reintentará la actualización desde la edición anterior.
 async function refreshIndex() {
   const response = await fetch(new URL("indice.json", url), { cache: "no-cache" });
   if (!response.ok) return;
   const next = await response.json();
-  if (Array.isArray(directory.downloads) && next.downloadsFile && next.downloadsFile !== directory.downloadsFile) {
-    const catalog = await fetch(new URL(next.downloadsFile, url))
-      .then(found => found.ok ? found.json() : null).catch(() => null);
-    if (Array.isArray(catalog) && catalog.every(pack => pack?.id && pack.file)) next.downloads = catalog;
-    // Sin catálogo nuevo se conserva el par anterior y el próximo 404 repite.
-    else delete next.downloadsFile;
+  const changed = Object.keys(lazyLoaders).filter(field =>
+    next[field + "File"] !== directory[field + "File"] || !next[field + "File"]);
+  await Promise.all(changed.map(async field => {
+    const file = next[field + "File"];
+    if (!file || (!directory[field] && !lazyPromises.has(field))) return;
+    // Sin json(): otro 404 no debe esperar a este mismo refresco.
+    const found = await fetchData(new URL(file, url));
+    next[field] = checkCatalog(field, found.ok ? await found.json() : null);
+  }));
+  for (const field of changed) {
+    const key = field + "File";
+    cached.delete(directory[key]);
+    lazyPromises.delete(field);
+    delete directory[key];
+    delete directory[field];
   }
   if (next.built && next.built !== directory.built) excludedReviews.clear();
   Object.assign(directory, next);
+  if (changed.includes("glossary")) definitions = glossaryLookup(directory.glossary ?? []);
 }
 // El nombre que el índice o el catálogo de descargas dan hoy a un fichero
 // retirado. Si lo que hay en memoria aún no lo trae, se pide una vez
@@ -244,6 +254,14 @@ function json(file, cache = true) {
 // índice ya no los trae inline y se piden bajo demanda, una sola vez. Los
 // índices antiguos con los campos inline siguen funcionando sin pedir nada.
 const lazyPromises = new Map();
+function checkCatalog(field, data) {
+  if (!Array.isArray(data) || data.some(row => field === "glossary"
+    ? !Array.isArray(row) || typeof row[0] !== "string" : !row?.id || (field === "downloads" && !row.file))) {
+    throw Error("No se pudo leer el catálogo. Vuelve a intentarlo con conexión.");
+  }
+  return data;
+}
+
 function loadLazy(field, fileField) {
   if (Array.isArray(directory[field])) return Promise.resolve(directory[field]);
   const file = directory[fileField];
@@ -251,17 +269,17 @@ function loadLazy(field, fileField) {
   let pending = lazyPromises.get(field);
   if (!pending) {
     pending = json(file).then(data => {
-      // También sin trabajador (primera visita), una respuesta dañada debe
-      // poder reintentarse al volver a la vista.
-      if (!Array.isArray(data) || data.some(row => field === "glossary"
-        ? !Array.isArray(row) || typeof row[0] !== "string" : !row?.id)) {
-        cached.delete(file);
-        throw Error("No se pudo leer el catálogo. Vuelve a intentarlo con conexión.");
-      }
-      directory[field] = data;
+      if (lazyPromises.get(field) !== pending) return loadLazy(field, fileField);
+      directory[field] = checkCatalog(field, data);
       if (field === "glossary") definitions = glossaryLookup(directory.glossary);
       return directory[field];
-    }).finally(() => lazyPromises.delete(field));
+    }).catch(error => {
+      if (lazyPromises.get(field) !== pending) return loadLazy(field, fileField);
+      cached.delete(file);
+      throw error;
+    }).finally(() => {
+      if (lazyPromises.get(field) === pending) lazyPromises.delete(field);
+    });
     lazyPromises.set(field, pending);
   }
   return pending;
@@ -516,7 +534,7 @@ function packPractice(pack, short = false) {
   const isCase = pack.kind === "caso" && !short;
   const saved = isCase ? savedCase(pack.id.slice(5)) : packPractices()[packStateKey(pack.id, short)];
   if (!saved?.questionIds?.[saved.index]) return null;
-  return isCase ? { ...saved, packId: pack.id, packFile: pack.file, caseReturn: "downloads" } : saved;
+  return isCase ? { ...saved, packId: pack.id, packFile: pack.file, caseReturn: saved.caseReturn ?? "downloads" } : saved;
 }
 
 // Antes un supuesto descargado se guardaba aparte: se pasa a la clave del
@@ -1899,7 +1917,7 @@ async function prepareCase(id, fromDownload = undefined) {
     const guide = found.guide;
     const caseReturn = fromDownload ? "downloads" : "cases";
     const previous = savedCase(found.id) || (found.previousCaseId && savedCase(found.previousCaseId));
-    const saved = realignCase(previous, found.questions);
+    const saved = caseProgress(previous, found.questions, loaded);
     const themes = (guide?.topics ?? []).map(pdfTopicFor).filter(pdfAvailable);
     const amplified = found.questions.filter(q => q.ampliacion).length;
     const minutosMeta = caseMinutes(found.questions.length);
@@ -3157,6 +3175,18 @@ function packEdition(id, saved = savedDownloads.get(id)) {
   const current = directory.downloads?.find(item => item.id === id);
   const selected = studyOnline() || nativeLibrary.complete ? current ?? saved : saved ?? current;
   return { current, saved, selected };
+}
+
+function caseProgress(previous, questions, loaded) {
+  // El primer render vuelve a guardar la sesión. Una copia temporal no
+  // acredita que se hayan retirado las preguntas que le faltan.
+  if (previous && loaded.previous) {
+    const ids = new Set(questions.map(q => q.id));
+    if (previous.questionIds?.some(id => !ids.has(id))) {
+      throw Error("Faltan preguntas en la descarga. Tu avance se conserva. Vuelve a intentarlo con conexión.");
+    }
+  }
+  return realignCase(previous, questions);
 }
 
 async function loadTopicPack(topic) {
@@ -4590,17 +4620,23 @@ async function startDownloadTest(pack, short = false, previous = packPractice(pa
   }, { ownStore: true });
   const stamp = ++launchVersion;
   try {
-    const [material] = await Promise.all([json(pack.file), prepareSession()]);
-    if (launchVersion !== stamp) return;
     if (pack.kind === "caso" && !short) {
+      await prepareSession();
+      if (launchVersion !== stamp) return;
+      const loaded = await loadEdition(packEdition(pack.id, pack));
+      if (launchVersion !== stamp) return;
+      const { material, pack: local, notice } = loaded;
       const found = { ...material.case, questions: material.case.questions.filter(usableForStudy) };
-      const saved = realignCase(previous, found.questions);
+      const saved = caseProgress(previous, found.questions, loaded);
       if (!saved) return openDownload(pack, "open");
       const clock = await resumeClock(saved, caseMinutes(found.questions.length));
       if (launchVersion !== stamp) return;
+      if (notice) notify(notice);
       return resumeSaved({ ...saved, ...clock, title: displayCase(found), context: found.context,
-        guide: found.guide, caseId: found.id, packFile: pack.file, material }, found.questions);
+        guide: found.guide, caseId: found.id, packId: local?.id, packFile: local?.file, material: local && material }, found.questions);
     }
+    const [material] = await Promise.all([json(pack.file), prepareSession()]);
+    if (launchVersion !== stamp) return;
     const source = packTestRows(pack, packSourceRows(material));
     const byId = new Map(source.map(q => [q.id, q]));
     const questions = previous.questionIds.map(id => byId.get(id)).filter(Boolean);

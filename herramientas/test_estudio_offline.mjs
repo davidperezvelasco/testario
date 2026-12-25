@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
-import { mixTopics } from "../app/estudio-orientacion.mjs";
+import { glossaryLookup, mixTopics } from "../app/estudio-orientacion.mjs";
 import { answeredAt, closingSoon, cylGroup, CYL_QUOTA, GSI_QUOTA, pendingQuestions, questionKey, quotaSample, realignCase, TAI_QUOTA, withGsiEvent } from "../app/estudio-recorrido.mjs";
 
 const BASE = "https://example.test/app/";
@@ -225,7 +225,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v66");
+  const shell = sw.store("opofuente-estudio-shell-v67");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -295,7 +295,10 @@ test("un índice ilegible o incompatible tampoco sustituye al guardado", async (
 // json() vive en la página: se ejecuta su bloque con red e índice simulados.
 async function pageJson(directory, server) {
   const source = await readFile(new URL("../app/estudio.mjs", import.meta.url), "utf8");
-  const block = source.slice(source.indexOf("const hashedName"), source.indexOf("// fin de json()"));
+  const block = source.slice(source.indexOf("const hashedName"), source.indexOf("// Vistas que necesitan")) +
+    await pageBlock("function pdfTopicFor(", "// Resumen breve") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody");
   const calls = [];
   const fetch = async address => {
     const name = address.href.split("/").at(-1);
@@ -303,10 +306,11 @@ async function pageJson(directory, server) {
     return server(name);
   };
   const cached = new Map();
-  const json = new Function("fetch", "url", "cached", "cacheHit", "cachePut", "directory", `${block}\nreturn json;`)(
-    fetch, new URL("estudio-datos/", BASE), cached, file => cached.get(file),
-    (file, value) => cached.set(file, value), directory);
-  return { json, calls };
+  return run(block, { fetch, calls, directory, glossaryLookup, excludedReviews: new Set(),
+    url: new URL("estudio-datos/", BASE), cached, cacheHit: file => cached.get(file),
+    cachePut: (file, value) => cached.set(file, value),
+  }, `let definitions = glossaryLookup(directory.glossary ?? []);
+    return { json, calls, prepareSession, loadGlossary, answerProof, pdfTopicFor, lookup: term => definitions(term) };`);
 }
 const reply = body => new Response(JSON.stringify(body));
 const missing = () => new Response("", { status: 404 });
@@ -362,6 +366,55 @@ test("pack retirado sin solución: doble 404, tema desaparecido y sin catálogo,
   const failed = await pageJson(directory, name => name === "indice.json" ? reply(published(B)) : missing());
   await assert.rejects(failed.json(oldPack), /necesita una conexión/);
   assert.equal(directory.downloadsFile, `descargas-${A}.json`);
+});
+
+const manifestWithCatalogs = hash => ({ ...blocks(hash), ...published(hash),
+  pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`, examsFile: `examenes-${hash}.json` });
+function catalogServer(name) {
+  if (name === "indice.json") return reply(manifestWithCatalogs(B));
+  const hash = name.includes(B) ? B : A;
+  if (name.startsWith("descargas-")) return reply(catalog(hash));
+  if (name.startsWith("glosario-")) return reply([["TCP", "TCP", hash]]);
+  if (name.startsWith("pdf-catalogo-")) return reply([{ id: "tema", pdf: hash + ".pdf" }]);
+  if (name.startsWith("examenes-")) return reply([{ id: "x", keyOrigin: hash === A ? "editorial" : "tribunal" }]);
+  return hash === B ? reply([hash]) : missing();
+}
+
+test("404: si falla un catálogo no se mezcla la edición y el siguiente intento actualiza los cuatro", async () => {
+  const directory = manifestWithCatalogs(A);
+  let broken = true;
+  const page = await pageJson(directory, name =>
+    broken && name === manifestWithCatalogs(B).pdfTopicsFile ? reply({}) : catalogServer(name));
+  await page.prepareSession();
+  const check = hash => {
+    assert.equal(directory.blocks[0].file, blocks(hash).blocks[0].file);
+    assert.deepEqual(directory.downloads, catalog(hash));
+    assert.equal(page.pdfTopicFor("tema").pdf, hash + ".pdf");
+    assert.equal(page.lookup("TCP")[0][2], hash);
+    assert.equal(page.answerProof({ exam: "x", keyState: "definitiva" }),
+      hash === A ? "Respuesta orientativa" : "Plantilla oficial");
+  };
+  const file = directory.blocks[0].file;
+  await assert.rejects(page.json(file), /necesita una conexión/);
+  check(A);
+  broken = false;
+  assert.deepEqual(await page.json(file), [B]);
+  check(B);
+});
+
+test("404: el glosario pendiente de la edición anterior no sustituye al nuevo al llegar tarde", async () => {
+  const directory = manifestWithCatalogs(A);
+  const old = directory.glossaryFile;
+  let release;
+  const late = new Promise(resolve => { release = resolve; });
+  const page = await pageJson(directory, name => name === old ? late : catalogServer(name));
+  const pending = page.loadGlossary();
+  await page.json(directory.blocks[0].file);
+  assert.equal(page.lookup("TCP")[0][2], B);
+  release(catalogServer(old));
+  assert.deepEqual(await pending, [["TCP", "TCP", B]]);
+  assert.equal(page.lookup("TCP")[0][2], B);
+  assert.equal(directory.glossaryFile, manifestWithCatalogs(B).glossaryFile);
 });
 
 // packNeedsUpdate() vive en la página: se ejecuta su bloque.
@@ -639,7 +692,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v66");
+    const shell = sw.store("opofuente-estudio-shell-v67");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1326,7 +1379,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v66");
+  const shell = sw.store("opofuente-estudio-shell-v67");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1446,7 +1499,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v66");
+  const shell = sw.store("opofuente-estudio-shell-v67");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1596,6 +1649,67 @@ test("simulacro aleatorio: oposición activa preseleccionada, sin fuera de progr
     assert.deepEqual((await loadExamRows(data({ program: "" }))).rows.map(p => p.id), ["tai", "cyl", "gsi"]);
     assert.deepEqual((await loadExamRows(data({ origin: "e" }))).rows.map(p => p.id), bank.map(p => p.id), "el oficial, entero");
   }
+});
+
+test("Inicio: una descarga antigua no recorta la sesión del supuesto al perder y recuperar la red", async () => {
+  const code = await pageBlock("async function continuePractice", "const option = ") +
+    await pageBlock("function topicEdition(", "let guided =") +
+    await pageBlock("// Continúa una tanda guardada", "async function openDownload");
+  const pack = { ...casePack, file: "A" };
+  const current = { ...pack, file: "B" };
+  const rows = file => (file === "A" ? ["uno", "dos"] : ["dos", "nueva", "uno"]).map(id => ({ id, c: 0 }));
+  for (const caseReturn of ["cases", "downloads"]) {
+    let page = await practicePage();
+    page.savePractice(caseSession({ caseReturn, questions: rows("B"), index: 1, answers: { 0: 1, 1: 2 },
+      timed: true, pausedRemaining: 90000 }));
+    for (const mode of ["red", "fallo", "avión", "red"]) {
+      const before = page.data.get("caso:x");
+      page = await practicePage(Object.fromEntries(page.data));
+      const calls = [], notices = [], directory = {};
+      const api = run(code, {
+        directory, savedDownloads: new Map([[pack.id, pack]]), nativeLibrary: {}, studyOnline: () => mode !== "avión",
+        prepareSession: async () => { directory.downloads = [current]; },
+        realignCase, resumeClock: page.resumeClock, caseMinutes: () => 10, displayCase: () => "Caso",
+        usableForStudy: () => true, startClock() {}, notify: msg => notices.push(msg),
+        renderSession: () => page.savePractice(api.session()),
+        json: async file => {
+          calls.push(file);
+          if (file === "B" && mode === "fallo") throw TypeError("sin red");
+          return { case: { id: "x", context: file, questions: rows(file) } };
+        },
+      }, "let session, launchVersion = 0; return { continuePractice, session: () => session };");
+      await api.continuePractice(page.packPractice(pack));
+      assert.deepEqual(calls, mode === "fallo" ? ["B", "A"] : [mode === "avión" ? "A" : "B"]);
+      if (mode === "red") {
+        assert.deepEqual(notices, []);
+        assert.equal(api.session().context, "B");
+        assert.equal(api.session().packFile, undefined);
+      } else {
+        assert.match(notices[0], /avance se conserva/);
+        assert.equal(api.session(), undefined);
+        assert.equal(page.data.get("caso:x"), before);
+      }
+      const saved = page.savedCase("x");
+      assert.deepEqual([saved.questionIds[saved.index], saved.answers, saved.caseReturn], ["nueva", { 0: 1, 1: 2 }, caseReturn]);
+      assert.ok(saved.timed && saved.remaining > 89000 && saved.remaining <= 90000);
+    }
+  }
+});
+
+test("Supuestos sin red: solo la descarga vigente permite retirar preguntas del avance", async () => {
+  const code = await pageBlock("function topicEdition(", "let guided =");
+  const pack = { ...casePack, file: "actual" };
+  const directory = {};
+  const api = run(code, {
+    directory, savedDownloads: new Map([[pack.id, pack]]), nativeLibrary: {}, studyOnline: () => false,
+    json: async () => ({}), realignCase,
+  }, "return { packEdition, loadEdition, caseProgress };");
+  const saved = { questionIds: ["a", "b"], index: 1, answers: { 1: 2 } };
+  const resume = async () => api.caseProgress(saved, [{ id: "b" }], await api.loadEdition(api.packEdition(pack.id)));
+  await assert.rejects(resume(), /avance se conserva/);
+  directory.downloads = [{ ...pack }];
+  const aligned = await resume();
+  assert.deepEqual([aligned.index, aligned.answers], [0, { 0: 2 }]);
 });
 
 test("Supuestos: edición vigente, respaldo, avance y vuelta al origen en ambos formatos", async () => {
@@ -1800,7 +1914,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v66");
+  const shell = sw.store("opofuente-estudio-shell-v67");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -1912,6 +2026,14 @@ test("Una studyKey antigua respeta operadores, contexto y respuesta aunque se re
   const rows = [a, twin, ...other];
   assert.deepEqual(pendingQuestions(rows, rows, new Map([["a", { attempts: 1 }]])), other);
   assert.deepEqual(sample(rows, rows.length), [a, ...other]);
+});
+
+test("TAI 2024: el punto inicial perdido en .NET MAUI no separa los modelos con la misma respuesta", () => {
+  const a = { exam: "tai-li-2024-modelo-a", e: "¿Qué es .NET MAUI?", studyKey: "grupo",
+    o: ["NET MAUI es un marco multiplataforma", "Java"], c: 0 };
+  const b = { ...a, exam: "tai-li-2024-modelo-b", o: ["Java.", ".NET MAUI es un marco multiplataforma."], c: 1 };
+  assert.equal(questionKey(a), questionKey(b));
+  assert.notEqual(questionKey(a), questionKey({ ...b, c: 0 }));
 });
 
 test("el selector entrega el recuento publicado con la procedencia de cada clave", async t => {
