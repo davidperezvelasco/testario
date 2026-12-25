@@ -1,7 +1,7 @@
 import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
 import { enableDownloads, watchUpdate, applyUpdate, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
-import { closingSoon, examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, quotaSample, realign, realignCase, studyStreak, TAI_QUOTA } from "./estudio-recorrido.mjs";
+import { answeredAt, closingSoon, examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, quotaSample, realign, realignCase, studyStreak, GSI_QUOTA, TAI_QUOTA } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
 
@@ -376,7 +376,6 @@ function studySample(rows, count, prioritizeRecent = false) {
   if (count < 1) return [];
   const year = new Date().getFullYear();
   const ordered = prioritizeRecent === "topic" ? [...rows].sort((a, b) =>
-    Number(a.vigencia === "historica") - Number(b.vigencia === "historica") ||
     Number(b.proof === "oficial") - Number(a.proof === "oficial") ||
     (b.year || 0) - (a.year || 0) ||
     Number(Boolean(b.x)) - Number(Boolean(a.x)) || a.id.localeCompare(b.id)) : prioritizeRecent === "official" ? [...rows].sort((a, b) =>
@@ -388,6 +387,8 @@ function studySample(rows, count, prioritizeRecent = false) {
     const weight = recency * (p.proof === "oficial" ? 1.25 : 1);
     return { p, order: -Math.log(1 - Math.random()) / weight };
   }).sort((a, b) => a.order - b.order).map(({ p }) => p) : shuffle(rows);
+  // La normativa derogada solo entra cuando no queda otra.
+  ordered.sort((a, b) => Number(a.vigencia === "historica") - Number(b.vigencia === "historica"));
   const seen = new Set();
   return ordered.filter(p => {
     const key = questionKey(p);
@@ -1353,7 +1354,8 @@ const formatoExamen = paper => {
     minutes: paper.minutes ?? pacedMinutes(paper.count, minutes, timedQuestions(entry, entry.exam)) };
 };
 
-function examSetup() {
+// `ajustes`: lo elegido antes de abrir la hoja imprimible, para volver a ello.
+function examSetup(ajustes) {
   const formato = formatoSimulacro();
   const examGroups = new Map();
   for (const e of directory.exams ?? []) {
@@ -1452,6 +1454,20 @@ function examSetup() {
     ].filter(Boolean).join(" ") : bankNote();
   };
   if (form.elements.orientativas) form.elements.orientativas.onchange = showBankNote;
+  // Si el examen elegido ya no está en el catálogo, queda el formulario por defecto.
+  if (ajustes && (!ajustes.origin || (directory.exams ?? []).some(paper => paper.id === ajustes.origin))) {
+    program.value = ajustes.program;
+    programBlocks();
+    block.value = ajustes.block;
+    form.elements.count.value = ajustes.count;
+    form.elements.orientativas.checked = ajustes.orientativas;
+    form.elements.origin.value = ajustes.origin;
+    form.elements.origin.onchange();
+    // Después del origen, que repone los de su formato.
+    form.elements.minutes.value = ajustes.minutes;
+    form.elements.denom.value = ajustes.denom;
+    showBankNote();
+  }
   const loadExamRows = async data => {
     const origin = (directory.exams ?? []).find(exam => exam.id === data.get("origin"));
     const block = data.get("block");
@@ -1478,15 +1494,23 @@ function examSetup() {
       (withOrientative || answerProof(p) !== "Respuesta orientativa") && !p.outsideProgram && (!scope || matchesStudyScope(p.b, p.t, scope)));
     const wanted = Number(data.get("count"));
     // TAI con todos los bloques: como la primera parte, sin preguntas de supuestos.
-    const { rows: sample, short } = scope === "tai" && !block ?
-      quotaSample(rows.filter(p => !p.context), wanted, TAI_QUOTA) : { rows: studySample(rows, wanted), short: [] };
+    // GSI: ni normativa derogada ni claves discutibles. Los dos, con reparto por
+    // bloques y dejando para el final lo ya respondido.
+    const gsi = scope === "gsi";
+    const pool = gsi ? rows.filter(p => p.vigencia !== "historica" && p.vigencia !== "discrepancia" &&
+      (!block || p.b === block)) : scope === "tai" && !block ? rows.filter(p => !p.context) : null;
+    const { rows: sample, short, repeated = 0 } = pool ?
+      quotaSample(pool, wanted, block ? { [block]: 1 } : gsi ? GSI_QUOTA : TAI_QUOTA, Math.random,
+        answeredAt(bank, cards)) : { rows: studySample(rows, wanted), short: [] };
     if (bank.partial && sample.length && !await askConfirm({ title: "Solo con tus descargas",
       message: `Sin descargar: ${missing}. El simulacro saldrá solo con las preguntas que tienes guardadas.`,
       confirmLabel: "Usar mis descargas", cancelLabel: "Cancelar" })) return { origin, rows: [], cancelled: true };
     return { origin, rows: sample, partial: bank.partial, orientative: withOrientative,
-      notice: sample.length && sample.length < wanted ? `Solo hay ${number.format(sample.length)} preguntas${
+      notice: [sample.length && sample.length < wanted ? `Solo hay ${number.format(sample.length)} preguntas${
         withOrientative ? "" : " con clave oficial"} para esta selección.` :
-        short.length ? `Sin preguntas suficientes de ${blockLabels(short)}: se completa con los demás bloques.` : "" };
+        short.length ? `Sin preguntas suficientes de ${blockLabels(short)}: se completa con los demás bloques.` : "",
+      repeated ? `${number.format(repeated)} de estas ${number.format(sample.length)} ya ${
+        repeated === 1 ? "la" : "las"} habías respondido.` : ""].filter(Boolean).join(" ") };
   };
   if (get("exam-resume")) get("exam-resume").onclick = resumeExam;
   if (get("exam-discard")) get("exam-discard").onclick = async () => {
@@ -1495,11 +1519,14 @@ function examSetup() {
     catch (error) { notify(error.message); }
   };
   if (get("exam-printable")) get("exam-printable").onclick = event => preparePrintable(event.currentTarget, async current => {
+    const { origin, block, program, count, minutes, denom, orientativas } = form.elements;
+    const ajustes = { origin: origin.value, block: block.value, program: program.value, count: count.value,
+      minutes: minutes.value, denom: denom.value, orientativas: Boolean(orientativas?.checked) };
     const data = await loadExamRows(new FormData(form));
     const { rows, notice, cancelled } = data;
     if (cancelled || !current()) return;
     // Un examen oficial se imprime entero.
-    printableView(rows, examTitle(data), () => examSetup(), { complete: Boolean(data.origin) });
+    printableView(rows, examTitle(data), () => examSetup(ajustes), { complete: Boolean(data.origin) });
     if (notice) notify(notice);
   });
   form.onsubmit = e => {
@@ -1524,9 +1551,21 @@ function startQuickCards() {
     const rows = bank.filter(p => usableForStudy(p) && p.x && !p.outsideProgram && matchesStudyScope(p.b, p.t, scope));
     const due = rows.filter(p => cards.has(p.id) && progress.isDue(cards.get(p.id)));
     const fresh = pendingQuestions(rows, rows, cards);
-    const selected = studySample(due, fresh.length ? 5 : 15);
-    const used = new Set(selected.map(p => p.studyKey || p.id));
-    const next = studySample(fresh.filter(p => !used.has(questionKey(p))), 15 - selected.length, true);
+    const selected = [], next = [], used = new Set();
+    const take = (pool, size, recent) => {
+      const picked = studySample(pool.filter(p => !used.has(questionKey(p))), size, recent);
+      for (const p of picked) used.add(questionKey(p));
+      return picked;
+    };
+    // Primero lo vigente; las históricas solo rellenan lo que falte.
+    for (const old of [false, true]) {
+      const group = list => list.filter(p => (p.vigencia === "historica") === old);
+      const left = () => 15 - selected.length - next.length;
+      selected.push(...take(group(due), group(fresh).length ? Math.min(5, left()) : left()));
+      next.push(...take(group(fresh), left(), true));
+      // Antes de tirar de históricas, los vencidos vigentes que no cupieron.
+      if (!old && rows.some(p => p.vigencia === "historica")) selected.push(...take(group(due), left()));
+    }
     return { title: "Tarjetas rápidas", partial: bank.partial, rows: [...next, ...selected], compact: true };
   });
 }

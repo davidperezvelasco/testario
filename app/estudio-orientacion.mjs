@@ -4,7 +4,14 @@ export function searchKey(text) {
   return normalize(text).replace(/\s+/g, " ").trim();
 }
 
+// La normativa derogada solo entra cuando no queda otra.
 export function mixTopics(rows, count) {
+  const old = q => q.vigencia === "historica";
+  const current = roundRobin(rows.filter(q => !old(q)), count);
+  return current.concat(roundRobin(rows.filter(old), count - current.length));
+}
+
+function roundRobin(rows, count) {
   const groups = new Map();
   for (const q of rows) {
     const topic = q.t || q.b;

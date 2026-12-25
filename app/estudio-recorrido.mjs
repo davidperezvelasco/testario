@@ -19,18 +19,25 @@ export function questionCoverage(rows, topicFor, sectionFor) {
   return counts;
 }
 
-// «Oficiales recientes»: primero las oficiales sin responder, por año y sorteadas
-// dentro de cada uno; agotadas, las que hace más que se contestaron. Las no
-// oficiales no entran: la tanda sale más corta antes que rellenarse con ellas.
-export function officialSample(rows, bank, cards, count, random = Math.random) {
+// Última respuesta a cada pregunta; las equivalentes (studyKey) cuentan juntas.
+export function answeredAt(bank, cards) {
   const answered = new Map();
   for (const question of bank) {
     const card = cards.get(question.id), key = questionKey(question);
     if (card?.attempts > 0) answered.set(key, Math.max(answered.get(key) ?? 0, card.updated ?? 0));
   }
+  return answered;
+}
+
+// «Oficiales recientes»: primero las oficiales sin responder, por año y sorteadas
+// dentro de cada uno; agotadas, las que hace más que se contestaron. Las no
+// oficiales no entran: la tanda sale más corta antes que rellenarse con ellas.
+export function officialSample(rows, bank, cards, count, random = Math.random) {
+  const answered = answeredAt(bank, cards);
   const ranked = rows.filter(question => question.proof === "oficial").map(question => ({ question,
     key: questionKey(question), draw: random(), seen: Number(answered.has(questionKey(question))) }));
-  ranked.sort((a, b) => a.seen - b.seen ||
+  const old = row => Number(row.question.vigencia === "historica");
+  ranked.sort((a, b) => old(a) - old(b) || a.seen - b.seen ||
     (a.seen ? answered.get(a.key) - answered.get(b.key) : (b.question.year || 0) - (a.question.year || 0)) ||
     a.draw - b.draw);
   const picked = new Map();
@@ -118,6 +125,8 @@ export function examRecord({ ids, answers }, bank) {
 
 // Media de las primeras partes TAI recientes (bloques I a IV, sobre 80).
 export const TAI_QUOTA = { b1: 21, b2: 13, b3: 24, b4: 22 };
+// GSI: reparto de sus primeros ejercicios libres recientes (sobre 100).
+export const GSI_QUOTA = { b1: 19, b2: 34, b3: 25, b4: 22 };
 
 function mixed(items, random) {
   const copy = [...items];
@@ -129,15 +138,18 @@ function mixed(items, random) {
 }
 
 // Sorteo con reparto por bloque en proporción a `weights` (restos mayores). Lo
-// que no dé un bloque (nombrado en `short`) lo completan los demás.
-export function quotaSample(rows, count, weights, random = Math.random) {
+// que no dé un bloque (nombrado en `short`) lo completan los demás. Primero salen
+// las no respondidas y después las que hace más que se contestaron (`answered`,
+// de answeredAt); `repeated` cuenta las ya respondidas.
+export function quotaSample(rows, count, weights, random = Math.random, answered = new Map()) {
   const blocks = Object.keys(weights);
   const total = blocks.reduce((sum, block) => sum + weights[block], 0);
   const exact = blocks.map(block => count * weights[block] / total);
   const quotas = exact.map(Math.floor);
   blocks.map((_, i) => i).sort((a, b) => (exact[b] - quotas[b]) - (exact[a] - quotas[a]) || a - b)
     .slice(0, count - quotas.reduce((sum, n) => sum + n, 0)).forEach(i => quotas[i]++);
-  const pool = mixed(rows, random), seen = new Set(), picked = [];
+  const last = question => answered.get(questionKey(question)) ?? -1;
+  const pool = mixed(rows, random).sort((a, b) => last(a) - last(b)), seen = new Set(), picked = [];
   const take = (matches, limit) => {
     let taken = 0;
     for (const question of pool) {
@@ -152,7 +164,8 @@ export function quotaSample(rows, count, weights, random = Math.random) {
   };
   const short = blocks.filter((block, i) => take(question => question.b === block, quotas[i]) < quotas[i]);
   take(() => true, count - picked.length);
-  return { rows: mixed(picked, random), short };
+  return { rows: mixed(picked, random), short,
+    repeated: picked.filter(question => answered.has(questionKey(question))).length };
 }
 
 // El índice publicado puede no traer `program` en la convocatoria: se deduce del id.

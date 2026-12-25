@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { closingSoon, quotaSample, TAI_QUOTA } from "../app/estudio-recorrido.mjs";
+import { mixTopics } from "../app/estudio-orientacion.mjs";
+import { answeredAt, closingSoon, GSI_QUOTA, quotaSample, TAI_QUOTA } from "../app/estudio-recorrido.mjs";
 
 const BASE = "https://example.test/app/";
 const INDEX = BASE + "estudio-datos/indice.json";
@@ -181,7 +182,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v60");
+  const shell = sw.store("opofuente-estudio-shell-v61");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -553,7 +554,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v60");
+    const shell = sw.store("opofuente-estudio-shell-v61");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1217,7 +1218,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v60");
+  const shell = sw.store("opofuente-estudio-shell-v61");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1337,7 +1338,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v60");
+  const shell = sw.store("opofuente-estudio-shell-v61");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1472,7 +1473,7 @@ test("simulacro aleatorio: oposición activa preseleccionada, sin fuera de progr
     const loadExamRows = run(scopes + setup + select, {
       get: () => form, getProgram: () => scope, programScope: id => id, directory, questions: async () => bank,
       option: value => `[${value}]`, number: new Intl.NumberFormat("es-ES"), usableForStudy: () => true,
-      studySample: (rows, count) => rows.slice(0, count), quotaSample, TAI_QUOTA,
+      studySample: (rows, count) => rows.slice(0, count), quotaSample, TAI_QUOTA, GSI_QUOTA, answeredAt, cards: new Map(),
     }, "return loadExamRows;");
     assert.equal(form.elements.program.value, scope);
     assert.equal(form.elements.block.innerHTML, ["", ...blocks].map(id => `[${id}]`).join(""));
@@ -1482,7 +1483,8 @@ test("simulacro aleatorio: oposición activa preseleccionada, sin fuera de progr
     assert.match(random.notice, /Solo hay 1 preguntas/);
     // TAI reparte por bloques: la única pregunta cubre la cuota de otro y se avisa.
     assert.equal((await loadExamRows(data({ count: "1" }))).notice,
-      scope === "tai" ? "Sin preguntas suficientes de b3: se completa con los demás bloques." : "");
+      { tai: "Sin preguntas suficientes de b3: se completa con los demás bloques.",
+        gsi: "Sin preguntas suficientes de b2: se completa con los demás bloques." }[scope] ?? "");
     assert.deepEqual((await loadExamRows(data({ program: "" }))).rows.map(p => p.id), ["tai", "cyl", "gsi"]);
     assert.deepEqual((await loadExamRows(data({ origin: "e" }))).rows.map(p => p.id), bank.map(p => p.id), "el oficial, entero");
   }
@@ -1537,7 +1539,7 @@ async function examPage({ saved = [], choice = true, online = false, broken = fa
     },
     blocksForTopics: () => undefined, pdfTopicFor: () => undefined, packRows: data => data.rows ?? data, notify() {},
     askConfirm: async options => { asked.push(options); return choice; }, studySample: (rows, count) => rows.slice(0, count),
-    quotaSample, TAI_QUOTA, usableForStudy: () => true, number: new Intl.NumberFormat("es-ES"),
+    quotaSample, TAI_QUOTA, answeredAt, cards: new Map(), usableForStudy: () => true, number: new Intl.NumberFormat("es-ES"),
   }, "return loadExamRows;");
   return { asked, load: (fields = {}) => loadExamRows(new Map(Object.entries({ count: "80", program: "tai", ...fields }))) };
 }
@@ -1639,7 +1641,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v60");
+  const shell = sw.store("opofuente-estudio-shell-v61");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -1805,6 +1807,7 @@ test("simulacro aleatorio publicado: ninguna candidata oficial se corrige como o
   const { loadExamRows, answerProof } = run(block, {
     directory, questions: async ids => ids.flatMap(id => blocks.get(id)),
     studySample: rows => rows, number: new Intl.NumberFormat("es-ES"),
+    quotaSample, GSI_QUOTA, TAI_QUOTA, answeredAt, cards: new Map(),
   }, "return { loadExamRows, answerProof };");
   for (const program of directory.programs) {
     for (const id of blocks.keys()) {
@@ -2344,7 +2347,7 @@ test("simulacro TAI publicado: sin supuestos y cada bloque en su cuota, 200 sort
   let pool;
   const { loadExamRows } = run(block, {
     directory, questions: async ids => ids.flatMap(id => blocks.get(id)), scopeBlocks: () => Object.keys(TAI_QUOTA),
-    studySample: rows => rows, number: new Intl.NumberFormat("es-ES"), TAI_QUOTA,
+    studySample: rows => rows, number: new Intl.NumberFormat("es-ES"), TAI_QUOTA, answeredAt, cards: new Map(),
     quotaSample: (rows, count, weights) => quotaSample(pool = rows, count, weights, () => 0),
   }, "return { loadExamRows };");
   const first = await loadExamRows(new Map([["program", "tai"], ["count", "80"]]));
@@ -2460,4 +2463,161 @@ test("atajos de una tecla: no responden sobre otros controles y se pueden apagar
     .map(name => readFile(new URL(`../app/${name}`, import.meta.url), "utf8")));
   assert.match(html, /id="mas-shortcuts" checked> Atajos de una tecla/);
   assert.match(css, /html\[data-sin-atajos\] \.session-hints/);
+});
+
+test("simulacro TAI: no respondidas primero y después las más antiguas", () => {
+  const rows = Object.keys(TAI_QUOTA).flatMap(b => Array.from({ length: TAI_QUOTA[b] * 4 + 3 }, (_, i) => ({ id: `${b}-${i}`, b })));
+  const cards = new Map(), random = seeded(5), draws = [];
+  let clock = 0;
+  for (let run = 0; run < 5; run++) {
+    const drawn = quotaSample(rows, 80, TAI_QUOTA, random, answeredAt(rows, cards));
+    assert.deepEqual(Object.values(countBlocks(drawn.rows)), Object.values(TAI_QUOTA));
+    assert.equal(drawn.repeated, drawn.rows.filter(p => cards.has(p.id)).length);
+    for (const p of drawn.rows) cards.set(p.id, { attempts: 1, updated: ++clock });
+    draws.push(drawn);
+  }
+  assert.equal(new Set(draws.slice(0, 4).flatMap(d => d.rows.map(p => p.id))).size, 320);
+  assert.deepEqual(draws.map(d => d.repeated), [0, 0, 0, 0, 68]);
+  // El quinto: las 3 nuevas de cada bloque y el resto, del primer simulacro en adelante.
+  const fifth = new Set(draws[4].rows.map(p => p.id));
+  for (const b of Object.keys(TAI_QUOTA)) {
+    const seen = draws.slice(0, 4).flatMap(d => d.rows.filter(p => p.b === b));
+    for (const p of seen.slice(0, TAI_QUOTA[b] - 3)) assert.ok(fifth.has(p.id), p.id);
+  }
+});
+
+test("simulacro TAI: una equivalente respondida cuenta como vista y un bloque agotado se repite", () => {
+  const rows = [{ id: "a", b: "b1", studyKey: "k" }, { id: "b", b: "b1" }, { id: "c", b: "b2" }];
+  const bank = [...rows, { id: "gemela", b: "b1", studyKey: "k" }];
+  const answered = answeredAt(bank, new Map([["gemela", { attempts: 1, updated: 1 }], ["c", { attempts: 1, updated: 2 }]]));
+  const one = quotaSample(rows, 1, { b1: 1 }, seeded(2), answered);
+  assert.deepEqual([one.rows.map(p => p.id), one.repeated], [["b"], 0]);
+  const two = quotaSample(rows, 2, { b1: 1, b2: 1 }, seeded(2), answered);
+  assert.deepEqual([two.rows.map(p => p.id).sort(), two.repeated, two.short], [["b", "c"], 1, []]);
+});
+
+test("simulacro GSI: sin históricas ni discutibles, 19/34/25/22 y aviso de repetidas", async () => {
+  const block = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("function matchesStudyScope", "function studyTopicOptions") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody") +
+    await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
+  const q = (id, b, vigencia) => ({ id, b, t: `g${b[1]}-t01`, c: 0, proof: "oficial", keyState: "definitiva", vigencia });
+  const bank = Object.keys(GSI_QUOTA).flatMap(b => [...Array.from({ length: 60 }, (_, i) => q(`${b}-${i}`, b)),
+    q(`${b}-h`, b, "historica"), q(`${b}-d`, b, "discrepancia")]);
+  const cards = new Map();
+  const { loadExamRows } = run(block, {
+    directory: { exams: [{ id: "p", count: 1 }], blocks: Object.keys(GSI_QUOTA).map(id => ({ id, name: id })), studyIndex: [] },
+    questions: async () => bank, scopeBlocks: () => Object.keys(GSI_QUOTA), number: new Intl.NumberFormat("es-ES"),
+    studySample: assert.fail, quotaSample, GSI_QUOTA, TAI_QUOTA, answeredAt, cards,
+  }, "return { loadExamRows };");
+  const load = fields => loadExamRows(new Map(Object.entries({ program: "gsi", count: "100", ...fields })));
+  const full = await load();
+  assert.deepEqual(Object.values(countBlocks(full.rows)), [19, 34, 25, 22]);
+  assert.ok(full.rows.every(p => !p.vigencia));
+  assert.equal(full.notice, "");
+  for (const count of [15, 30, 50, 80]) {
+    const { rows } = await load({ count: String(count) });
+    assert.equal(new Set(rows.map(p => p.id)).size, count);
+  }
+  const one = await load({ block: "b2" });
+  assert.deepEqual([one.rows.length, one.rows.every(p => p.b === "b2" && !p.vigencia)], [60, true]);
+  cards.set(one.rows[0].id, { attempts: 1, updated: 1 });
+  assert.match((await load({ block: "b2" })).notice, /1 de estas 60 ya la habías respondido\./);
+});
+
+test("tanda rápida, mezcla y tarjetas: las históricas solo cuando no quedan otras", async () => {
+  const sample = run(await pageBlock("function studySample", "const masViews"),
+    { questionKey: p => p.id, shuffle: rows => [...rows].reverse() }, "return studySample;");
+  const rows = Array.from({ length: 30 }, (_, i) => ({ id: `q${i}`, t: `t${i % 3}`, year: 2020,
+    vigencia: i < 10 ? "historica" : undefined }));
+  const old = list => list.filter(p => p.vigencia === "historica").length;
+  for (const mode of [false, true, "official", "recent", "topic"]) {
+    assert.equal(old(sample(rows, 20, mode)), 0, String(mode));
+    assert.equal(old(sample(rows, 25, mode)), 5, String(mode));
+    assert.equal(sample(rows.slice(0, 10), 15, mode).length, 10, "solo quedan históricas");
+  }
+  const mixed = sample(rows, rows.length, true);
+  assert.equal(old(mixTopics(mixed, 20)), 0);
+  assert.equal(old(mixTopics(mixed, 25)), 5);
+
+  const block = await pageBlock("function startQuickCards", "// Preguntas de los supuestos guardados");
+  const cards = async (bank, seen) => {
+    let loaded;
+    run(block, {
+      getProgram: () => "gsi", programScope: id => id, scopeBlocks: () => [], questions: async () => bank,
+      usableForStudy: () => true, matchesStudyScope: () => true, cards: new Map(seen.map(id => [id, {}])),
+      progress: { isDue: () => true }, pendingQuestions: list => list.filter(p => !seen.includes(p.id)),
+      studySample: sample, questionKey: p => p.id, loadSession: (mode, load) => { loaded = load(); },
+    }, "return startQuickCards;")();
+    return (await loaded).rows;
+  };
+  const bank = rows.map(p => ({ ...p, x: "explicación" }));
+  // Todas las históricas vencidas y 20 vigentes sin ver: ninguna entra.
+  assert.equal(old(await cards(bank, bank.slice(0, 10).map(p => p.id))), 0);
+  // Vigentes de sobra entre las vencidas y ninguna nueva vigente: tampoco.
+  assert.equal(old(await cards(bank, bank.slice(10).map(p => p.id))), 0);
+  const scarce = await cards(bank.slice(0, 13), []);
+  assert.deepEqual([scarce.length, old(scarce)], [13, 10]);
+});
+
+test("vista imprimible: al volver se conserva lo elegido; examen retirado, por defecto", async () => {
+  const block = await pageBlock("/* Defecto por programa", "function startQuickCards");
+  const programs = [{ id: "tai-2026", scope: "tai", name: "TAI", exam: { questions: 80, minutes: 120, timedQuestions: 100, denom: 3 } }];
+  const show = async ajustes => {
+    const elements = { block: { value: "" }, program: { value: "" }, origin: { value: "" }, count: { value: "80" },
+      minutes: { value: "96" }, denom: { value: "3" }, orientativas: { checked: false } };
+    const nodes = new Map([["exam-form", { elements }]]);
+    run(block, {
+      fallbackPrograms: programs, programEntry: () => programs[0], directoryPrograms: () => programs,
+      getProgram: () => "tai-2026", programScope: () => "tai",
+      directory: { blocks: [{ id: "b2", name: "B2" }], studyIndex: [], exams: [{ id: "tai-a", title: "A", count: 80 }] },
+      pausedExam: null, number: new Intl.NumberFormat("es-ES"), setMain() {}, heading: () => "", option: () => "",
+      blockOptions: () => "", keyTag: () => "", esc: text => text, countOptions: () => "", matchesStudyScope: () => true,
+      external: () => "", orientativePaper: () => false, examArchive() {},
+      get: id => nodes.get(id) ?? (/^exam-(resume|discard|printable)$/.test(id) ? null : nodes.set(id, {}).get(id)),
+      ajustes,
+    }, "examSetup(ajustes);");
+    return { elements, hidden: nodes.get("exam-block")?.hidden };
+  };
+  const official = { origin: "tai-a", block: "", program: "tai", count: "80", minutes: "75", denom: "4", orientativas: false };
+  const back = await show(official);
+  assert.deepEqual([back.elements.origin.value, back.elements.minutes.value, back.elements.denom.value, back.hidden],
+    ["tai-a", "75", "4", true]);
+  const random = await show({ ...official, origin: "", block: "b2", count: "30", orientativas: true });
+  const { block: chosen, count, minutes, denom, orientativas } = random.elements;
+  assert.deepEqual([chosen.value, count.value, minutes.value, denom.value, orientativas.checked], ["b2", "30", "75", "4", true]);
+  const gone = await show({ ...official, origin: "retirado" });
+  assert.deepEqual([gone.elements.origin.value, gone.elements.minutes.value], ["", "96"]);
+});
+
+test("simulacro GSI publicado: 200 sorteos por cantidad y el oficial intacto", async t => {
+  const edition = await publicEdition();
+  if (!edition) return t.skip("Sin edición pública local");
+  const { directory, blocks } = edition;
+  const block = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("function matchesStudyScope", "function studyTopicOptions") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody") +
+    await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
+  let pool;
+  const { loadExamRows } = run(block, {
+    directory, questions: async ids => ids.flatMap(id => blocks.get(id)), scopeBlocks: () => Object.keys(GSI_QUOTA),
+    studySample: assert.fail, number: new Intl.NumberFormat("es-ES"), GSI_QUOTA, TAI_QUOTA, answeredAt, cards: new Map(),
+    quotaSample: (rows, count, weights) => quotaSample(pool = rows, count, weights, () => 0),
+  }, "return { loadExamRows };");
+  await loadExamRows(new Map([["program", "gsi"], ["count", "100"]]));
+  assert.ok(pool.every(p => p.vigencia !== "historica" && p.vigencia !== "discrepancia"));
+  const random = seeded(13);
+  for (const count of [15, 30, 50, 80, 100]) {
+    const quota = Object.values(countBlocks(quotaSample(pool, count, GSI_QUOTA, random).rows));
+    if (count === 100) assert.deepEqual(quota, [19, 34, 25, 22]);
+    for (let i = 0; i < 200; i++) {
+      const drawn = quotaSample(pool, count, GSI_QUOTA, random);
+      assert.equal(new Set(drawn.rows.map(p => p.studyKey || p.id)).size, count);
+      assert.deepEqual(Object.values(countBlocks(drawn.rows)), quota);
+    }
+  }
+  const paper = directory.exams.find(e => /GSI libre 2004/.test(`${e.id} ${e.title}`));
+  if (paper) assert.equal((await loadExamRows(new Map([["origin", paper.id]]))).rows.length, paper.count);
 });
