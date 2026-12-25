@@ -609,6 +609,41 @@ def signature(question):
     return normalize(question["e"]), tuple(sorted(normalize(option) for option in question["o"]))
 
 
+def study_text(q, value):
+    # Los dos modelos difieren en el espaciado de la extracción y el punto final.
+    text = unicodedata.normalize("NFC", value.strip())
+    if q.get("exam") in ("tai-li-2024-modelo-a", "tai-li-2024-modelo-b"):
+        return "".join(text.split()).removesuffix(".")
+    return text
+
+
+def study_signature(q):
+    return (study_text(q, q["e"]), tuple(sorted(study_text(q, o) for o in q["o"])),
+            q.get("context") or "", q.get("code") or "")
+
+
+def assign_study_keys(group, issues):
+    # La firma de búsqueda pierde operadores. Solo la coincidencia técnica y
+    # la misma respuesta, incluso si cambia de posición, comparten progreso.
+    matches = defaultdict(list)
+    keyed = [q for q in group if key_valid(q.get("c")) and q["c"] < len(q["o"])]
+    for q in keyed:
+        answer = study_text(q, q["o"][q["c"]])
+        matches[study_signature(q), answer].append(q)
+    # Conservar las alertas históricas y detectar también respuestas que solo
+    # difieren en un operador dentro de la misma pregunta.
+    choices = {normalize(q["o"][q["c"]]) for q in keyed}
+    if len(choices) > 1 or len({sig for sig, _ in matches}) < len(matches):
+        issues["equivalentes_con_claves_distintas"].append([q["id"] for q in keyed])
+    for fingerprint, rows in matches.items():
+        if len(rows) < 2:
+            continue
+        key = sha256(encode(fingerprint)).hexdigest()[:16]
+        for q in rows:
+            q["studyKey"] = key
+        issues["preguntas_equivalentes"].append([q["id"] for q in rows])
+
+
 def number_cases(cases, written):
     source_prefix = re.compile(r"^(?:ADAMS|@PERDIDO|Pastilla|Cartagena|Lleida|Madrid|Parlamento|TAI|Alcalá|UC3M|Zaragoza|Soporte CyL|Vitoria|CSIC|La Vall|Navarra|Jaca|Universidad de Alicante)\b", re.I)
     number = 0
@@ -1390,39 +1425,29 @@ def main():
             question["exam"] = source
             question["examOrder"] = exam_counts[source]
         questions[block].append(question)
-        stem = normalize(p["e"])
-        key = stem, tuple(sorted(normalize(o) for o in p["o"]))
-        candidates[key].append(question)
+        candidates[signature(question)].append(question)
 
     valid_stems = defaultdict(list)
     for fingerprint, group in candidates.items():
         if fingerprint[0] in quarantined_stems:
             valid_stems[fingerprint[0]].extend(q["id"] for q in group if "c" in q)
-        if len(group) < 2:
-            continue
-        key = sha256(encode(fingerprint)).hexdigest()[:16]
-        for question in group:
-            question["studyKey"] = key
-        issues["preguntas_equivalentes"].append([q["id"] for q in group])
-        choices = {normalize(q["o"][q["c"]]) for q in group if "c" in q}
-        if len(choices) > 1:
-            issues["equivalentes_con_claves_distintas"].append([q["id"] for q in group if "c" in q])
+        if len(group) > 1:
+            assign_study_keys(group, issues)
     for stem, repaired in valid_stems.items():
         if repaired:
             issues["cuarentena_con_enunciado_en_otra_fuente"].extend([qid, repaired] for qid in quarantined_stems[stem])
 
-    def comparacion_2024(q):
-        return tuple(normalize(value).replace(" ", "") for value in (q["e"], *q["o"]))
-
-    modelo_a = {comparacion_2024(q): q for rows in questions.values() for q in rows
+    modelo_a = {study_signature(q): q for rows in questions.values() for q in rows
                 if q.get("exam") == "tai-li-2024-modelo-a" and q.get("keyState") == "definitiva"}
     modelo_b = [(rows, q) for rows in questions.values() for q in rows
                 if q.get("exam") == "tai-li-2024-modelo-b" and q.get("keyState") == "definitiva"]
     for rows, q in modelo_b:
-        paired = modelo_a.get(comparacion_2024(q))
-        if not paired or paired["c"] != q["c"]:
+        fingerprint = study_signature(q)
+        paired = modelo_a.get(fingerprint)
+        answer = study_text(q, q["o"][q["c"]])
+        if not paired or study_text(paired, paired["o"][paired["c"]]) != answer:
             continue
-        key = paired.get("studyKey") or sha256(encode(signature(paired))).hexdigest()[:16]
+        key = paired.get("studyKey") or sha256(encode((fingerprint, answer))).hexdigest()[:16]
         paired["studyKey"] = q["studyKey"] = key
         if paired.get("t") and not q.get("t"):
             q["t"] = paired["t"]

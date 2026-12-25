@@ -1,4 +1,20 @@
-export const questionKey = question => question.studyKey || question.id;
+// Las descargas anteriores podían compartir studyKey aunque cambiasen el
+// código o la respuesta. Comprobar una vez por fila, también en los sorteos.
+const checkedKeys = new WeakMap();
+export function questionKey(q) {
+  if (!q.studyKey || !q.o) return q.studyKey || q.id;
+  if (!Number.isInteger(q.c) || !q.o[q.c]) return q.id;
+  if (!checkedKeys.has(q)) {
+    const model = /^tai-li-2024-modelo-[ab]$/.test(q.exam);
+    const text = value => {
+      const clean = value.trim().normalize();
+      return model ? clean.replace(/\s+/g, "").replace(/\.$/, "") : clean;
+    };
+    checkedKeys.set(q, JSON.stringify([q.studyKey, text(q.e), q.o.map(text).sort(),
+      q.context || "", q.code || "", text(q.o[q.c])]));
+  }
+  return checkedKeys.get(q);
+}
 
 export function pendingQuestions(selection, bank, cards) {
   const seen = new Set(bank.filter(question => cards.get(question.id)?.attempts > 0).map(questionKey));

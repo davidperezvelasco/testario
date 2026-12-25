@@ -1882,25 +1882,22 @@ function bindCaseContext(state, question) {
 const caseContextAction = (state, q) => state.context || q.context
   ? `<button type="button" class="button quiet" id="show-case-context" aria-haspopup="dialog" aria-keyshortcuts="E">${figureOnly(q.context) ? (state.context ? "Enunciado y figura" : "Figura") : "Enunciado"}</button>` : "";
 
-async function prepareCase(id, pack = undefined) {
+async function prepareCase(id, fromDownload = undefined) {
   const version = ++launchVersion;
   try { await loadGlossary(); } catch { /* Sin glosario: la guía no muestra términos. */ }
-  pack ??= savedDownloads.get(`caso-${id}`);
-  let catalogoPack = null;
-  if (!pack) {
-    try { await ensureLazy(["downloads"]); } catch { /* Offline: queda la copia guardada. */ }
-    catalogoPack = directory.downloads?.find(item => item.id === `caso-${id}`) ?? null;
-  }
-  const fuentePack = pack ?? catalogoPack;
+  try { await ensureLazy(["downloads"]); } catch { /* Offline: queda la copia guardada. */ }
   if (version !== launchVersion) return;
   try {
-    const [data, draft] = await Promise.all([fuentePack ? json(fuentePack.file) : json(directory.caseFile), progress.caseDraft(id)]);
+    const edition = packEdition(`caso-${id}`, fromDownload);
+    const [loaded, draft] = await Promise.all([loadEdition(edition, directory.caseFile), progress.caseDraft(id)]);
     if (version !== launchVersion || activeView !== "cases") return;
-    const original = fuentePack ? data.case : data.find(c => c.id === id);
+    const { material: data, pack, notice } = loaded;
+    const original = edition.selected ? data.case : data.find(c => c.id === id);
     const found = original && { ...original, questions: original.questions.filter(usableForStudy) };
     if (!found?.questions.length) throw Error("El caso no está disponible en esta edición.");
+    if (notice) notify(notice);
     const guide = found.guide;
-    const caseReturn = pack ? "downloads" : "cases";
+    const caseReturn = fromDownload ? "downloads" : "cases";
     const previous = savedCase(found.id) || (found.previousCaseId && savedCase(found.previousCaseId));
     const saved = realignCase(previous, found.questions);
     const themes = (guide?.topics ?? []).map(pdfTopicFor).filter(pdfAvailable);
@@ -1915,7 +1912,7 @@ async function prepareCase(id, pack = undefined) {
           ${themes.length && directory.pdfBase ? `<div class="actions case-topics">${themes.map(t => `<button type="button" class="quiet" data-case-pdf="${esc(t.id)}">PDF · ${esc(t.label)}</button>`).join("")}</div>` : ""}
         </aside>` : "";
     setMain("cases", heading(esc(displayCase(found))) + `<div class="of-extras">
-      <div class="actions"><button type="button" class="quiet" id="back-case-top">‹ Supuestos</button></div>
+      <div class="actions"><button type="button" class="quiet" id="back-case-top">‹ ${fromDownload ? "Descargas" : "Supuestos"}</button></div>
       <p class="case-meta">${found.questions.length} preguntas · ~${minutosMeta} min${itinerario ? ` · ${esc(itinerario)}` : ""}</p>
       <div class="case-workspace">
         <section class="panel"><h2>Enunciado</h2><div class="reading">${readingText(found.context)}</div>
@@ -1927,8 +1924,8 @@ async function prepareCase(id, pack = undefined) {
         </section>
         ${asideHtml}
       </div>
-      <div class="actions"><label class="case-timer"><input type="checkbox" id="case-timer"${saved?.timed ? " checked" : ""}> Con cronómetro (${timerLabel})</label>${button(saved ? `Continuar · pregunta ${saved.index + 1}` : "Empezar las preguntas", "start-case", "primary")}${button(pack ? "Volver a descargas" : "Volver a los supuestos", "back-case")}
-      ${pack || android ? "" : `<button type="button" class="button quiet" data-pack-go="caso-${esc(id)}">Descargar supuesto</button>`}</div></div>`);
+      <div class="actions"><label class="case-timer"><input type="checkbox" id="case-timer"${saved?.timed ? " checked" : ""}> Con cronómetro (${timerLabel})</label>${button(saved ? `Continuar · pregunta ${saved.index + 1}` : "Empezar las preguntas", "start-case", "primary")}${button(fromDownload ? "Volver a descargas" : "Volver a los supuestos", "back-case")}
+      ${edition.saved || android ? "" : `<button type="button" class="button quiet" data-pack-go="caso-${esc(id)}">Descargar supuesto</button>`}</div></div>`);
     const notes = get("case-notes");
     const status = get("draft-status");
     const save = async () => {
@@ -1978,8 +1975,7 @@ async function prepareCase(id, pack = undefined) {
         timed: conCronometro, minutes: minutosMeta,
       }));
     };
-    get("back-case").onclick = () => go(pack ? "downloads" : "cases");
-    if (get("back-case-top")) get("back-case-top").onclick = () => go(pack ? "downloads" : "cases");
+    get("back-case").onclick = get("back-case-top").onclick = () => go(caseReturn);
     main.querySelectorAll("[data-case-pdf]").forEach(btn => {
       btn.onclick = () => openPdf(themes.find(t => t.id === btn.dataset.casePdf), 1, { resume: true });
     });
@@ -1988,23 +1984,19 @@ async function prepareCase(id, pack = undefined) {
   }
 }
 
-async function openPractice(id, pack = undefined) {
+async function openPractice(id, fromDownload = undefined) {
   const version = ++launchVersion;
   try { await loadGlossary(); } catch { /* Sin glosario: no se muestran términos. */ }
-  pack ??= savedDownloads.get(`escrito-${id}`);
-  let catalogoPack = null;
-  if (!pack) {
-    try { await ensureLazy(["downloads"]); } catch { /* Offline: queda la copia guardada. */ }
-    catalogoPack = directory.downloads?.find(item => item.id === `escrito-${id}`) ?? null;
-  }
-  const fuentePack = pack ?? catalogoPack;
+  try { await ensureLazy(["downloads"]); } catch { /* Offline: queda la copia guardada. */ }
   if (version !== launchVersion) return;
+  const edition = packEdition(`escrito-${id}`, fromDownload);
   let found;
   try {
-    const data = await json(fuentePack?.file || directory.openFile);
+    const { material: data, notice } = await loadEdition(edition, directory.openFile);
     if (version !== launchVersion || activeView !== "cases") return;
-    found = fuentePack ? data.written : data.find(item => item.id === id);
+    found = edition.selected ? data.written : data.find(item => item.id === id);
     if (!found) throw Error("El supuesto escrito no está disponible en esta edición.");
+    if (notice) notify(notice);
   } catch (error) {
     if (version === launchVersion && activeView === "cases") notify(error.message);
     return;
@@ -2049,9 +2041,9 @@ async function openPractice(id, pack = undefined) {
           </details>` : ""}</li>`).join("")}</ol>
       ${sources.length ? `<details class="topic-sources"><summary>Fuentes (${sources.length})</summary>
         <ul>${sources.map(item => `<li><a href="${esc(item.url)}" target="_blank" rel="noopener">${esc(item.label || item.url)}</a></li>`).join("")}</ul></details>` : ""}
-      ${pack || android ? "" : `<button type="button" class="button quiet" data-pack-go="escrito-${esc(id)}">Descargar supuesto</button>`}
+      ${edition.saved || android ? "" : `<button type="button" class="button quiet" data-pack-go="escrito-${esc(id)}">Descargar supuesto</button>`}
     </section></div>`);
-  get("open-practice-back").onclick = () => go(pack ? "downloads" : "cases");
+  get("open-practice-back").onclick = () => go(fromDownload ? "downloads" : "cases");
   const complete = get("written-complete");
   const setComplete = resolved => {
     complete.setAttribute("aria-pressed", String(resolved));
@@ -2338,33 +2330,33 @@ function hydrateTopicSheet(entry, materials, table, info, id) {
 function savedPdfAsset(topic) {
   if (!topic?.pdf) return null;
   const target = new URL(topic.pdf, new URL(directory.pdfBase, import.meta.url)).pathname;
+  let previous = null;
   for (const pack of savedDownloads.values()) {
     for (const asset of pack.assets ?? []) {
       try {
         const url = new URL(asset.url);
-        if (url.pathname === target) return url;
+        if (url.pathname !== target) continue;
+        if (url.searchParams.get("v") === topic.version) return url;
+        previous ??= url;
       } catch { /* URL guardada inválida: se ignora. */ }
     }
   }
-  return null;
+  return previous;
 }
 
-function pdfUrl(topic, page = 1) {
-  const base = new URL(topic.pdf, new URL(directory.pdfBase, import.meta.url));
-  // Sin red se usa la copia guardada aunque su ?v sea de una edición
-  // anterior: el PDF sigue siendo válido y no desaparece tras actualizar.
-  const offline = !studyOnline() && !nativeLibrary.complete;
-  const saved = offline ? savedPdfAsset(topic) : null;
-  const file = saved ?? base;
-  if (!saved) file.searchParams.set("v", topic.version);
-  file.hash = `page=${page}`;
-  return file.href;
-}
-
-// Copia descargada de otra edición: el lector la usa si la actual no llega.
-function pdfFallback(topic, file) {
+// El índice pertenece a una versión del PDF, aunque otra tenga las mismas páginas.
+function pdfEdition(topic, page = 1) {
+  const current = new URL(topic.pdf, new URL(directory.pdfBase, import.meta.url));
+  current.searchParams.set("v", topic.version);
   const saved = savedPdfAsset(topic);
-  return saved && saved.search !== new URL(file).search ? saved.href : "";
+  const previous = saved && saved.searchParams.get("v") !== current.searchParams.get("v");
+  const offline = saved && !studyOnline() && !nativeLibrary.complete;
+  const file = offline ? saved : current;
+  file.hash = `page=${page}`;
+  const fallback = previous && !offline ? saved.href : "";
+  const index = previous && offline ? " data-older" :
+    topic.textFile ? ` data-text-index="./estudio-datos/${esc(topic.textFile)}"` : "";
+  return { file: file.href, attributes: `data-pdf="${esc(file.href)}" data-fallback="${esc(fallback)}"${index}` };
 }
 
 function collectionPdf(kind, page, label, title) {
@@ -2391,14 +2383,13 @@ async function openPdf(topic, page = 1, { position, onClose, offset = 0, resume 
   try { await ensureLazy(["pdfTopics"]); } catch { /* El tema ya trae sus datos o se usará la copia guardada. */ }
   let places;
   try { places = await loadPdfViewer(); } catch { offerReload(); return; }
-  const file = pdfUrl(topic, page);
+  const { file, attributes } = pdfEdition(topic, page);
   const place = resume ? places.savedPlace(file) : undefined;
   const focused = document.activeElement;
   const dialog = document.createElement("dialog");
   dialog.className = "pdf-reader";
   dialog.setAttribute("aria-label", topic.title);
-  const indiceTexto = topic.textFile ? ` data-text-index="./estudio-datos/${esc(topic.textFile)}"` : "";
-  dialog.innerHTML = `<study-pdf data-pdf="${esc(file)}" data-fallback="${esc(pdfFallback(topic, file))}" data-start="${place?.page ?? page}" data-offset="${place?.offset ?? offset}" ${place ? "data-resume" : ""}${indiceTexto}></study-pdf>`;
+  dialog.innerHTML = `<study-pdf ${attributes} data-start="${place?.page ?? page}" data-offset="${place?.offset ?? offset}" ${place ? "data-resume" : ""}></study-pdf>`;
   document.body.append(dialog);
   const viewer = dialog.querySelector("study-pdf");
   viewer.restorePosition(position);
@@ -2518,9 +2509,7 @@ function bindQuestionPdf(q, auto = false, trigger = get("answer-pdf")) {
       const text = closedPosition?.text ?? false;
       const zoom = readingState?.pdfZoom ?? 1;
       reader.dataset.target = target;
-      const indiceTexto = topic.textFile ? ` data-text-index="./estudio-datos/${esc(topic.textFile)}"` : "";
-      const file = pdfUrl(topic);
-      reader.innerHTML = `<study-pdf data-pdf="${esc(file)}" data-fallback="${esc(pdfFallback(topic, file))}" data-start="${start}" data-offset="${section?.offset ?? 0}" data-zoom="${zoom}" ${text ? "data-text" : ""}${indiceTexto}></study-pdf>`;
+      reader.innerHTML = `<study-pdf ${pdfEdition(topic).attributes} data-start="${start}" data-offset="${section?.offset ?? 0}" data-zoom="${zoom}" ${text ? "data-text" : ""}></study-pdf>`;
       const viewer = reader.querySelector("study-pdf");
       viewer.restorePosition(closedPosition);
       viewer.configure({
@@ -3161,15 +3150,23 @@ async function refreshCards() {
 }
 
 function topicEdition(topic) {
-  const id = `tema-${topic.id}`;
+  return packEdition(`tema-${topic.id}`);
+}
+
+function packEdition(id, saved = savedDownloads.get(id)) {
   const current = directory.downloads?.find(item => item.id === id);
-  const saved = savedDownloads.get(id);
   const selected = studyOnline() || nativeLibrary.complete ? current ?? saved : saved ?? current;
   return { current, saved, selected };
 }
 
 async function loadTopicPack(topic) {
-  const { current, saved, selected } = topicEdition(topic);
+  const { material, notice, previous } = await loadEdition(topicEdition(topic));
+  if (notice) notify(notice);
+  return { material, previous };
+}
+
+async function loadEdition({ current, saved, selected }, collection) {
+  if (!selected && collection) return { material: await json(collection) };
   if (!selected) throw Error("Descarga este tema para estudiarlo sin conexión.");
   let pack = selected, material;
   try {
@@ -3180,9 +3177,9 @@ async function loadTopicPack(topic) {
     material = await json(pack.file);
   }
   const previous = pack === saved && current?.file !== saved.file;
-  if (previous) notify(current ? "Estás usando la descarga de una edición anterior." :
-    "Estás usando la descarga guardada. No se pudo comprobar la edición.");
-  return { material, previous };
+  const notice = !previous ? "" : current ? "Estás usando la descarga de una edición anterior." :
+    "Estás usando la descarga guardada. No se pudo comprobar la edición.";
+  return { material, previous, notice, pack: pack.file === saved?.file ? saved : undefined };
 }
 
 let guided = null, guidedPromise = null;
@@ -3852,9 +3849,9 @@ function renderSession(focus = true, afterAnswer = false) {
         notify("No queda otra pregunta explicada de este tema.");
         return;
       }
-      const key = next.studyKey || next.id;
+      const key = questionKey(next);
       const rows = [...s.questions];
-      const position = rows.findIndex((item, i) => i > index && (item.studyKey || item.id) === key);
+      const position = rows.findIndex((item, i) => i > index && questionKey(item) === key);
       if (position >= 0) rows.splice(position, 1);
       rows.splice(index + 1, 0, next);
       Object.assign(s, realign({ ...s, ids: s.questions.map(item => item.id) }, rows));
@@ -4644,7 +4641,7 @@ async function openDownload(pack, action) {
     const data = await json(pack.file);
     const raw = data.topic;
     const catalogTopic = raw ? pdfTopicFor(raw.id) : null;
-    const topic = catalogTopic ? { ...raw, ...catalogTopic } : raw;
+    const topic = catalogTopic ? { ...raw, ...catalogTopic, textFile: catalogTopic.textFile } : raw;
     if (topic) openPdf(action === "read" && topic.reading
       ? pdfVariant(topic, topic.reading, "Lectura de estudio") : topic, 1, { resume: true });
     return;

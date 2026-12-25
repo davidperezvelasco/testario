@@ -562,7 +562,7 @@ class StudyPdf extends HTMLElement {
     try {
       const pdf = await loadLibrary();
       if (!this.isConnected) return;
-      const { entry, url, older } = await currentOrSaved(address => acquireDocument(address, pdf),
+      const { entry, url, older = this.hasAttribute("data-older") } = await currentOrSaved(address => acquireDocument(address, pdf),
         this.dataset.pdf, this.dataset.fallback);
       if (!this.isConnected) { releaseEntry(entry); return; }
       if (older) this.useSavedCopy(url);

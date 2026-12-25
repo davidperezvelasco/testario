@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { mixTopics } from "../app/estudio-orientacion.mjs";
-import { answeredAt, closingSoon, cylGroup, CYL_QUOTA, GSI_QUOTA, quotaSample, TAI_QUOTA, withGsiEvent } from "../app/estudio-recorrido.mjs";
+import { answeredAt, closingSoon, cylGroup, CYL_QUOTA, GSI_QUOTA, pendingQuestions, questionKey, quotaSample, realignCase, TAI_QUOTA, withGsiEvent } from "../app/estudio-recorrido.mjs";
 
 const BASE = "https://example.test/app/";
 const INDEX = BASE + "estudio-datos/indice.json";
@@ -225,7 +225,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v65");
+  const shell = sw.store("opofuente-estudio-shell-v66");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -639,7 +639,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v65");
+    const shell = sw.store("opofuente-estudio-shell-v66");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -688,7 +688,7 @@ async function similar(candidate, answers) {
   const button = {}, notices = [], moves = [], used = [];
   const s = { questions: six(), index: 0, answers, consulted: { 4: true }, ratings: { 5: 3 } };
   run(block, {
-    get: () => button, s, session: s, q: s.questions[0], busy: false, realign,
+    get: () => button, s, session: s, q: s.questions[0], busy: false, realign, questionKey,
     questions: async () => six(), notify: message => notices.push(message), move: async index => moves.push(index),
     variants: (pool, misses, taken) => {
       used.push(...taken.map(q => q.id));
@@ -824,6 +824,29 @@ test("PDF: con la red caída o muda se abre la copia descargada de otra edición
   assert.deepEqual(await result(hung, ""), { entry: current, url: current }, "sin copia no se consulta la red");
   const broken = async url => { if (url === current) throw Error("dañado"); return url; };
   assert.equal((await currentOrSaved(broken, current, saved, 5, async () => new Response("a"))).url, saved);
+});
+
+test("PDF lateral y ampliado: en avión y sin salida a Internet se busca en A, nunca en el índice B", async () => {
+  const topic = { pdf: "pdf/lecturas/x.pdf", version: "bbb", textFile: "indice-b.json" };
+  const savedDownloads = new Map([["x", { assets: [{ url: pdfUrl("aaa") }] }]]);
+  let online = false;
+  const pdfEdition = run((await pageBlock("function savedPdfAsset", "function collectionPdf"))
+    .replaceAll("import.meta.url", JSON.stringify(BASE)), {
+    directory: { pdfBase: "./" }, savedDownloads, studyOnline: () => online, nativeLibrary: {}, esc: String,
+  }, "return pdfEdition;");
+  for (online of [false, true]) {
+    for (const page of [1, 2]) {
+      const { attributes, file } = pdfEdition(topic, page);
+      assert.equal(file, pdfUrl(online ? "bbb" : "aaa") + "#page=" + page);
+      assert.equal(attributes.includes("data-older"), !online);
+      assert.equal(attributes.includes("indice-b.json"), online);
+      assert.equal(attributes.includes(`data-fallback="${pdfUrl("aaa")}"`), online);
+    }
+  }
+  online = false;
+  savedDownloads.set("same", { assets: [{ url: pdfUrl("bbb") }] });
+  assert.match(pdfEdition(topic).attributes, /data-text-index="\.\/estudio-datos\/indice-b.json"/);
+  assert.doesNotMatch(pdfEdition(topic).attributes, /data-older/);
 });
 
 test("catálogos y textos del PDF llegan a la página mientras se guardan", async () => {
@@ -1303,7 +1326,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v65");
+  const shell = sw.store("opofuente-estudio-shell-v66");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1423,7 +1446,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v65");
+  const shell = sw.store("opofuente-estudio-shell-v66");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1575,8 +1598,59 @@ test("simulacro aleatorio: oposición activa preseleccionada, sin fuera de progr
   }
 });
 
+test("Supuestos: edición vigente, respaldo, avance y vuelta al origen en ambos formatos", async () => {
+  const block = await pageBlock("function topicEdition(", "let guided =") +
+    await pageBlock("async function prepareCase", "function figureMarkup");
+  for (const written of [false, true]) for (const mode of ["red", "fallo", "avión", "descargas"]) {
+    const id = written ? "escrito-x" : "caso-x";
+    const saved = { id, file: "A" }, current = { id, file: "B" };
+    const calls = [], notices = [], back = [];
+    const fields = Object.fromEntries(["back-case", "back-case-top", "case-notes", "draft-status",
+      "start-case", "case-timer", "open-practice-back", "written-complete"].map(id =>
+      [id, { style: {}, isConnected: true, checked: true, value: "borrador", setAttribute() {} }]));
+    let html;
+    const paint = (_, content) => { html = content; };
+    const api = run(block, {
+      activeView: "cases", directory: { downloads: [current] }, savedDownloads: new Map([[id, saved]]),
+      nativeLibrary: {}, studyOnline: () => mode !== "avión", android: false, loadGlossary() {}, ensureLazy() {},
+      json: async file => {
+        calls.push(file);
+        if (file === "B" && mode === "fallo") throw TypeError("sin red");
+        const questions = (file === "A" ? ["uno", "dos"] : ["dos", "uno"]).map(id => ({ id, e: id }));
+        return { [written ? "written" : "case"]: { id: "x", context: "texto " + file, questions } };
+      },
+      progress: { caseDraft: async () => "borrador", storeCaseDraft() {}, allCaseCompletions: async () => ({}) },
+      savedCase: () => ({ questionIds: ["uno", "dos"], index: 1, answers: { 0: 2 }, timed: true, remaining: 90000 }),
+      realignCase, resumeClock: state => ({ timed: true, deadline: state.remaining + 100 }), timeLeft: s => s.remaining,
+      window: { addEventListener() {} }, main: { querySelectorAll: () => [] }, get: id => fields[id],
+      displayCase: () => "Caso", heading: String, esc: String, readingText: String, definitions() {}, glossaryDetails() {},
+      setMain: paint, setQuestionMain: paint, pdfTopicFor() {}, pdfAvailable: () => false, usableForStudy: () => true,
+      caseMinutes: () => 10, button: String, go: view => back.push(view), notify: msg => notices.push(msg),
+      renderSession() {}, startClock() {},
+    }, "let launchVersion = 0, session; return { prepareCase, openPractice, state: () => session };");
+    const fromDownloads = mode === "descargas";
+    await (written ? api.openPractice : api.prepareCase)("x", fromDownloads ? saved : undefined);
+    const old = mode === "fallo" || mode === "avión";
+    assert.deepEqual(calls, mode === "fallo" ? ["B", "A"] : [old ? "A" : "B"]);
+    assert.equal(notices.length, Number(old), notices.join());
+    if (old) assert.match(notices[0], /edición anterior/);
+    assert.match(html, old ? /texto A/ : /texto B/);
+    const origin = fromDownloads ? "downloads" : "cases";
+    fields[written ? "open-practice-back" : "back-case"].onclick();
+    assert.deepEqual(back, [origin]);
+    if (!written) {
+      assert.match(html, /borrador/);
+      await fields["start-case"].onclick();
+      const state = api.state();
+      assert.deepEqual([state.index, state.answers, state.deadline, state.caseReturn],
+        [old ? 1 : 0, old ? { 0: 2 } : { 1: 2 }, 90100, origin]);
+    }
+  }
+});
+
 test("supuesto: cambiar de sección mientras carga gana siempre, sea cual sea la espera", async () => {
-  const block = await pageBlock("async function prepareCase", "async function openPractice");
+  const block = await pageBlock("function topicEdition(", "let guided =") +
+    await pageBlock("async function prepareCase", "async function openPractice");
   for (const slow of ["glosario", "catálogo", "ninguna"]) {
     let release;
     const gate = new Promise(resolve => { release = resolve; });
@@ -1584,7 +1658,7 @@ test("supuesto: cambiar de sección mientras carga gana siempre, sea cual sea la
     const api = run(block, {
       loadGlossary: () => slow === "glosario" ? gate : Promise.resolve(),
       ensureLazy: () => slow === "catálogo" ? gate : Promise.resolve(),
-      savedDownloads: new Map(), directory: { caseFile: "casos.json" }, activeView: "cases",
+      savedDownloads: new Map(), directory: { caseFile: "casos.json" }, activeView: "cases", studyOnline: () => true,
       json: async file => { out.fetched.push(file); return []; }, progress: { caseDraft: async () => "" },
       notify: message => out.notices.push(message),
     }, "let launchVersion = 0;\nreturn { prepareCase, navigate: () => ++launchVersion, version: () => launchVersion };");
@@ -1726,7 +1800,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v65");
+  const shell = sw.store("opofuente-estudio-shell-v66");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -1827,6 +1901,18 @@ async function publicEdition() {
   const blocks = new Map(await Promise.all(directory.blocks.map(async b => [b.id, await load(b.file)])));
   return { directory, blocks, load };
 }
+
+test("Una studyKey antigua respeta operadores, contexto y respuesta aunque se reordenen opciones", async () => {
+  const sample = run(await pageBlock("function studySample", "const masViews"),
+    { questionKey, shuffle: rows => rows }, "return studySample;");
+  const a = { id: "a", e: "x & y", o: ["9 10", "9 9"], c: 0, studyKey: "grupo" };
+  const twin = { ...a, id: "b", o: ["9 9", "9 10"], c: 1 };
+  const other = [{ ...a, id: "c", e: "x && y" }, { ...a, id: "d", c: 1 },
+    { ...a, id: "e", context: "y = 0" }, { ...a, id: "f", code: "x++" }];
+  const rows = [a, twin, ...other];
+  assert.deepEqual(pendingQuestions(rows, rows, new Map([["a", { attempts: 1 }]])), other);
+  assert.deepEqual(sample(rows, rows.length), [a, ...other]);
+});
 
 test("el selector entrega el recuento publicado con la procedencia de cada clave", async t => {
   const edition = await publicEdition();
@@ -2532,7 +2618,7 @@ test("simulacro TAI: reparto exacto por bloques, sin repetidas y completando el 
     [80, [21, 13, 24, 22]], [100, [26, 16, 30, 28]]]) {
     const drawn = quotaSample(rows, count, TAI_QUOTA, random);
     assert.deepEqual(Object.values(countBlocks(drawn.rows)), expected, String(count));
-    assert.equal(new Set(drawn.rows.map(p => p.studyKey || p.id)).size, count);
+    assert.equal(new Set(drawn.rows.map(questionKey)).size, count);
     assert.deepEqual(drawn.short, []);
   }
   const scarce = quotaSample(rows.filter(p => p.b !== "b3" || Number(p.id.slice(3)) < 5), 80, TAI_QUOTA, seeded(7));
@@ -2560,7 +2646,7 @@ test("simulacro TAI publicado: sin supuestos y cada bloque en su cuota, 200 sort
   const first = await loadExamRows(new Map([["program", "tai"], ["count", "80"]]));
   assert.equal(first.notice, "");
   assert.ok(pool.every(p => !p.context));
-  const unique = [...new Map(pool.map(p => [p.studyKey || p.id, p])).values()];
+  const unique = [...new Map(pool.map(p => [questionKey(p), p])).values()];
   t.diagnostic(`TAI sin supuestos: ${pool.length} candidatas, ${unique.length} distintas ${JSON.stringify(countBlocks(unique))}`);
   const random = seeded(11);
   for (const count of [15, 30, 50, 80, 100]) {
@@ -2568,7 +2654,7 @@ test("simulacro TAI publicado: sin supuestos y cada bloque en su cuota, 200 sort
     for (let i = 0; i < 200; i++) {
       const drawn = quotaSample(pool, count, TAI_QUOTA, random);
       assert.equal(drawn.rows.length, count);
-      assert.equal(new Set(drawn.rows.map(p => p.studyKey || p.id)).size, count);
+      assert.equal(new Set(drawn.rows.map(questionKey)).size, count);
       assert.deepEqual(Object.values(countBlocks(drawn.rows)), quota);
       assert.ok(drawn.rows.every(p => !p.context));
     }
@@ -2712,7 +2798,7 @@ test("simulacro TAI publicado por bloque: 200 sorteos por cantidad sin supuestos
   for (const id of Object.keys(TAI_QUOTA)) {
     await loadExamRows(new Map([["program", "tai"], ["block", id], ["count", "80"]]));
     assert.ok(pool.every(p => p.b === id && !p.context), id);
-    const size = new Set(pool.map(p => p.studyKey || p.id)).size;
+    const size = new Set(pool.map(questionKey)).size;
     t.diagnostic(`${id}: ${size} sin supuestos`);
     for (const count of [15, 30, 50, 80, 100]) {
       for (let i = 0; i < 200; i++) {
@@ -2968,7 +3054,7 @@ test("simulacro GSI publicado: 200 sorteos por cantidad y el oficial intacto", a
     if (count === 100) assert.deepEqual(quota, [19, 34, 25, 22]);
     for (let i = 0; i < 200; i++) {
       const drawn = quotaSample(pool, count, GSI_QUOTA, random);
-      assert.equal(new Set(drawn.rows.map(p => p.studyKey || p.id)).size, count);
+      assert.equal(new Set(drawn.rows.map(questionKey)).size, count);
       assert.deepEqual(Object.values(countBlocks(drawn.rows)), quota);
     }
   }
@@ -2996,7 +3082,7 @@ async function cylExam(context, cards) {
   };
 }
 const cylCommon = rows => rows.filter(p => cylGroup(p) === "comun").length;
-const drawnKeys = draws => draws.flatMap(d => d.rows.map(p => p.studyKey || p.id));
+const drawnKeys = draws => draws.flatMap(d => d.rows.map(questionKey));
 
 test("simulacro CyL: 16 comunes y 64 específicas, sin repetir y completando el grupo escaso", async () => {
   const q = (group, i) => ({ id: `${group}-${i}`, b: "cyl", t: `cyl-soporte-2026-${group}-t01`, c: 0,

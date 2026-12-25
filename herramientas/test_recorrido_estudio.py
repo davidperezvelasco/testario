@@ -1,4 +1,4 @@
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 
 import pymupdf
@@ -12,6 +12,21 @@ def question(qid, **extra):
     return {"id": qid, "e": "¿Qué representa un sello de tiempo electrónico?",
             "o": ["Una evidencia temporal", "Un cifrado", "Una revocación"], "c": 0,
             "x": "Vincula datos con un momento comprobable.", **extra}
+
+
+def test_study_key_requires_same_technical_context_and_answer():
+    base = question("a", e="x & y", o=["9 10", "9 9", "8 9", "8 10"])
+    reordered = {**base, "id": "b", "o": list(reversed(base["o"])), "c": 3}
+    others = [{**base, "id": str(i), **change} for i, change in enumerate([
+        {"e": "x && y"}, {"context": "x = 0"}, {"code": "x++"}, {"c": 1},
+        {"o": ["9 10", "9 9", "8 9", "-8 10"]}, {"c": None},
+    ])]
+    issues = defaultdict(list)
+    publicar_estudio.assign_study_keys([base, reordered, *others], issues)
+    assert base["studyKey"] == reordered["studyKey"]
+    assert all("studyKey" not in q for q in others)
+    assert issues["preguntas_equivalentes"] == [["a", "b"]]
+    assert issues["equivalentes_con_claves_distintas"]
 
 
 def section(sid, title, *, terms=(), **extra):

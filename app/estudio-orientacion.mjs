@@ -1,3 +1,5 @@
+import { questionKey as studyKey } from "./estudio-recorrido.mjs";
+
 const normalize = text => String(text ?? "").normalize("NFD").replace(/\p{Mark}/gu, "").toLowerCase();
 
 export function searchKey(text) {
@@ -35,12 +37,12 @@ function questionKey(question) {
 }
 
 export function variants(pool, misses, used, limit = 12) {
-  const usedIds = new Set(used.map(q => q.studyKey || q.id));
+  const usedIds = new Set(used.map(studyKey));
   const usedStems = new Set(used.map(questionKey));
   const groups = new Map();
   for (const q of pool) {
     if (!q.t || !q.x || !Number.isInteger(q.c) || q.keyState === "sin_verificar" ||
-        usedIds.has(q.studyKey || q.id) || usedStems.has(questionKey(q))) continue;
+        usedIds.has(studyKey(q)) || usedStems.has(questionKey(q))) continue;
     if (!groups.has(q.t)) groups.set(q.t, []);
     groups.get(q.t).push(q);
   }
@@ -49,14 +51,14 @@ export function variants(pool, misses, used, limit = 12) {
     const tags = new Set(original.tags ?? []);
     let best, points = -1;
     for (const q of groups.get(original.t) ?? []) {
-      if (usedIds.has(q.studyKey || q.id) || usedStems.has(questionKey(q))) continue;
+      if (usedIds.has(studyKey(q)) || usedStems.has(questionKey(q))) continue;
       const rank = 4 * (q.tags ?? []).filter(tag => tags.has(tag)).length +
         Number(q.proof === "oficial") + Math.random() * .5;
       if (rank > points) [best, points] = [q, rank];
     }
     if (!best) continue;
     selected.push(best);
-    usedIds.add(best.studyKey || best.id);
+    usedIds.add(studyKey(best));
     usedStems.add(questionKey(best));
     if (selected.length === limit) break;
   }
@@ -69,7 +71,7 @@ export function topicProgress(topics, questions, cards, isDue) {
   for (const q of questions) {
     const t = identifiers.get(q.t), card = cards.get(q.id);
     if (!t || !card || (!card.attempts && !card.doubt)) continue;
-    const key = q.studyKey || q.id;
+    const key = studyKey(q);
     const previous = newest.get(key);
     if (!previous || card.updated > previous.card.updated) newest.set(key, { t, card });
   }
