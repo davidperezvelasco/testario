@@ -471,3 +471,69 @@ test("copia: el ancla viaja con sus píxeles y no sobrevive a otros", async () =
   await progress.storeGuidedPosition("tema", "s1", 0);
   assert.equal(await saved(), undefined);
 });
+
+test("repaso sin valorar: se aplica una vez, con su fecha, y aguanta datos rotos", async t => {
+  const data = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const use = storage => Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+  t.after(() => previous ? Object.defineProperty(globalThis, "localStorage", previous) : delete globalThis.localStorage);
+  use({ getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)),
+    removeItem: key => data.delete(key) });
+  await progress.allCards();
+  reset();
+  const answered = Date.parse("2026-03-10T10:00:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: answered });
+  const hold = (id, correct) => progress.holdReviewAnswer({ id, b: "b1" }, correct);
+  hold("acierto", true);
+  hold("fallo", false);
+  t.mock.timers.reset();
+  const card = async id => (await progress.allCards()).find(row => row.id === id);
+
+  await progress.recoverReviewAnswers();
+  for (const [id, correct] of [["acierto", true], ["fallo", false]]) {
+    const row = await card(id);
+    assert.deepEqual([row.attempts, row.hits, row.last, row.updated], [1, Number(correct), correct, answered], id);
+    assert.equal(+new Date(row.card.last_review), answered, id);
+  }
+  assert.ok((await card("acierto")).card.due > (await card("fallo")).card.due, "«Bien» frente a «Repetir»");
+  assert.deepEqual(await progress.allStudyDays(), ["2026-03-10"]);
+  assert.equal(data.size, 0);
+
+  // Ya valorada (o estudiada después): el pendiente se descarta.
+  hold("valorada", true);
+  const held = [...data];
+  await progress.answer({ id: "valorada", b: "b1" }, true, progress.Rating.Easy, true);
+  const rated = await card("valorada");
+  for (const [key, value] of held) data.set(key, value);
+  await progress.recoverReviewAnswers();
+  assert.deepEqual(await card("valorada"), rated);
+  assert.equal(data.size, 0);
+
+  // Valorar borra solo su pendiente.
+  hold("una", true);
+  hold("otra", true);
+  progress.dropReviewAnswer("una");
+  assert.deepEqual(Object.keys(JSON.parse([...data.values()][0])), ["otra"]);
+
+  // Una duda marcada después de responder se conserva.
+  data.clear();
+  t.mock.timers.enable({ apis: ["Date"], now: answered });
+  hold("duda", true);
+  t.mock.timers.tick(5000);
+  await progress.flag({ id: "duda", b: "b1" }, "doubt");
+  t.mock.timers.reset();
+  await progress.recoverReviewAnswers();
+  assert.deepEqual([(await card("duda")).attempts, (await card("duda")).doubt], [1, true]);
+
+  const key = "opofuente-repaso-pendiente-v1", total = (await progress.allCards()).length;
+  for (const broken of ["{", "null", "[1]", '"x"', '{"a":null}', '{"a":{"block":"b1","correct":true,"date":1e20}}']) {
+    data.set(key, broken);
+    await progress.recoverReviewAnswers();
+    assert.equal((await progress.allCards()).length, total, broken);
+  }
+  const blocked = () => { throw Error("bloqueado"); };
+  use({ getItem: blocked, setItem: blocked, removeItem: blocked });
+  hold("sin-almacen", true);
+  progress.dropReviewAnswer("sin-almacen");
+  await progress.recoverReviewAnswers();
+});

@@ -252,6 +252,68 @@ export function answer(p, correct, rating = correct ? Rating.Good : Rating.Again
   return keepAfter(edit(p, card => recordAnswer(card, correct, rating, new Date(), clearDoubt, assisted), true));
 }
 
+// Respuestas de Repaso aún sin valorar. Van a localStorage porque se escribe al
+// instante; si la app se cierra antes de valorar, se aplican al volver a abrirla.
+const reviewKey = "opofuente-repaso-pendiente-v1";
+function heldReviews() {
+  try {
+    const rows = JSON.parse(localStorage.getItem(reviewKey));
+    return rows && typeof rows === "object" && !Array.isArray(rows) ? rows : {};
+  } catch {
+    return {};
+  }
+}
+function saveReviews(rows) {
+  try {
+    if (Object.keys(rows).length) localStorage.setItem(reviewKey, JSON.stringify(rows));
+    else localStorage.removeItem(reviewKey);
+  } catch { /* Sin almacenamiento: la respuesta se guarda al valorar, como antes. */ }
+}
+
+export function holdReviewAnswer(p, correct) {
+  saveReviews({ ...heldReviews(), [p.id]: { block: p.b, correct, date: Date.now() } });
+}
+
+export function dropReviewAnswer(id) {
+  const rows = heldReviews();
+  if (!Object.hasOwn(rows, id)) return;
+  delete rows[id];
+  saveReviews(rows);
+}
+
+// Cuenta como «Bien» o «Repetir» con su fecha. Si la ficha se estudió desde
+// entonces (incluida esta misma respuesta, ya valorada), no suma otro intento.
+function applyHeldReview(id, { block, correct, date }) {
+  return transaction(["cards", "settings"], "readwrite", tx => {
+    const store = tx.objectStore("cards");
+    const read = store.get(id);
+    read.onsuccess = () => {
+      try {
+        const card = read.result ?? empty(id, block);
+        if (card.updated >= date) return;
+        // Una duda marcada después de responder se respeta.
+        recordAnswer(card, correct, correct ? Rating.Good : Rating.Again, new Date(date), !(card.doubtAt > date));
+        card.block = block;
+        store.put(card);
+        putDay(tx, studyDay(date));
+      } catch {
+        tx.abort();
+      }
+    };
+  });
+}
+
+export async function recoverReviewAnswers() {
+  for (const [id, row] of Object.entries(heldReviews())) {
+    const valid = id && typeof row?.block === "string" && typeof row.correct === "boolean" &&
+      row.date > 0 && row.date < Date.now() + 86_400_000;
+    try {
+      if (valid) await applyHeldReview(id, row);
+      dropReviewAnswer(id);
+    } catch { /* Se reintenta en el próximo arranque. */ }
+  }
+}
+
 export function flag(p, field) {
   if (!MARKS.includes(field)) throw Error("Marca desconocida.");
   return edit(p, card => {

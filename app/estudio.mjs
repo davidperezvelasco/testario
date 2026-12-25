@@ -1424,8 +1424,9 @@ function examSetup() {
 
 function startQuickCards() {
   return loadSession("study", async () => {
-    const bank = await questions();
-    const rows = bank.filter(p => usableForStudy(p) && p.x && !p.outsideProgram);
+    const scope = programScope(getProgram());
+    const bank = await questions(scopeBlocks(scope));
+    const rows = bank.filter(p => usableForStudy(p) && p.x && !p.outsideProgram && matchesStudyScope(p.b, p.t, scope));
     const due = rows.filter(p => cards.has(p.id) && progress.isDue(cards.get(p.id)));
     const fresh = pendingQuestions(rows, rows, cards);
     const selected = studySample(due, fresh.length ? 5 : 15);
@@ -3406,7 +3407,7 @@ function bindMarkers(q) {
 function askConfirm({ title, message, confirmLabel = "Aceptar", cancelLabel = "Cancelar", dismissLabel }) {
   return new Promise(resolve => {
     const dialog = document.createElement("dialog");
-    dialog.className = "topic-practice-dialog";
+    dialog.className = "topic-practice-dialog confirm-dialog";
     dialog.setAttribute("aria-labelledby", "confirm-title");
     dialog.setAttribute("aria-describedby", "confirm-message");
     dialog.innerHTML = `<form method="dialog"><h2 id="confirm-title">${esc(title)}</h2>
@@ -3432,6 +3433,9 @@ function askConfirm({ title, message, confirmLabel = "Aceptar", cancelLabel = "C
     dialog.querySelector('[value="cancel"]')?.focus();
   });
 }
+
+// Si la sesión termina con una confirmación delante, se cierra y resuelve null.
+const closeConfirms = () => document.querySelectorAll("dialog.confirm-dialog[open]").forEach(dialog => dialog.close());
 
 function renderSession(focus = true, afterAnswer = false) {
   const s = session;
@@ -3773,6 +3777,9 @@ async function choose(choice, keyboardControl) {
         const correct = choice === q.c;
         const assisted = Boolean(s.consulted?.[s.index]) || !get("question-pdf")?.hidden;
         cards.set(q.id, await progress.answer(q, correct, correct ? progress.Rating.Good : progress.Rating.Again, false, assisted));
+      } else if (gradable(q) && s.mode === "review") {
+        // Aún sin valorar: se anota ya, antes de que la app pueda cerrarse.
+        progress.holdReviewAnswer(q, choice === q.c);
       }
     }
     const marked = choice ?? s.answers[s.index];
@@ -3800,6 +3807,7 @@ async function rate(grade, repaint = true) {
   busy = true;
   try {
     cards.set(q.id, await progress.answer(q, s.answers[i] === q.c, grade, true));
+    progress.dropReviewAnswer(q.id);
     s.ratings[i] = grade;
     if (repaint && session === s) {
       renderSession(false);
@@ -3871,6 +3879,8 @@ async function finishSession() {
   if (!session || busy) return;
   const s = session;
   busy = true;
+  const expired = (s.mode === "exam" || s.timed) && Date.now() >= s.deadline;
+  closeConfirms();
   let correct = 0, wrong = 0, blank = 0;
   s.questions.forEach((q, i) => {
     if (!gradable(q)) return;
@@ -3897,6 +3907,7 @@ async function finishSession() {
     session = null;
     showResult();
     window.scrollTo(0, 0);
+    if (expired) notify(`Tiempo agotado: ${s.mode === "exam" ? "simulacro entregado" : "tanda terminada"}.`);
   } catch (error) {
     if (s.mode === "exam" && Date.now() >= s.deadline) clearInterval(countdown);
     notify(error.message);
@@ -4541,6 +4552,7 @@ async function init() {
   await progress.migrateLegacy();
   // Antes de que una respuesta nueva sustituya las fechas que ya había.
   await progress.seedStudyDays().catch(() => {});
+  await progress.recoverReviewAnswers().catch(() => {});
   await refreshCards();
   migrateCasePractices();
   // Recargar, cerrar o apagar la pantalla no debe gastar el cronómetro.

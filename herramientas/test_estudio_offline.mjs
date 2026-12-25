@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v52");
+  const shell = sw.store("opofuente-estudio-shell-v53");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -451,7 +451,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v52");
+    const shell = sw.store("opofuente-estudio-shell-v53");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1021,7 +1021,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v52");
+  const shell = sw.store("opofuente-estudio-shell-v53");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1141,7 +1141,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v52");
+  const shell = sw.store("opofuente-estudio-shell-v53");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1440,7 +1440,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v52");
+  const shell = sw.store("opofuente-estudio-shell-v53");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -1615,14 +1615,15 @@ async function reloadExam(t, { catalogs, expired = false }) {
     "async function boot() {\n" + await pageBlock("  session = await progress.activeExam();", "  const primaryNav") + "}\n";
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const question = { id: "q", c: 0, exam: "x", keyState: "definitiva" };
-  const out = { painted: 0, shown: null, archived: null };
+  const out = { painted: 0, shown: null, archived: null, notices: [], closed: 0 };
   const exam = { id: "e", mode: "exam", title: "Simulacro", questions: [question], answers: { 0: 0 }, denom: 3,
     deadline: Date.now() + (expired ? -1 : 60_000) };
   const api = run(block, {
     directory: { examsFile: "e" }, glossaryLookup: terms => terms, json: file => catalogs(file), gradable: () => true,
     progress: { activeExam: async () => ({ ...exam }), finishExam: async (s, summary) => { out.archived = summary; } },
     renderSession: () => { out.painted++; }, get: () => null, setInterval: () => 1, clearInterval() {}, home: assert.fail, examSheet: () => ({}),
-    refreshCards: async () => {}, clearSavedPractice() {}, savePractice() {}, notify: assert.fail,
+    refreshCards: async () => {}, clearSavedPractice() {}, savePractice() {},
+    notify: message => out.notices.push(message), closeConfirms: () => { out.closed++; },
     window: { scrollTo() {} }, show: () => { out.shown = api.proof(question); }, out,
   }, `let session, result, pausedExam, countdown, busy = false, definitions;
     const showResult = show;
@@ -1646,6 +1647,7 @@ test("recarga en un simulacro: pinta sin esperar y corrige con la procedencia", 
   await done;
   assert.equal(out.shown, "Plantilla oficial");
   assert.equal(out.archived.correct, 1);
+  assert.deepEqual([out.closed, out.notices], [1, []], "entregado a mano: sin aviso de tiempo");
 });
 
 test("recarga en un simulacro: un catálogo colgado no impide entregar", async t => {
@@ -1675,6 +1677,8 @@ test("recarga con el tiempo agotado: se entrega sola y espera a la procedencia",
   await settleAll();
   assert.equal(out.shown, "Plantilla oficial");
   assert.equal(out.archived.correct, 1);
+  assert.equal(out.closed, 1);
+  assert.deepEqual(out.notices, ["Tiempo agotado: simulacro entregado."]);
 });
 
 test("Oficiales recientes: cinco tandas respondidas por bloque sin repetir mientras queden oficiales", async t => {
@@ -1796,7 +1800,7 @@ test("Teclado: responder en simulacro y valorar un repaso no dejan el foco en el
     main: { querySelector: selector => nodes.get(selector), querySelectorAll: selector =>
       [...nodes.values()].filter(node => selector === "[data-choice]" ? node.id.startsWith("[data-choice") : node.id === "rating") },
     renderSession: () => { paint(); pending(); },
-    progress: { storeExam: async () => ({ revision: 1 }), answer: async () => ({}), Rating: {} }, cards: new Map(),
+    progress: { storeExam: async () => ({ revision: 1 }), answer: async () => ({}), holdReviewAnswer() {}, dropReviewAnswer() {}, Rating: {} }, cards: new Map(),
     gradable: () => true, notify: assert.fail, finishSession: assert.fail, innerHeight: 800,
   }, "return wire;");
   pending = wire;
@@ -1945,4 +1949,80 @@ test("Android: sin copia de seguridad no hay botones, recordatorio ni fecha guar
   assert.match(web.html, /id="backup-now"/);
   assert.equal(typeof web.nodes.get("export").onclick, "function");
   assert.equal(typeof web.nodes.get("import-file").onchange, "function");
+});
+
+test("tiempo agotado: la confirmación abierta se cierra desde fuera y resuelve null una sola vez", async () => {
+  const block = await pageBlock("function askConfirm", "function renderSession");
+  const dialogs = [];
+  const createElement = () => {
+    const dialog = Object.assign(new EventTarget(), {
+      open: false, returnValue: "", setAttribute() {}, querySelector: () => null,
+      showModal() { dialog.open = true; },
+      // Como en el navegador: close() sin valor conserva returnValue y avisa después.
+      close(value) {
+        if (!dialog.open) return;
+        dialog.open = false;
+        if (value !== undefined) dialog.returnValue = value;
+        queueMicrotask(() => dialog.dispatchEvent(new Event("close")));
+      },
+      remove() { dialogs.splice(dialogs.indexOf(dialog), 1); },
+    });
+    return dialog;
+  };
+  const document = { createElement, body: { append: dialog => dialogs.push(dialog) },
+    querySelectorAll: selector => selector === "dialog.confirm-dialog[open]" ?
+      dialogs.filter(d => d.open && d.className.split(" ").includes("confirm-dialog")) : [] };
+  const { askConfirm, closeConfirms } = run(block, { document, esc: String }, "return { askConfirm, closeConfirms };");
+  const results = [];
+  const asked = askConfirm({ title: "Entregar simulacro", message: "m" }).then(value => results.push(value));
+  closeConfirms();
+  assert.equal(dialogs.some(d => d.open), false, "cerrado al instante");
+  closeConfirms();
+  await asked;
+  assert.deepEqual([results, dialogs.length], [[null], 0]);
+});
+
+test("Tarjetas rápidas: solo la oposición activa, con 5 vencidas y 10 nuevas", async () => {
+  const block = await pageBlock("function matchesStudyScope", "function studyTopicOptions") +
+    await pageBlock("function startQuickCards", "// Preguntas de los supuestos guardados");
+  const areas = { tai: ["b1", "b1-t1"], cyl: ["cyl", "cyl-soporte-2026-t1"], gsi: ["c1", "gsi-2026-t1"] };
+  const bank = Object.entries(areas).flatMap(([name, [b, t]]) =>
+    Array.from({ length: 40 }, (_, i) => ({ id: `${name}-${i}`, b, t, x: "explicación" })));
+  const studyIndex = Object.values(areas).map(([b, t]) => [b, t]);
+  // Vencidas: 20 de cada oposición.
+  const cards = new Map(bank.filter(p => Number(p.id.split("-")[1]) < 20).map(p => [p.id, { id: p.id }]));
+  let active, loaded, asked;
+  const startQuickCards = run(block, {
+    directory: { studyIndex }, getProgram: () => active, programScope: id => id, cards,
+    progress: { isDue: () => true }, usableForStudy: () => true,
+    pendingQuestions: rows => rows.filter(p => !cards.has(p.id)),
+    questions: async blocks => { asked = blocks; return bank.filter(p => !blocks || blocks.includes(p.b)); },
+    studySample: (rows, count) => rows.slice(0, count), questionKey: p => p.id,
+    loadSession: (mode, load) => { loaded = load(); },
+  }, "return startQuickCards;");
+  for (const [scope, [b]] of Object.entries(areas)) {
+    active = scope;
+    startQuickCards();
+    const { rows } = await loaded;
+    assert.deepEqual(asked, [b], scope);
+    assert.equal(rows.length, 15, scope);
+    assert.ok(rows.every(p => p.id.startsWith(`${scope}-`)), scope);
+    assert.equal(rows.filter(p => cards.has(p.id)).length, 5, scope);
+  }
+});
+
+test("Repaso: elegir anota la respuesta pendiente y valorar la borra", async () => {
+  const block = await pageBlock("async function choose(", "// Fin de una tanda con preguntas en blanco");
+  const log = [];
+  const session = { mode: "review", index: 0, answers: {}, ratings: {}, questions: [{ id: "a", c: 1 }] };
+  const { choose, rate } = run(block, {
+    session, cards: new Map(), gradable: () => true, get: () => null, notify: assert.fail, finishSession: assert.fail,
+    renderSession() {}, main: { querySelector: () => null }, document: {}, innerHeight: 800,
+    progress: { Rating: {}, holdReviewAnswer: (q, correct) => log.push(["anota", q.id, correct]),
+      dropReviewAnswer: id => log.push(["borra", id]), answer: async () => { log.push(["guarda"]); return {}; } },
+  }, "let busy = false;\nreturn { choose, rate };");
+  await choose(1);
+  assert.deepEqual(log, [["anota", "a", true]]);
+  await rate(3);
+  assert.deepEqual(log.slice(1), [["guarda"], ["borra", "a"]]);
 });
