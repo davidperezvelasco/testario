@@ -1308,15 +1308,25 @@ const formatoSimulacro = scope => {
   return exam ? { questions: exam.questions, minutes: exam.minutes, denom: exam.denom } : { questions: 80, minutes: 120, denom: 3 };
 };
 
+const examGroup = e => {
+  const texto = `${e.id} ${e.title} ${e.organizer ?? ""}`;
+  if (e.program === "gsi-2026" || /\bGSI\b/.test(texto)) return "GSI";
+  if (e.program === "cyl-soporte-2026" || /CyL|Castilla y León|Soporte/i.test(texto)) return "Soporte CyL";
+  if (e.program === "tai-2026" || /\bTAI\b/.test(texto)) return "TAI";
+  return "Otros organismos C1";
+};
+
+/* Sin duración o penalización publicadas, un examen toma las del programa al que
+   pertenece (no las de la oposición activa); los de otros organismos, las de TAI. */
+const formatoExamen = paper => {
+  const [scope, ref] = { GSI: ["gsi", "GSI"], "Soporte CyL": ["cyl", "Soporte CyL"] }[examGroup(paper)] ?? ["tai", "TAI"];
+  const { questions, minutes, denom } = directoryPrograms().find(p => p.scope === scope)?.exam ?? fallbackPrograms[0].exam;
+  return { ref, denom: paper.denom ?? denom,
+    minutes: paper.minutes ?? Math.min(240, Math.max(1, Math.round(paper.count * minutes / questions))) };
+};
+
 function examSetup() {
   const formato = formatoSimulacro();
-  const examGroup = e => {
-    const texto = `${e.id} ${e.title} ${e.organizer ?? ""}`;
-    if (e.program === "gsi-2026" || /\bGSI\b/.test(texto)) return "GSI";
-    if (e.program === "cyl-soporte-2026" || /CyL|Castilla y León|Soporte/i.test(texto)) return "Soporte CyL";
-    if (e.program === "tai-2026" || /\bTAI\b/.test(texto)) return "TAI";
-    return "Otros organismos C1";
-  };
   const examGroups = new Map();
   for (const e of directory.exams ?? []) {
     if (!examGroups.has(examGroup(e))) examGroups.set(examGroup(e), []);
@@ -1383,16 +1393,17 @@ function examSetup() {
     get("exam-length").hidden = official;
     get("exam-orientative").hidden = official;
     const chosen = (directory.exams ?? []).find(paper => paper.id === form.elements.origin.value);
-    const formato = formatoSimulacro(program.value);
-    form.elements.minutes.value = chosen?.minutes ?? formato.minutes;
-    form.elements.denom.value = String(chosen?.denom ?? formato.denom);
+    const formato = chosen ? formatoExamen(chosen) : formatoSimulacro(program.value);
+    form.elements.minutes.value = formato.minutes;
+    form.elements.denom.value = String(formato.denom);
     get("exam-note").innerHTML = chosen ? [
       chosen.keyStatus && keyTag(chosen) ? `${esc(keyTag(chosen).replace(" · ", ""))}.` : "",
       chosen.annulled?.length ? `Anuladas: ${esc(chosen.annulled.join(", "))}.` : "",
       chosen.reserveUsed?.length ? `Reservas activadas: ${esc(chosen.reserveUsed.join(", "))}.` : "",
       chosen.simulationNote ? esc(chosen.simulationNote) :
         chosen.excluded ? `${number.format(chosen.excluded)} preguntas anuladas o excluidas de este cuestionario.` : "",
-      chosen.denom == null || !chosen.minutes ? "Los campos sin dato oficial usan valores ajustables." : "",
+      chosen.minutes ? "" : `Duración orientativa (sin dato oficial), al ritmo de ${formato.ref}.`,
+      chosen.denom == null ? `Penalización orientativa (sin dato oficial), la de ${formato.ref}.` : "",
       external(chosen.sourceUrl, chosen.sourceUrl === chosen.keyUrl ? "Cuadernillo con respuestas" : "Cuestionario o fuente"),
       chosen.sourceUrl !== chosen.keyUrl ? external(chosen.keyUrl, orientativePaper(chosen) ? "Referencia de las respuestas" : "Plantilla de respuestas") : "",
       external(chosen.decisionUrl, "Resolución posterior"),
@@ -3662,7 +3673,7 @@ function renderSession(focus = true, afterAnswer = false) {
       go(s.caseReturn || (s.packId ? "downloads" : "cases"));
       notify("Supuesto guardado. Puedes continuar donde lo dejaste.");
     };
-    bindQuestionPdf(aidQuestion, (s.pdfPinned && (!s.newOnly || reveal || s.consulted?.[s.index])) ||
+    bindQuestionPdf(aidQuestion, (s.pdfPinned && (reveal || s.consulted?.[s.index])) ||
       afterAnswer && !s.newOnly && !s.compact && !s.pdfClosed && (!s.packId || chosen !== q.c));
   }
   bindSheet(s, get(exam ? "exam-sheet" : "study-sheet"));

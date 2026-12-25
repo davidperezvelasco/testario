@@ -599,19 +599,21 @@ test("Repaso: un acierto no vuelve el mismo día; fichas antiguas en aprendizaje
   reset();
   const start = Date.parse("2026-05-04T10:00:00Z"), day = 86_400_000;
   t.mock.timers.enable({ apis: ["Date"], now: start });
+  // Medianoche de Madrid (CEST) del día que cae `days` después del 4 de mayo.
+  const dawn = days => Date.parse("2026-05-03T22:00:00Z") + days * day;
   for (const [id, grade, days] of [["repetir", "Again", 1], ["dificil", "Hard", 2], ["bien", "Good", 3], ["facil", "Easy", 8]]) {
     await progress.answer({ id, b: "b1" }, grade !== "Again", progress.Rating[grade]);
     const row = (await progress.allCards()).find(card => card.id === id);
     assert.equal(+new Date(row.card.due) - start, days * day, grade);
-    assert.equal(progress.isDue(row, start + days * day - 1), false, grade);
-    assert.equal(progress.isDue(row, start + days * day), true, grade);
+    assert.equal(progress.isDue(row, dawn(days) - 1), false, grade);
+    assert.equal(progress.isDue(row, dawn(days)), true, grade);
   }
 
   const legacy = (extra, state = 1) => ({ last: true, doubt: false, updated: start,
     card: { state, due: new Date(start + 600_000), last_review: new Date(start) }, ...extra });
   for (const state of [1, 3]) {
-    assert.equal(progress.isDue(legacy({}, state), start + 3 * day - 1), false);
-    assert.equal(progress.isDue(legacy({}, state), start + 3 * day), true);
+    assert.equal(progress.isDue(legacy({}, state), dawn(3) - 1), false);
+    assert.equal(progress.isDue(legacy({}, state), dawn(3)), true);
   }
   assert.equal(progress.isDue(legacy({ last: false }), start + 600_000), true, "un fallo conserva su fecha");
   assert.equal(progress.isDue(legacy({ lastAssisted: true }), start + 600_000), true, "con consulta, la suya");
@@ -626,6 +628,29 @@ test("Repaso: un acierto no vuelve el mismo día; fichas antiguas en aprendizaje
   const [row] = await progress.allCards();
   assert.deepEqual([row.attempts, row.hits, +row.card.due], [2, 1, start + 600_000]);
   assert.equal(progress.isDue(row, start + day), false);
+});
+
+test("Repaso: vence al empezar su día en Madrid, con cambios de hora y en cualquier huso", t => {
+  const zone = process.env.TZ;
+  t.after(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
+  const at = text => Date.parse(text);
+  const card = (due, reviewed = "2026-01-02T19:00:00Z", extra = {}) => ({ last: true, doubt: false, updated: at(reviewed),
+    card: { state: 2, due: new Date(due), last_review: new Date(reviewed) }, ...extra });
+  for (const tz of ["UTC", "Pacific/Auckland", "America/Los_Angeles"]) {
+    process.env.TZ = tz;
+    // [vence, primer instante en que sale]: invierno, verano y los dos cambios.
+    for (const [due, dawn] of [["2026-01-08T19:00:00Z", "2026-01-07T23:00:00Z"],
+      ["2026-07-09T18:00:00Z", "2026-07-08T22:00:00Z"], ["2026-03-29T18:00:00Z", "2026-03-28T23:00:00Z"],
+      ["2026-03-30T18:00:00Z", "2026-03-29T22:00:00Z"], ["2026-10-25T19:00:00Z", "2026-10-24T22:00:00Z"],
+      ["2026-10-26T19:00:00Z", "2026-10-25T23:00:00Z"]]) {
+      assert.equal(progress.isDue(card(due), at(dawn) - 1), false, `${tz} ${due}`);
+      assert.equal(progress.isDue(card(due), at(dawn)), true, `${tz} ${due}`);
+    }
+  }
+  // 24 horas desde las 00:30 del día de 25 horas siguen siendo el mismo día.
+  const reviewed = "2026-10-24T22:30:00Z", late = card("2026-10-25T22:30:00Z", reviewed, { last: false });
+  assert.equal(progress.isDue(late, at(reviewed) + 60_000), false);
+  assert.equal(progress.isDue(late, at("2026-10-25T23:00:00Z")), true);
 });
 
 test("repaso con apuntes: un día, consulta anotada, duda intacta y pendientes antiguos válidos", async t => {

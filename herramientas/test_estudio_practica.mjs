@@ -198,6 +198,46 @@ test("corrección: acierto, fallo y blanco se dicen con texto, también en el t�
   assert.match(await read("app/estudio.mjs"), /const reveal = !exam && answered;/);
 });
 
+test("simulacro: un examen propone el formato de su programa, no el de la oposición activa", async () => {
+  const block = await pageBlock("/* Defecto por programa", "function examSetup");
+  const programs = [
+    { id: "tai-2026", scope: "tai", exam: { questions: 80, minutes: 120, denom: 3 } },
+    { id: "cyl-soporte-2026", scope: "cyl", exam: { questions: 80, minutes: 97, denom: 4 } },
+    { id: "gsi-2026", scope: "gsi", exam: { questions: 100, minutes: 100, denom: 3 } },
+  ];
+  const index = await read("publicacion/web/estudio-datos/indice.json").then(JSON.parse, () => null);
+  const published = index?.examsFile ? JSON.parse(await read(`publicacion/web/estudio-datos/${index.examsFile}`)) : [];
+  const catalog = [{ id: "INAP · GSI libre 2016", title: "GSI libre 2016", count: 159 },
+    { id: "madrid-aux-tic-2026", title: "Madrid · Auxiliar TIC 2026", count: 10 },
+    { id: "acid-tai-li-2019", title: "TAI oficial", count: 159 }, { id: "cyl", title: "CyL", count: 80 },
+    { id: "enorme", title: "TAI", count: 400 }, { id: "oficial", title: "GSI", count: 100, minutes: 45, denom: 0 },
+    ...(Array.isArray(published) ? published : published.exams ?? [])];
+  const formats = active => catalog.map(run(block, {
+    directoryPrograms: () => programs, programEntry: id => programs.find(p => p.id === id),
+    getProgram: () => active, fallbackPrograms: programs,
+  }, "return formatoExamen;"));
+  const own = formats("tai-2026");
+  for (const p of programs) assert.deepEqual(formats(p.id), own, p.id);
+  assert.deepEqual(own.slice(0, 6).map(({ minutes, denom }) => [minutes, denom]),
+    [[159, 3], [15, 3], [239, 3], [97, 4], [240, 3], [45, 0]]);
+  own.forEach(({ minutes, denom }, i) => {
+    assert.ok(minutes >= 1 && minutes <= 240, catalog[i].id);
+    if (catalog[i].minutes) assert.equal(minutes, catalog[i].minutes, catalog[i].id);
+    if (catalog[i].denom != null) assert.equal(denom, catalog[i].denom, catalog[i].id);
+  });
+});
+
+test("PDF fijado: antes de responder solo vuelve en la pregunta consultada", async () => {
+  const source = await read("app/estudio.mjs");
+  const condition = /bindQuestionPdf\(aidQuestion, (\(s\.pdfPinned[^\n]*?) \|\|\r?\n/.exec(source)[1];
+  const opens = new Function("s", "reveal", `return Boolean(${condition});`);
+  for (const pinned of [false, true]) for (const reveal of [false, true]) for (const consulted of [false, true])
+    for (const newOnly of [false, true]) {
+      assert.equal(opens({ pdfPinned: pinned, index: 1, newOnly, consulted: { 0: true, ...(consulted && { 1: true }) } }, reveal),
+        pinned && (reveal || consulted), `${pinned} ${reveal} ${consulted} ${newOnly}`);
+    }
+});
+
 test("simulacro: cambiar de programa aplica su formato de examen", async () => {
   const block = await pageBlock("/* Defecto por programa", "function startQuickCards");
   // Índice publicado si está; si no, los mismos formatos.

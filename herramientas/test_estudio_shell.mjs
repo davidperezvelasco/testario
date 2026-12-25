@@ -151,7 +151,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v57/);
+  assert.match(sw, /opofuente-estudio-shell-v58/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];
@@ -313,9 +313,9 @@ test("U6-G1 simulacro: defecto por programa, Anterior en el pie y reloj 1 s/250 
   assert.match(mjs, /find\(p => scope && p\.scope === scope\) \?\? programEntry\(getProgram\(\)\)\)\?\.exam;/);
   assert.match(mjs, /\{ questions: exam\.questions, minutes: exam\.minutes, denom: exam\.denom \}/);
   assert.match(mjs, /countOptions\(\[15, 30, 50, 80, 100\], formato\.questions \?\? 80\)/);
-  assert.match(mjs, /chosen\?\.minutes \?\? formato\.minutes/);
-  assert.match(mjs, /chosen\?\.denom \?\? formato\.denom/);
-  assert.match(mjs, /Los campos sin dato oficial usan valores ajustables\./);
+  assert.match(mjs, /chosen \? formatoExamen\(chosen\) : formatoSimulacro\(program\.value\)/);
+  assert.match(mjs, /Duración orientativa \(sin dato oficial\)/);
+  assert.match(mjs, /Penalización orientativa \(sin dato oficial\)/);
   assert.doesNotMatch(mjs, /chosen\?\.minutes \?\? 60/);
   // «Anterior» fuera del menú «Más acciones» y visible junto a la primaria del pie.
   const examMore = mjs.match(/const examMore = exam \? `<details[\s\S]*?<\/details>`/)?.[0] ?? "";

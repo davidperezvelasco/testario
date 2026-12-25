@@ -390,8 +390,30 @@ function dueTime(card) {
   return Math.max(due, Number(new Date(card.card.last_review ?? card.updated)) + 3 * 86_400_000);
 }
 
+// Límites del día de Madrid que contiene `now`. Se calculan una vez por día, no
+// por ficha.
+let today = { start: 0, end: 0 };
+function madridToday(now) {
+  if (now >= today.start && now < today.end) return today;
+  const midnight = day => {
+    // UTC+2 en verano y UTC+1 en invierno; el cambio nunca cae a medianoche.
+    const summer = Date.parse(`${day}T00:00:00Z`) - 7_200_000;
+    return studyDay(summer) === day ? summer : summer + 3_600_000;
+  };
+  const day = studyDay(now);
+  const next = new Date(Date.parse(day) + 86_400_000).toISOString().slice(0, 10);
+  today = { start: midnight(day), end: midnight(next) };
+  return today;
+}
+
+// El repaso vence por días de Madrid, no por horas. Lo contestado hoy conserva
+// su hora: el día que se atrasa el reloj, 24 horas pueden no salir del día.
 export function isDue(card, now = Date.now()) {
-  return card.doubt || (card.card ? dueTime(card) <= now : card.last === false);
+  if (card.doubt || !card.card) return card.doubt || card.last === false;
+  const due = dueTime(card);
+  if (due <= now) return true;
+  const { start, end } = madridToday(now);
+  return due < end && Number(new Date(card.card.last_review ?? card.updated)) < start;
 }
 
 // Borradores de supuestos escritos (settings «case:<id>»): viajan en la copia.
