@@ -1261,9 +1261,10 @@ function studySetup() {
 }
 
 /* Defecto por programa (indice.json → programs: TAI 80 en 120 min −1/3;
-   CyL 97 min −1/4; GSI 100 en 100 min −1/3). */
-const formatoSimulacro = () => {
-  const exam = programEntry(getProgram())?.exam;
+   CyL 97 min −1/4; GSI 100 en 100 min −1/3). Manda el programa del formulario;
+   «Todos los programas» (scope vacío) usa la oposición activa. */
+const formatoSimulacro = scope => {
+  const exam = (directoryPrograms().find(p => scope && p.scope === scope) ?? programEntry(getProgram()))?.exam;
   return exam ? { questions: exam.questions, minutes: exam.minutes, denom: exam.denom } : { questions: 80, minutes: 120, denom: 3 };
 };
 
@@ -1324,7 +1325,14 @@ function examSetup() {
   };
   // La oposición activa viene elegida; «Todos los programas» es elección expresa.
   program.value = programScope(getProgram());
-  program.onchange = programBlocks;
+  // Cambiar de programa trae su formato de examen, sin tocar la oposición activa.
+  program.onchange = () => {
+    programBlocks();
+    const formato = formatoSimulacro(program.value);
+    form.elements.count.innerHTML = countOptions([15, 30, 50, 80, 100], formato.questions ?? 80);
+    form.elements.minutes.value = formato.minutes;
+    form.elements.denom.value = String(formato.denom);
+  };
   programBlocks();
   const bankNote = () => form.elements.orientativas.checked ?
     "Incluye respuestas orientativas, sin plantilla oficial." : "Preguntas con clave oficial del banco.";
@@ -1335,7 +1343,7 @@ function examSetup() {
     get("exam-length").hidden = official;
     get("exam-orientative").hidden = official;
     const chosen = (directory.exams ?? []).find(paper => paper.id === form.elements.origin.value);
-    const formato = formatoSimulacro();
+    const formato = formatoSimulacro(program.value);
     form.elements.minutes.value = chosen?.minutes ?? formato.minutes;
     form.elements.denom.value = String(chosen?.denom ?? formato.denom);
     get("exam-note").innerHTML = chosen ? [
@@ -3201,7 +3209,19 @@ function whyNot(q, chosen) {
   return rows ? `<div class="answer-why-not"><h3>Por qué las otras no</h3><ul>${rows}</ul></div>` : "";
 }
 
+// El resultado se dice con palabras, sin depender del color. Sin clave no hay
+// veredicto; con clave propuesta no se afirma que la respuesta sea correcta.
+function answerVerdict(q, chosen) {
+  if (!gradable(q)) return null;
+  if (!Number.isInteger(chosen)) return { mark: "", text: "En blanco" };
+  const hit = chosen === q.c;
+  const text = q.keyState === "propuesta" ? (hit ? "Coincide con la respuesta propuesta" : "No coincide")
+    : hit ? "Correcta" : "Incorrecta";
+  return { mark: hit ? "✓" : "✗", text };
+}
+
 function correctedQuestion(q, chosen) {
+  const verdict = answerVerdict(q, chosen);
   const rule = gradable(q) ? q.c : chosen;
   const caption = q.keyState === "propuesta" ? "Respuesta propuesta" : gradable(q) ? "Respuesta correcta" : "Tu respuesta";
   const missed = Number.isInteger(chosen) && chosen !== rule;
@@ -3212,9 +3232,9 @@ function correctedQuestion(q, chosen) {
     ${long ? `<details class="question-extra">
       <summary>Leer enunciado completo</summary><p>${questionPrompt(q.e)}</p></details>` : ""}
     ${Number.isInteger(rule) ? `<div class="corrected-option ${state}">
+      ${verdict ? `<p class="answer-verdict">${verdict.mark ? `<span aria-hidden="true">${verdict.mark}</span> ` : ""}${verdict.text}</p>` : ""}
       <p><small>${caption}</small><strong><span class="answer-letter">${letter(rule)}.</span> ${readingInline(q.o[rule])}</strong></p>
-      ${missed ? `<p class="chosen-answer"><small>Marcaste ${letter(chosen)}</small> ${readingInline(shortContext(q.o[chosen], 110))}</p>` :
-        !Number.isInteger(chosen) ? '<p class="chosen-answer">La dejaste en blanco.</p>' : ""}
+      ${missed ? `<p class="chosen-answer"><small>Marcaste ${letter(chosen)}</small> ${readingInline(shortContext(q.o[chosen], 110))}</p>` : ""}
     </div>` : ""}
     `;
 }
@@ -3279,7 +3299,8 @@ function answerBody(q, choice, compact = false, context) {
     /^[A-Z][A-Z0-9-]{1,10}$/.test(term) && !searchKey(reason || "").includes(searchKey(name)) && meaning.length <= 205) ?? [];
   const motivoElegido = gradable(q) && Number.isInteger(choice) && choice !== q.c && q.w?.[choice]
     ? `<div class="answer-chosen-reason"><p><strong>Por qué ${letter(choice)} no es correcta:</strong> ${readingInline(q.w[choice])}</p></div>` : "";
-  return `<section><h2 id="feedback-title" tabindex="-1">Explicación</h2>
+  // El título recibe el foco al responder: lleva el veredicto en su nombre.
+  return `<section><h2 id="feedback-title" tabindex="-1"><span class="sr-only">${answerVerdict(q, choice).text}. </span>Explicación</h2>
     ${avisoVigencia(q)}
     ${reason ? `<div class="answer-reading answer-key-idea">${readingText(reason)}</div>` :
       `<p>${q.collectionAuthor ? (directory.pdfBase ? "Consulta Temario PDF para repasar este concepto." : "Consulta el apartado del tema en Temas para repasar este concepto.") : "Explicación pendiente."}</p>`}

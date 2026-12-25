@@ -111,7 +111,7 @@ export function storeGuidedAnswer(id, key, attempt, index, q, choice) {
   if (attempt.items[index]?.id !== q.id || !Number.isInteger(choice) || choice < 0 || choice >= q.o.length) {
     throw Error("No se pudo registrar esa respuesta.");
   }
-  return editGuided(id, ["cards"], (row, tx) => {
+  return keepAfter(editGuided(id, ["cards"], (row, tx) => {
     const now = new Date();
     const correct = choice === q.c;
     const updated = answerGuided({ id: attempt.id, index, choice, correct, now: +now }, row.active[key]);
@@ -135,7 +135,7 @@ export function storeGuidedAnswer(id, key, attempt, index, q, choice) {
       }
     };
     return row;
-  });
+  }));
 }
 
 export function completeCase(id, completed = true) {
@@ -155,6 +155,7 @@ export function storeCaseDraft(id, text) {
 }
 
 export async function storeExam(exam, starting = false) {
+  let answered = false;
   const saved = await transaction("settings", "readwrite", (tx, set) => {
     const settings = tx.objectStore("settings");
     const check = settings.get("activeExam");
@@ -164,13 +165,29 @@ export async function storeExam(exam, starting = false) {
       const next = { ...exam, revision: (exam.revision ?? 0) + 1 };
       settings.put(next, "activeExam");
       // Responder cuenta como estudiar ese día; navegar o pausar, no.
-      if (!starting && JSON.stringify(current.answers) !== JSON.stringify(exam.answers)) putDay(tx, studyDay());
+      answered = !starting && JSON.stringify(current.answers) !== JSON.stringify(exam.answers);
+      if (answered) putDay(tx, studyDay());
       set(next);
     };
   });
   if (!saved) throw Error("Hay un cambio en otra pestaña. Recarga para abrir el simulacro guardado.");
+  if (answered) keepProgress();
   return saved;
 }
+
+// Tras la primera respuesta guardada se pide, una sola vez por sesión, que el
+// navegador no desaloje el progreso. No se espera: estudiar no depende de ello.
+let persistAsked = false;
+function keepProgress() {
+  if (persistAsked) return;
+  persistAsked = true;
+  (async () => {
+    const storage = globalThis.navigator?.storage;
+    if (storage?.persist && !await storage.persisted?.()) await storage.persist();
+  })().catch(() => {});
+}
+
+const keepAfter = saving => saving.then(value => { keepProgress(); return value; });
 
 function empty(id, block) {
   return { id, block, updated: 0, attempts: 0, hits: 0, last: null, doubt: false, errata: false };
@@ -227,7 +244,7 @@ function edit(p, change, studied = false) {
 }
 
 export function answer(p, correct, rating = correct ? Rating.Good : Rating.Again, clearDoubt = false, assisted = false) {
-  return edit(p, card => recordAnswer(card, correct, rating, new Date(), clearDoubt, assisted), true);
+  return keepAfter(edit(p, card => recordAnswer(card, correct, rating, new Date(), clearDoubt, assisted), true));
 }
 
 export function flag(p, field) {

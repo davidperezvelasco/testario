@@ -155,3 +155,95 @@ test("U9 letra de la opción alineada con la primera línea (práctica)", async 
   assert.match(css, /\.pr-session \.option \.letter \{[^}]*margin-top: calc\(\(1\.45 \* 1\.1rem - 36px\) \/ 2\);/);
   assert.doesNotMatch(css, /\.pr-session \.option \.letter \{[^}]*margin-top: 1px/);
 });
+
+async function pageBlock(from, to) {
+  const source = (await read("app/estudio.mjs")).replaceAll("\r\n", "\n");
+  const start = source.indexOf(from), end = source.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, from);
+  return source.slice(start, end);
+}
+const run = (block, scope, tail) => new Function(...Object.keys(scope), `${block}\n${tail}`)(...Object.values(scope));
+
+test("corrección: acierto, fallo y blanco se dicen con texto, también en el título enfocado", async () => {
+  const verdicts = await pageBlock("// El resultado se dice con palabras", "function questionPdfAction");
+  const body = await pageBlock("function answerBody(", "async function attachTheory");
+  const nothing = () => "";
+  const scope = {
+    gradable: q => Number.isInteger(q.c), letter: i => "ABCD"[i], readingInline: text => text, readingText: text => text,
+    questionPrompt: text => text, shortContext: text => text, esc: text => text, directory: {}, answerProof: () => "Plantilla oficial",
+    explanationBlocks: () => ({ main: "Motivo" }), questionPdfTopic: () => null, sectionForQuestion: () => null,
+    definitions: () => [], searchKey: text => text, avisoVigencia: nothing, whyNot: nothing, questionOptions: nothing,
+    questionSource: nothing, collectionQuestionLinks: nothing, external: nothing, glossaryDetails: nothing,
+  };
+  const { correctedQuestion, answerBody } = run(`${verdicts}\n${body}`, scope, "return { correctedQuestion, answerBody };");
+  const q = { e: "¿Cuál?", o: ["uno", "dos"], c: 0 };
+  const proposed = { ...q, keyState: "propuesta" };
+  const shown = html => /<p class="answer-verdict">(.*?)<\/p>/.exec(html)?.[1].replace(/<[^>]+>/g, "").trim();
+  const focused = html => /<h2 id="feedback-title" tabindex="-1">(.*?)<\/h2>/.exec(html)[1].replace(/<[^>]+>/g, "");
+  for (const [question, choice, visible, text] of [
+    [q, 0, "✓ Correcta", "Correcta"], [q, 1, "✗ Incorrecta", "Incorrecta"], [q, undefined, "En blanco", "En blanco"],
+    [proposed, 0, "✓ Coincide con la respuesta propuesta", "Coincide con la respuesta propuesta"],
+    [proposed, 1, "✗ No coincide", "No coincide"], [proposed, undefined, "En blanco", "En blanco"],
+  ]) {
+    const corrected = correctedQuestion(question, choice);
+    assert.equal(shown(corrected), visible);
+    assert.ok(corrected.indexOf("answer-verdict") < corrected.indexOf("answer-letter"), "sobre la opción");
+    assert.equal(corrected.match(/en blanco/gi)?.length ?? 0, choice === undefined ? 1 : 0, "se dice una sola vez");
+    assert.equal(focused(answerBody(question, choice)), `${text}. Explicación`);
+  }
+  const unkeyed = { e: "¿Cuál?", o: ["uno", "dos"] };
+  for (const choice of [0, undefined]) assert.equal(shown(correctedQuestion(unkeyed, choice)), undefined);
+  assert.doesNotMatch(answerBody(unkeyed, 0), /Correcta|Incorrecta|En blanco/);
+  // El simulacro no revela nada antes de entregar.
+  assert.match(await read("app/estudio.mjs"), /const reveal = !exam && answered;/);
+});
+
+test("simulacro: cambiar de programa aplica su formato de examen", async () => {
+  const block = await pageBlock("/* Defecto por programa", "function startQuickCards");
+  // Índice publicado si está; si no, los mismos formatos.
+  const programs = await read("publicacion/web/estudio-datos/indice.json").then(text => JSON.parse(text).programs, () => [
+    { id: "tai-2026", scope: "tai", name: "TAI", exam: { questions: 80, minutes: 120, denom: 3 } },
+    { id: "cyl-soporte-2026", scope: "cyl", name: "CyL", exam: { questions: 80, minutes: 97, denom: 4 } },
+    { id: "gsi-2026", scope: "gsi", name: "GSI", exam: { questions: 100, minutes: 100, denom: 3 } },
+  ]);
+  let active = "tai-2026";
+  const count = { value: "", set innerHTML(html) { this.value = /value="(\d+)" selected/.exec(html)[1]; } };
+  const elements = { block: { value: "" }, program: { value: "" }, origin: { value: "" }, count,
+    minutes: { value: "" }, denom: { value: "" }, orientativas: { checked: false } };
+  const nodes = new Map([["exam-form", { elements }]]);
+  const paper = { id: "oficial", title: "Oficial", minutes: 45, denom: 2, count: 10 };
+  const scope = {
+    programEntry: id => programs.find(p => p.id === id), directoryPrograms: () => programs,
+    getProgram: () => active, programScope: id => programs.find(p => p.id === id).scope,
+    directory: { blocks: [], exams: [paper] }, pausedExam: null, number: new Intl.NumberFormat("es-ES"),
+    setMain() {}, heading: () => "", option: () => "", blockOptions: () => "", keyTag: () => "", esc: text => text,
+    countOptions: (numbers, selected) => numbers.map(n => `<option value="${n}" ${n === selected ? "selected" : ""}>`).join(""),
+    matchesStudyScope: () => false, external: () => "", orientativePaper: () => false, examArchive() {},
+    get: id => nodes.get(id) ?? (id === "exam-resume" || id === "exam-discard" || id === "exam-printable" ? null :
+      nodes.set(id, {}).get(id)),
+  };
+  run(block, scope, "examSetup();");
+  const shown = () => [Number(count.value), Number(elements.minutes.value), Number(elements.denom.value)];
+  const choose = program => { elements.program.value = program; elements.program.onchange(); };
+  const format = id => { const { questions, minutes, denom } = programs.find(p => p.id === id).exam; return [questions, minutes, denom]; };
+  for (const p of programs) {
+    choose(p.scope);
+    assert.deepEqual(shown(), format(p.id), p.id);
+    assert.equal(active, "tai-2026", "la oposición activa no cambia");
+  }
+  choose("");
+  assert.deepEqual(shown(), format("tai-2026"), "«Todos los programas» usa la oposición activa");
+
+  choose("cyl");
+  elements.origin.value = paper.id;
+  elements.origin.onchange();
+  assert.deepEqual([elements.minutes.value, elements.denom.value], [45, "2"]);
+  elements.origin.value = "";
+  elements.origin.onchange();
+  assert.deepEqual(shown(), format("cyl-soporte-2026"), "vuelve al programa del formulario");
+
+  elements.minutes.value = 33;
+  elements.block.value = "b1";
+  elements.block.onchange?.();
+  assert.equal(elements.minutes.value, 33, "cambiar de bloque conserva los ajustes");
+});

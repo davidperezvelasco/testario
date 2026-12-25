@@ -382,3 +382,72 @@ test("copia: una tanda terminada en un dispositivo no reaparece como pendiente",
   assert.deepEqual(merged.active, {});
   assert.equal(merged.history.length, 1);
 });
+
+// Almacenamiento persistente: se pide una vez, tras guardar la primera respuesta.
+test("progreso persistente: una petición tras responder, en cualquier modo y sin bloquear", async () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  const use = storage => Object.defineProperty(globalThis, "navigator", { value: { storage }, configurable: true });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 10));
+  const q = { id: "q1", b: "b1", c: 0, o: ["a", "b"] };
+  let instance = 0;
+  // Cada instancia del módulo es una sesión nueva de la app.
+  const session = async storage => {
+    use(storage);
+    const module = await import(`../app/estudio-progreso.mjs?persistente-${++instance}`);
+    await module.allCards();
+    reset();
+    return module;
+  };
+  const spy = (persisted, persist = async () => true) => {
+    const calls = [];
+    return { calls, persisted: async () => persisted, persist: () => { calls.push("persist"); return persist(); } };
+  };
+  const exam = async module => module.storeExam({ id: "s1", answers: {}, questions: [q] }, true);
+  const modes = {
+    "tests y supuestos": module => module.answer(q, true),
+    "repaso": module => module.answer(q, true, module.Rating.Easy, true),
+    "simulacro": async module => module.storeExam({ ...await exam(module), answers: { 0: 1 } }),
+    "lectura guiada": async module => {
+      const attempt = { id: "t1", kind: "final", section: null, date: 1,
+        items: [{ id: q.id, section: "s1", title: "Apartado" }], answers: [] };
+      await module.startGuidedAttempt("tema", "final", attempt);
+      return module.storeGuidedAnswer("tema", "final", attempt, 0, q, 1);
+    },
+  };
+  try {
+    for (const [name, respond] of Object.entries(modes)) {
+      const storage = spy(false), module = await session(storage);
+      await module.allCards();
+      await module.flag(q, "doubt");
+      await settle();
+      assert.equal(storage.calls.length, 0, `${name}: nada al abrir ni al marcar`);
+      await respond(module);
+      await module.answer(q, false);
+      await settle();
+      assert.equal(storage.calls.length, 1, name);
+    }
+
+    const navigating = spy(false), module = await session(navigating);
+    await module.storeExam({ ...await exam(module), index: 0, paused: true });
+    await settle();
+    assert.equal(navigating.calls.length, 0, "empezar, navegar o pausar un simulacro no es responder");
+
+    for (const [name, storage] of Object.entries({
+      concedido: spy(true),
+      denegado: spy(false, async () => false),
+      "con error": spy(false, async () => { throw Error("no"); }),
+      "error síncrono": spy(false, () => { throw Error("no"); }),
+      "sin respuesta": spy(false, () => new Promise(() => {})),
+      "sin persisted": { persist: async () => true },
+      "sin persist": {},
+      ausente: undefined,
+    })) {
+      const current = await session(storage);
+      assert.equal((await current.answer(q, true)).hits, 1, name);
+      await settle();
+      if (name === "concedido") assert.equal(storage.calls.length, 0, "ya era persistente");
+    }
+  } finally {
+    Object.defineProperty(globalThis, "navigator", original);
+  }
+});
