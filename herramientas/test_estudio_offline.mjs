@@ -180,7 +180,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v56");
+  const shell = sw.store("opofuente-estudio-shell-v57");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -552,7 +552,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v56");
+    const shell = sw.store("opofuente-estudio-shell-v57");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1215,7 +1215,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v56");
+  const shell = sw.store("opofuente-estudio-shell-v57");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1335,7 +1335,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v56");
+  const shell = sw.store("opofuente-estudio-shell-v57");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1634,7 +1634,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v56");
+  const shell = sw.store("opofuente-estudio-shell-v57");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -2259,4 +2259,24 @@ test("Repaso: elegir anota la respuesta pendiente y valorar la borra", async () 
   assert.deepEqual(log, [["anota", "a", true]]);
   await rate(3);
   assert.deepEqual(log.slice(1), [["guarda"], ["borra", "a"]]);
+});
+
+test("Repaso: los apuntes vistos antes de responder llegan al pendiente y a la valoración", async () => {
+  const block = await pageBlock("async function choose(", "// Fin de una tanda con preguntas en blanco");
+  for (const [name, consulted, hidden, expected] of [["clic en apuntes", { 0: true }, true, true],
+    ["PDF ya abierto", undefined, false, true], ["PDF cerrado", undefined, true, false]]) {
+    const log = [], pdf = { hidden };
+    const session = { mode: "review", index: 0, answers: {}, ratings: {}, consulted, questions: [{ id: "a", c: 1 }] };
+    const { choose, rate } = run(block, {
+      session, cards: new Map(), gradable: () => true, get: id => id === "question-pdf" ? pdf : null,
+      notify: assert.fail, finishSession: assert.fail, main: { querySelector: () => null }, document: {}, innerHeight: 800,
+      // La corrección puede abrir el PDF sola: eso ya no es consultar.
+      renderSession: () => { pdf.hidden = false; },
+      progress: { Rating: {}, holdReviewAnswer: (q, correct, assisted) => log.push(assisted), dropReviewAnswer() {},
+        answer: async (...args) => { log.push(args[4]); return {}; } },
+    }, "let busy = false;\nreturn { choose, rate };");
+    await choose(1);
+    await rate(4);
+    assert.deepEqual(log, [expected, expected], name);
+  }
 });

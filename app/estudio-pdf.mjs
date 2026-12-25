@@ -366,6 +366,7 @@ class StudyPdf extends HTMLElement {
       this.go(this.page + direction);
     };
     this.paper.addEventListener("scroll", () => {
+      if (this.showText) this.trackText();
       const top = this.paper.scrollTop;
       if (this.manualScroll > performance.now() && Math.abs(top - (this.controlScroll ?? 0)) > 16 && !this.pinching) {
         if (top > (this.controlScroll ?? 0)) this.showControls(false);
@@ -413,7 +414,7 @@ class StudyPdf extends HTMLElement {
       const width = this.paper.clientWidth;
       if (this.document && this.ratio && width && Math.abs(width - this.width) > 2) {
         if (this.stack) this.resizePages(this.zoom, this.anchorAt(0, 0));
-        else this.renderText(this.readingPosition());
+        else this.renderText({ spot: this.textSpot });
       }
     });
     this.observer.observe(this.paper);
@@ -820,9 +821,40 @@ class StudyPdf extends HTMLElement {
   }
 
   readingPosition() {
-    const anchor = this.stack && this.anchorAt(0, 0);
-    return { page: this.page, offset: this.offset, zoom: this.zoom, text: this.showText,
-      ...(anchor ? { anchor } : { top: this.paper.scrollTop / (this.paper.scrollHeight || 1) }) };
+    // Oculto no hay medidas: se conservan la página y la fracción ya seguidas.
+    const anchor = this.stack && this.paper.clientHeight && this.anchorAt(0, 0);
+    const spot = this.showText ? this.textPlace() : null;
+    return { page: this.page, offset: spot?.offset ?? this.offset, zoom: this.zoom, text: this.showText,
+      ...(anchor && { anchor }), ...(spot && { spot }) };
+  }
+
+  // «Leer texto»: primer párrafo a la vista y fracción suya ya pasada. Sin
+  // desplazamiento desde la última vez se reutiliza, para no acumular deriva.
+  textPlace() {
+    const reading = this.paper?.querySelector(".pdf-reflow");
+    if (!reading || Number(reading.dataset.page) !== this.page) return null;
+    const last = this.textSpot;
+    // Visor ya oculto (diálogo cerrado): no hay medidas; vale lo último leído.
+    if (!this.paper.clientHeight) return last?.page === this.page ? last : null;
+    const top = this.paper.scrollTop;
+    if (last?.page === this.page && Math.abs(last.top - top) < 1) return last;
+    if (top <= 1) return { page: this.page, index: 0, fraction: 0, offset: 0, top };
+    const edge = this.paper.getBoundingClientRect().top;
+    const blocks = [...reading.children];
+    let index = blocks.findIndex(block => block.getBoundingClientRect().bottom > edge + 1);
+    if (index < 0) index = blocks.length - 1;
+    const box = blocks[index].getBoundingClientRect();
+    return { page: this.page, index, fraction: Math.min(1, (edge - box.top) / (box.height || 1)),
+      offset: Number(blocks[index].dataset.offset), top };
+  }
+
+  trackText() {
+    // Con el ancho ya cambiado y sin repintar, el párrafo visible no es el leído.
+    if (Math.abs(this.paper.clientWidth - this.width) > 2) return;
+    const spot = this.textPlace();
+    if (!spot) return;
+    this.textSpot = spot;
+    this.offset = spot.offset;
   }
 
   restorePosition(position) {
@@ -844,8 +876,9 @@ class StudyPdf extends HTMLElement {
       clearTimeout(this.zoomTimer);
       this.zoomTimer = setTimeout(() => { if (this.stack && this.isConnected) this.visiblePages(true); }, 120);
     } else {
+      const spot = this.textPlace();
       this.zoom = Math.max(.8, zoom);
-      this.renderText();
+      this.renderText({ spot });
     }
   }
 
@@ -991,7 +1024,9 @@ class StudyPdf extends HTMLElement {
   toggleText() {
     const position = this.readingPosition();
     this.showText = !this.showText;
-    if (this.document) this.switchLayout({ page: position.page, offset: position.anchor?.fraction ?? position.offset });
+    // El ancla de la página continua puede ser el final de la página anterior.
+    const { page, anchor, offset, spot } = position;
+    if (this.document) this.switchLayout({ page, spot, offset: anchor ? anchor.page === page ? anchor.fraction : 0 : offset });
     return this.showText;
   }
 
@@ -1180,15 +1215,27 @@ class StudyPdf extends HTMLElement {
       reading.className = "pdf-reflow";
       reading.style.fontSize = `${this.zoom}rem`;
       let target;
+      reading.dataset.page = pageNumber;
       for (const paragraph of paragraphs) {
         const p = document.createElement("p");
         p.textContent = paragraph.text;
+        p.dataset.offset = paragraph.offset;
         reading.append(p);
         if (paragraph.offset <= this.offset + .005) target = p;
       }
       this.dataset.currentPage = this.page;
       this.paper.replaceChildren(reading);
-      this.paper.scrollTop = position?.top === undefined ? target?.offsetTop ?? 0 : position.top * this.paper.scrollHeight;
+      const spot = position?.spot?.page === pageNumber ? position.spot : null;
+      const kept = spot && reading.children[spot.index];
+      if (kept && (spot.index || spot.fraction)) {
+        const box = kept.getBoundingClientRect();
+        this.paper.scrollTop += box.top - this.paper.getBoundingClientRect().top + spot.fraction * box.height;
+      } else if (!kept && target) {
+        this.paper.scrollTop += target.getBoundingClientRect().top - this.paper.getBoundingClientRect().top;
+      } else this.paper.scrollTop = 0;
+      // replaceChildren conserva el desplazamiento anterior: se parte de él y se corrige.
+      this.textSpot = kept ? { ...spot, top: this.paper.scrollTop } : null;
+      if (kept) this.offset = spot.offset;
       this.dispatchEvent(new Event("pdf-page"));
     } catch {
       if (this.version === version && this.isConnected) {

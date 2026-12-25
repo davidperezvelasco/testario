@@ -490,8 +490,57 @@ def reading_position(browser, url):
     reopen()
     expect(restart).to_be_hidden()
     expect(number).to_have_value("1")
+    text_position(page, number)
     assert not errors, errors
     context.close()
+
+
+def text_position(page, number):
+    """«Leer texto» conserva el párrafo leído al cambiar de letra, de ancho y de vista."""
+    viewer = page.locator("dialog study-pdf")
+    paper = viewer.locator(".pdf-paper")
+
+    def mode():
+        viewer.locator(".pdf-menu summary").click()
+        viewer.locator("[data-text-mode]").click()
+
+    def first():
+        page.wait_for_timeout(250)
+        return paper.evaluate("""paper => {
+            const edge = paper.getBoundingClientRect().top;
+            return [...paper.querySelectorAll(".pdf-reflow p")]
+                .findIndex(p => p.getBoundingClientRect().bottom > edge + 1);
+        }""")
+
+    def zoom(button, times):
+        for _ in range(times):
+            viewer.locator(f"[data-{button}-main]").click()
+            page.wait_for_timeout(60)
+
+    number.fill("3")
+    number.press("Enter")
+    mode()
+    expect(viewer.locator(".pdf-reflow p").first).to_be_visible()
+    zoom("more", 2)
+    paper.evaluate("paper => { paper.scrollTop = (paper.scrollHeight - paper.clientHeight) * .6; }")
+    read = first()
+    assert read > 0, read
+    for button, times in (("more", 3), ("less", 3), ("less", 2), ("more", 2)):
+        zoom(button, times)
+        assert abs(first() - read) <= 1, (button, times, first(), read)
+    for width, height in ((412, 800), (1100, 680)):
+        page.set_viewport_size({"width": width, "height": height})
+        assert abs(first() - read) <= 1, (width, first(), read)
+    mode()
+    expect(viewer.locator("canvas").first).to_be_visible(timeout=20000)
+    mode()
+    expect(viewer.locator(".pdf-reflow p").first).to_be_visible()
+    assert abs(first() - read) <= 1, ("página y texto", first(), read)
+    # Al cerrar se guarda la zona leída, no el principio de la página.
+    page.keyboard.press("Escape")
+    expect(page.locator("dialog")).to_have_count(0)
+    places = page.evaluate("JSON.parse(localStorage.getItem('opofuente-pdf-posiciones-v1'))")
+    assert places[-1][1] == 3 and places[-1][2] > .2, places
 
 
 def retired_pack(browser, url):

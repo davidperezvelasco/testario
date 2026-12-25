@@ -2,7 +2,8 @@ import { createEmptyCard, fsrs, Rating } from "./vendor/ts-fsrs.mjs";
 import { answerGuided, guidedSummary, validGuidedStudy } from "./estudio-tema.mjs";
 
 export { Rating };
-const scheduler = fsrs({ enable_fuzz: false });
+// Sin pasos de minutos: un acierto no vuelve a Repaso el mismo día.
+const scheduler = fsrs({ enable_fuzz: false, enable_short_term: false });
 const database = new Promise((resolve, reject) => {
   const request = indexedDB.open("opofuente-estudio", 1);
   request.onupgradeneeded = () => {
@@ -223,7 +224,7 @@ function recordAnswer(card, correct, rating, now, clearDoubt = false, assisted =
   else if (card.last === false || card.missRecovery === 0) card.missRecovery = 1;
   else if (card.missRecovery === 1) delete card.missRecovery;
   card.last = correct;
-  if (clearDoubt && rating >= Rating.Good && correct && card.doubt) {
+  if (clearDoubt && !assisted && rating >= Rating.Good && correct && card.doubt) {
     card.doubt = false;
     card.doubtAt = Number(now);
   }
@@ -274,9 +275,9 @@ function saveReviews(rows) {
   } catch { /* Sin almacenamiento: la respuesta se guarda al valorar, como antes. */ }
 }
 
-export function holdReviewAnswer(p, correct) {
+export function holdReviewAnswer(p, correct, assisted = false) {
   if (p.keyState === "sin_verificar") return;
-  saveReviews({ ...heldReviews(), [p.id]: { block: p.b, correct, date: Date.now() } });
+  saveReviews({ ...heldReviews(), [p.id]: { block: p.b, correct, date: Date.now(), ...(assisted && { assisted: true }) } });
 }
 
 export function dropReviewAnswer(id) {
@@ -288,7 +289,7 @@ export function dropReviewAnswer(id) {
 
 // Cuenta como «Bien» o «Repetir» con su fecha. Si la ficha se estudió desde
 // entonces (incluida esta misma respuesta, ya valorada), no suma otro intento.
-function applyHeldReview(id, { block, correct, date }) {
+function applyHeldReview(id, { block, correct, date, assisted }) {
   return transaction(["cards", "settings"], "readwrite", tx => {
     const store = tx.objectStore("cards");
     const read = store.get(id);
@@ -297,7 +298,7 @@ function applyHeldReview(id, { block, correct, date }) {
         const card = read.result ?? empty(id, block);
         if (card.updated >= date) return;
         // Una duda marcada después de responder se respeta.
-        recordAnswer(card, correct, correct ? Rating.Good : Rating.Again, new Date(date), !(card.doubtAt > date));
+        recordAnswer(card, correct, correct ? Rating.Good : Rating.Again, new Date(date), !(card.doubtAt > date), assisted === true);
         card.block = block;
         store.put(card);
         putDay(tx, studyDay(date));
@@ -381,8 +382,16 @@ export async function finishExam(exam, summary) {
   return saved;
 }
 
+// Las fichas en (re)aprendizaje vienen de los pasos de minutos: si el último
+// intento fue un acierto, vencen a los 3 días. La ficha no se reescribe.
+function dueTime(card) {
+  const due = Number(card.card.due);
+  if (card.last !== true || card.lastAssisted || ![1, 3].includes(card.card.state)) return due;
+  return Math.max(due, Number(new Date(card.card.last_review ?? card.updated)) + 3 * 86_400_000);
+}
+
 export function isDue(card, now = Date.now()) {
-  return card.doubt || (card.card ? Number(card.card.due) <= now : card.last === false);
+  return card.doubt || (card.card ? dueTime(card) <= now : card.last === false);
 }
 
 // Borradores de supuestos escritos (settings «case:<id>»): viajan en la copia.

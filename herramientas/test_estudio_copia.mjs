@@ -593,3 +593,68 @@ test("repaso sin valorar: se aplica una vez, con su fecha, y aguanta datos rotos
   progress.dropReviewAnswer("sin-almacen");
   await progress.recoverReviewAnswers();
 });
+
+test("Repaso: un acierto no vuelve el mismo día; fichas antiguas en aprendizaje, a los 3 días", async t => {
+  await progress.allCards();
+  reset();
+  const start = Date.parse("2026-05-04T10:00:00Z"), day = 86_400_000;
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  for (const [id, grade, days] of [["repetir", "Again", 1], ["dificil", "Hard", 2], ["bien", "Good", 3], ["facil", "Easy", 8]]) {
+    await progress.answer({ id, b: "b1" }, grade !== "Again", progress.Rating[grade]);
+    const row = (await progress.allCards()).find(card => card.id === id);
+    assert.equal(+new Date(row.card.due) - start, days * day, grade);
+    assert.equal(progress.isDue(row, start + days * day - 1), false, grade);
+    assert.equal(progress.isDue(row, start + days * day), true, grade);
+  }
+
+  const legacy = (extra, state = 1) => ({ last: true, doubt: false, updated: start,
+    card: { state, due: new Date(start + 600_000), last_review: new Date(start) }, ...extra });
+  for (const state of [1, 3]) {
+    assert.equal(progress.isDue(legacy({}, state), start + 3 * day - 1), false);
+    assert.equal(progress.isDue(legacy({}, state), start + 3 * day), true);
+  }
+  assert.equal(progress.isDue(legacy({ last: false }), start + 600_000), true, "un fallo conserva su fecha");
+  assert.equal(progress.isDue(legacy({ lastAssisted: true }), start + 600_000), true, "con consulta, la suya");
+  assert.equal(progress.isDue(legacy({ doubt: true }), start), true, "una duda, al momento");
+
+  // Una copia anterior se importa sin reescribir sus fechas ni sus recuentos.
+  reset();
+  const old = { id: "q1", block: "b1", attempts: 2, hits: 1, last: true, doubt: false, errata: false, updated: start,
+    card: { state: 1, due: new Date(start + 600_000).toISOString(), last_review: new Date(start).toISOString(),
+      stability: 1, difficulty: 1, elapsed_days: 0, scheduled_days: 0, reps: 2, lapses: 0, learning_steps: 1 } };
+  await progress.importProgress({ ...backup(), cards: [old] });
+  const [row] = await progress.allCards();
+  assert.deepEqual([row.attempts, row.hits, +row.card.due], [2, 1, start + 600_000]);
+  assert.equal(progress.isDue(row, start + day), false);
+});
+
+test("repaso con apuntes: un día, consulta anotada, duda intacta y pendientes antiguos válidos", async t => {
+  const data = new Map();
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)),
+    removeItem: key => data.delete(key) } });
+  t.after(() => previous ? Object.defineProperty(globalThis, "localStorage", previous) : delete globalThis.localStorage);
+  await progress.allCards();
+  reset();
+  const start = Date.parse("2026-05-04T10:00:00Z"), day = 86_400_000;
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const card = async id => (await progress.allCards()).find(row => row.id === id);
+  const due = async id => +new Date((await card(id)).card.due) - start;
+
+  await progress.flag({ id: "valorada", b: "b1" }, "doubt");
+  await progress.answer({ id: "valorada", b: "b1" }, true, progress.Rating.Easy, true, true);
+  assert.deepEqual([(await card("valorada")).assisted, (await card("valorada")).doubt, await due("valorada")], [1, true, day]);
+
+  progress.holdReviewAnswer({ id: "con", b: "b1" }, true, true);
+  progress.holdReviewAnswer({ id: "sin", b: "b1" }, true, false);
+  // Formato anterior, sin el campo.
+  const key = "opofuente-repaso-pendiente-v1";
+  data.set(key, JSON.stringify({ ...JSON.parse(data.get(key)), antigua: { block: "b1", correct: true, date: start } }));
+  await progress.recoverReviewAnswers();
+  await progress.recoverReviewAnswers();
+  assert.deepEqual([(await card("con")).attempts, (await card("con")).assisted, await due("con")], [1, 1, day]);
+  for (const id of ["sin", "antigua"]) {
+    assert.deepEqual([(await card(id)).attempts, (await card(id)).assisted, await due(id)], [1, undefined, 3 * day], id);
+  }
+});

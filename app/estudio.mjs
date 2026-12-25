@@ -1560,11 +1560,11 @@ function reviewSetup() {
   setMain("review", heading("Repaso") + `
     <section class="panel pad pr-review">
       ${excluded ? `<p role="note">${exclusionNotice(excluded)}</p>` : ""}
-      ${!cards.size ? `<p>Aquí aparecerán las preguntas que falles, marques como duda o te toque repasar por repetición espaciada.</p>
+      ${!cards.size ? `<p>Aquí aparecerán las preguntas que falles o marques como duda y, pasados unos días, también las que aciertes, cada vez más espaciadas.</p>
       <p class="sub">Empieza por un tema o un test y el repaso se llenará con tus propios fallos.</p>
       <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-cards-empty">Tarjetas rápidas</button><button type="button" class="button" id="review-topics">Ir a Temas</button></div>` :
       nada ? `<p>Todo al día: no tienes nada pendiente de repasar.</p>
-      <p class="sub">Aquí aparecerán automáticamente las preguntas que falles o marques como duda, para repasarlas a su tiempo.</p>
+      <p class="sub">Aquí volverán las preguntas que falles o marques como duda y, pasados unos días, también las que aciertes.</p>
       <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-cards-empty">Tarjetas rápidas</button><button type="button" class="button" id="review-home">Volver al estudio</button></div>` :
       `<div class="actions">
         ${due.length ? button(`Repasar pendientes (${number.format(due.length)})`, "due", "primary") : ""}
@@ -3924,13 +3924,15 @@ async function choose(choice, keyboardControl) {
     if (exam) s.revision = (await progress.storeExam({ ...s, answers })).revision;
     else {
       const q = s.questions[s.index];
+      // Se mira antes de corregir: después el PDF puede abrirse solo.
+      const assisted = Boolean(s.consulted?.[s.index]) || get("question-pdf")?.hidden === false;
+      if (assisted && gradable(q) && !s.correctionReplay) (s.consulted ??= {})[s.index] = true;
       if (gradable(q) && s.mode !== "review" && !s.correctionReplay) {
         const correct = choice === q.c;
-        const assisted = Boolean(s.consulted?.[s.index]) || !get("question-pdf")?.hidden;
         cards.set(q.id, await progress.answer(q, correct, correct ? progress.Rating.Good : progress.Rating.Again, false, assisted));
       } else if (gradable(q) && s.mode === "review") {
         // Aún sin valorar: se anota ya, antes de que la app pueda cerrarse.
-        progress.holdReviewAnswer(q, choice === q.c);
+        progress.holdReviewAnswer(q, choice === q.c, assisted);
       }
     }
     const marked = choice ?? s.answers[s.index];
@@ -3957,7 +3959,7 @@ async function rate(grade, repaint = true) {
   if (busy || s.ratings[i] || !gradable(q)) return false;
   busy = true;
   try {
-    cards.set(q.id, await progress.answer(q, s.answers[i] === q.c, grade, true));
+    cards.set(q.id, await progress.answer(q, s.answers[i] === q.c, grade, true, Boolean(s.consulted?.[i])));
     progress.dropReviewAnswer(q.id);
     s.ratings[i] = grade;
     if (repaint && session === s) {
