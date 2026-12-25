@@ -89,11 +89,16 @@ function editGuided(id, stores, change) {
   });
 }
 
-export function storeGuidedPosition(id, section, offset, complete = false, current = true) {
+// anchor: bloque visible y fracción recorrida. null lo borra; sin él se conserva
+// solo mientras los píxeles guardados no cambien.
+export function storeGuidedPosition(id, section, offset, complete = false, current = true, anchor) {
   return editGuided(id, [], (row, tx) => {
     putDay(tx, studyDay());
     if (current) row.section = section;
-    row.positions[section] = Math.max(0, Math.round(offset));
+    const pixels = Math.max(0, Math.round(offset));
+    if (anchor) row.anchors = { ...row.anchors, [section]: anchor };
+    else if (row.anchors && (anchor === null || row.positions[section] !== pixels)) delete row.anchors[section];
+    row.positions[section] = pixels;
     if (complete && !row.read.includes(section)) row.read.push(section);
     return row;
   });
@@ -405,10 +410,16 @@ function mergeGuided(local, copy) {
   for (const [key, run] of [...Object.entries(local.active), ...Object.entries(copy.active)]) {
     if (!history.has(run.id)) active[key] = Object.hasOwn(active, key) ? keptRun(active[key], run) : run;
   }
-  return { ...latest, section: latest.section ?? older.section,
+  const merged = { ...latest, section: latest.section ?? older.section,
     positions: { ...older.positions, ...latest.positions }, active,
     read: [...new Set([...local.read, ...copy.read])],
     history: [...history.values()].sort((a, b) => a.date - b.date) };
+  // Cada ancla acompaña a la ficha de la que salen sus píxeles.
+  const anchors = Object.keys(merged.positions).map(sid =>
+    [sid, (Object.hasOwn(latest.positions, sid) ? latest : older).anchors?.[sid]]).filter(([, anchor]) => anchor);
+  if (anchors.length) merged.anchors = Object.fromEntries(anchors);
+  else delete merged.anchors;
+  return merged;
 }
 
 export function importProgress(data) {

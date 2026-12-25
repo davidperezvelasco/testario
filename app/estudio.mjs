@@ -1475,11 +1475,16 @@ function startReview(items, title) {
     partial ||= lost > 0 && !fullBank();
     const notice = lost ? `${lost === 1 ? "No se ha podido cargar 1 pregunta" : `No se han podido cargar ${number.format(lost)} preguntas`}${
       partial ? ": comprueba la conexión." : ` porque ya no ${lost === 1 ? "está" : "están"} en esta edición.`}` : "";
-    const rows = items.sort((a, b) => Number(b.doubt) - Number(a.doubt) ||
+    const found = items.sort((a, b) => Number(b.doubt) - Number(a.doubt) ||
       Number(a.card?.due ?? 0) - Number(b.card?.due ?? 0))
-      .map(c => references.get(c.id)).filter(Boolean).slice(0, 50)
+      .map(c => references.get(c.id)).filter(Boolean);
+    const rows = found.slice(0, 50)
       .map(p => p.context || !fromCases.get(p.id)?.context ? p : { ...p, context: fromCases.get(p.id).context });
-    return { title, partial, rows, notice };
+    // Lo que no cabe en la tanda se ofrece al terminarla, sin repetir lo ya preguntado.
+    const rest = found.slice(50).map(p => p.id);
+    const limit = rest.length ? `Tanda de ${rows.length} de ${number.format(found.length)}: podrás seguir con el resto al terminar.` : "";
+    return { title, partial, rows, notice: [limit, notice].filter(Boolean).join(" "),
+      pending: rest.length ? rest : undefined };
   });
 }
 
@@ -2812,10 +2817,11 @@ async function progressView() {
       ${weekPanel(dias)}${detalle}
       <section class="panel">
         <h2>Copia de seguridad</h2>
-        ${hasDetail ? avisoCopia() : ""}
+        ${android ? `<p>La app Android todavía no puede exportar ni importar el progreso: no hay copia de seguridad.
+          Si desinstalas la app o borras sus datos, lo perderás.</p>` : `${hasDetail ? avisoCopia() : ""}
         <p>Exporta tu progreso para llevarlo a otro navegador o dispositivo.</p>
         <div class="actions">${button("Exportar progreso", "export")} ${button("Importar progreso", "import")}
-          <input type="file" accept=".json,application/json" id="import-file" hidden></div>
+          <input type="file" accept=".json,application/json" id="import-file" hidden></div>`}
       </section>
       </div>`, false);
     main.querySelectorAll("[data-exam-record]").forEach(btn => {
@@ -2859,14 +2865,15 @@ async function progressView() {
         get("backup-nudge")?.remove();
       } catch (error) { notify(error.message); }
     };
-    get("export").onclick = exportarCopia;
+    // El WebView de Android ignora la descarga y el selector: sin botones allí.
+    if (get("export")) get("export").onclick = exportarCopia;
     if (get("backup-now")) get("backup-now").onclick = exportarCopia;
     if (get("backup-later")) get("backup-later").onclick = () => {
       try { localStorage.setItem(avisoCopiaKey, String(Date.now())); } catch {}
       get("backup-nudge")?.remove();
     };
-    get("import").onclick = () => get("import-file").click();
-    get("import-file").onchange = async e => {
+    if (get("import")) get("import").onclick = () => get("import-file").click();
+    if (get("import-file")) get("import-file").onchange = async e => {
       const file = e.target.files[0];
       if (!file) return;
       let data;
@@ -3121,7 +3128,7 @@ async function loadSession(mode, load, { ownStore = false } = {}) {
       continuous: Boolean(data.continuous), completed: 0,
       context: data.context, guide: data.guide, caseId: data.caseId, caseReturn: data.caseReturn, compact: Boolean(data.compact),
       recall: Boolean(data.recall), recallShown: false, mix: Boolean(data.mix),
-      correctionReplay: Boolean(data.correctionReplay),
+      correctionReplay: Boolean(data.correctionReplay), pending: data.pending,
       newOnly: Boolean(data.newOnly), rememberIds: Boolean(data.rememberIds), topicPractice: data.topicPractice,
       packId: data.pack?.id, packFile: data.pack?.file, material: data.material, packShort: data.short, packRetry: data.retry,
       denom: data.denom, timed: Boolean(data.timed), deadline: data.deadline,
@@ -3950,12 +3957,16 @@ function showResult() {
   const more = result.topicPractice;
   const groups = resultGroups(result);
   const weak = groups.length > 1 ? groups[0] : null;
+  const rest = (result.pending ?? []).map(id => cards.get(id)).filter(Boolean);
+  const restLabel = `Seguir con las pendientes (${number.format(rest.length)})`;
   const primary = missed.length ? button(`Repasar fallos (${missed.length})`, "first-miss", "primary")
     : blanks.length ? button(`Revisar omitidas (${blanks.length})`, "first-blank", "primary")
+    : rest.length ? button(restLabel, "more-review", "primary")
     : more ? button("Siguiente tanda nueva", "more-topic", "primary")
     : mode === "cases" ? button("Volver a supuestos", "more-cases", "primary")
     : button("Volver al inicio", "home-result", "primary");
   const secondary = [
+    rest.length && (missed.length || blanks.length) ? button(restLabel, "more-review") : "",
     missed.length ? button(`Rehacer falladas (${missed.length})`, "retry-result") : "",
     mode === "cases" && missed.length ? button("Volver a supuestos", "more-cases") : "",
     more && missed.length ? button("Siguiente tanda nueva", "more-topic") : "",
@@ -3987,6 +3998,10 @@ function showResult() {
     </section>`);
   if (get("review-result")) get("review-result").onclick = () => resultQuestion(0);
   if (get("home-result")) get("home-result").onclick = () => go("home");
+  if (rest.length && get("more-review")) {
+    const { title: reviewTitle } = result;
+    get("more-review").onclick = () => startReview(rest, reviewTitle);
+  }
   if (more && get("more-topic")) get("more-topic").onclick = () => startTopicPractice(pdfTopicFor(more.id), false, more.size || 15);
   if (weak?.topic && get("weak-topic")) get("weak-topic").onclick = () => startTopicPractice(pdfTopicFor(weak.topic.id), false, 15);
   main.querySelectorAll("[data-result-index]").forEach(btn => {

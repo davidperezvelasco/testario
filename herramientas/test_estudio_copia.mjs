@@ -451,3 +451,23 @@ test("progreso persistente: una petición tras responder, en cualquier modo y si
     Object.defineProperty(globalThis, "navigator", original);
   }
 });
+
+test("copia: el ancla viaja con sus píxeles y no sobrevive a otros", async () => {
+  await progress.allCards();
+  reset();
+  const anchor = { block: 9, fraction: 0.25 };
+  const saved = () => progress.guidedStudy("tema").then(row => row.anchors?.s1);
+  await progress.storeGuidedPosition("tema", "s1", 400, false, false, anchor);
+  await progress.storeGuidedPosition("tema", "s1", 400, true);
+  assert.deepEqual(await saved(), anchor, "sin ancla nueva y con los mismos píxeles se conserva");
+  const data = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  reset();
+  await progress.importProgress(data);
+  assert.deepEqual(await saved(), anchor);
+  // Una copia más reciente sin ancla trae sus píxeles: el ancla local ya no vale.
+  await progress.importProgress({ ...backup(), guided: [ficha(Date.now() + 1000, { positions: { s1: 30 } })] });
+  assert.equal(await saved(), undefined);
+  await progress.storeGuidedPosition("tema", "s1", 400, false, false, anchor);
+  await progress.storeGuidedPosition("tema", "s1", 0);
+  assert.equal(await saved(), undefined);
+});

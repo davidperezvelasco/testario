@@ -508,3 +508,28 @@ test("termPattern encuentra siglas con plural y variante en mayúscula, sin pega
   assert.equal(termPattern(null), null);
 });
 
+
+test("lectura: el ancla devuelve el mismo bloque con otro ancho o letra", async () => {
+  const { readingAnchor, anchorDelta } = await import("../app/estudio-tema.mjs");
+  // 24 bloques con 16 px de margen, desplazados scroll px.
+  const page = (height, scroll) => Array.from({ length: 24 }, (_, i) => ({ top: i * (height + 16) - scroll, height }));
+  const line = 60, anchor = readingAnchor(page(200, 9 * 216 + 50 - line), line);
+  assert.deepEqual(anchor, { block: 9, fraction: 0.25 });
+  for (const height of [200, 90, 310]) {
+    const start = page(height, 0);
+    assert.equal(readingAnchor(page(height, anchorDelta(start, anchor, line)), line).block, 9, String(height));
+  }
+  assert.equal(anchorDelta(page(200, 9 * 216 + 50 - line), anchor, line), 0, "mismo ancho: no se mueve");
+  assert.equal(anchorDelta(page(100, 0).slice(0, 5), anchor, line), 4 * 116 + 25 - line, "el bloque más cercano");
+  assert.equal(anchorDelta(page(100, 0), undefined, line), undefined);
+  assert.equal(anchorDelta([], anchor, line), undefined);
+  assert.equal(readingAnchor([], line), undefined);
+});
+
+test("copia: el ancla de lectura es opcional y se valida", () => {
+  const row = { id: "t", updated: 1, section: "a", positions: { a: 10 }, read: [], active: {}, history: [] };
+  assert.ok(validGuidedStudy(row));
+  assert.ok(validGuidedStudy({ ...row, anchors: { a: { block: 999, fraction: -0.2 } } }));
+  for (const anchor of [{ block: -1, fraction: 0 }, { block: 1.5, fraction: 0 }, { block: 0, fraction: 2 },
+    { block: 0 }, null]) assert.ok(!validGuidedStudy({ ...row, anchors: { a: anchor } }), JSON.stringify(anchor));
+});

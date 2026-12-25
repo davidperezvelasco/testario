@@ -3,7 +3,7 @@ import { guidedQuestions, sampleGuided, guidedAttemptKey, makeGuidedAttempt,
   sectionReadingHtml, routeNodeState, percentOf, weakestGroup, termPattern, siguientePaso,
   esGlosarioDenso, fuenteLegible, claveTermino, desarrolloEntreParentesisCercano, debeReiniciarGlosario,
   grupoApartado, etiquetaGrupoApartado, esNegritaLarga, plegarBusqueda, rangosBusqueda, destinoBusqueda,
-  dominioFuente, esTituloTemaRepetido } from "./estudio-tema.mjs";
+  dominioFuente, esTituloTemaRepetido, readingAnchor, anchorDelta } from "./estudio-tema.mjs";
 import { searchKey, glossaryLookup } from "./estudio-orientacion.mjs";
 import { questionKey } from "./estudio-recorrido.mjs";
 
@@ -480,13 +480,22 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
     return host;
   }
 
+  // Bloques del apartado (los del texto, uno a uno) y línea bajo la cabecera fija.
+  const blockBoxes = article => [...article.children]
+    .flatMap(el => el.classList.contains("guided-copy") ? [...el.children] : [el])
+    .map(el => el.getBoundingClientRect());
+  const readingLine = () => main.querySelector(".guided-reader-head")?.offsetHeight ?? 0;
+  const anchorOf = (article, offset) => !offset ? null :
+    article?.isConnected ? readingAnchor(blockBoxes(article), readingLine()) : undefined;
+
   function flush() {
     clearTimeout(scrollTimer);
     const tracked = observer;
     if (!tracked || tracked.pausado) return Promise.resolve();
     const offset = Math.max(0, Math.round(window.scrollY - tracked.top));
     return offset === tracked.offset ? Promise.resolve() :
-      progress.storeGuidedPosition(tracked.topic, tracked.section, offset, false, false).then(() => { tracked.offset = offset; });
+      progress.storeGuidedPosition(tracked.topic, tracked.section, offset, false, false,
+        anchorOf(tracked.el, offset)).then(() => { tracked.offset = offset; });
   }
 
   function leave() {
@@ -787,7 +796,8 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         clearTimeout(scrollTimer);
         if (!tracked || tracked.pausado) return;
         const offset = Math.max(0, Math.round(window.scrollY - tracked.top));
-        current = await progress.storeGuidedPosition(topic.id, tracked.section, offset, false, false);
+        current = await progress.storeGuidedPosition(topic.id, tracked.section, offset, false, false,
+          anchorOf(tracked.el, offset));
       }
 
       // Paso pendiente del tema con la ruta delante (la misma prioridad que
@@ -1051,6 +1061,9 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         } else {
           if (!buscando) article.focus({ preventScroll: true });
           window.scrollTo(0, where === "top" || buscando ? top : offset ? top + offset : 0);
+          // Los píxeles solo valen con el mismo ancho y letra: manda el bloque.
+          const delta = offset ? anchorDelta(blockBoxes(article), current?.anchors?.[sid], readingLine()) : undefined;
+          if (delta !== undefined) window.scrollTo(0, Math.max(0, Math.round(window.scrollY + delta)));
         }
         observer = { top, offset, section: sid, topic: topic.id, el: article, pausado: buscando };
         updateReadProgress();
@@ -1167,7 +1180,11 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           const y = window.scrollY;
           flush().catch(error => notify(error.message));
           if (observer) {
-            current.positions[observer.section] = Math.max(0, Math.round(y - observer.top));
+            const offset = Math.max(0, Math.round(y - observer.top));
+            const anchor = anchorOf(observer.el, offset);
+            current.positions[observer.section] = offset;
+            if (anchor) current.anchors = { ...current.anchors, [observer.section]: anchor };
+            else if (current.anchors) delete current.anchors[observer.section];
             observer.pausado = true;
           }
           busqueda = { query: "", marcas: [], actual: -1, total: 0, conteos: new Map(), salto: 0, foco: "",
@@ -1223,7 +1240,8 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         lastChapter = sid;
         reanudarSeguimiento();
         if (!observer) return;
-        current = await progress.storeGuidedPosition(topic.id, sid, Math.max(0, Math.round(window.scrollY - observer.top)));
+        const offset = Math.max(0, Math.round(window.scrollY - observer.top));
+        current = await progress.storeGuidedPosition(topic.id, sid, offset, false, true, anchorOf(observer.el, offset));
       }
 
       async function start(kind, sid = null, result = null, replace = false) {

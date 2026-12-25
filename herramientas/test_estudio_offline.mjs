@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v51");
+  const shell = sw.store("opofuente-estudio-shell-v52");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -451,7 +451,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v51");
+    const shell = sw.store("opofuente-estudio-shell-v52");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -679,7 +679,7 @@ async function reviewRun(items, { banks = { b1: [], b4: [] }, cases = [], saved 
   }, `startReview(items, "Repaso");`);
   const data = await loaded;
   const bankContext = new Map(Object.values(banks).flat().filter(p => p.context).map(p => [p.id, p.context]));
-  return { ids: data.rows.map(q => q.id), rows: data.rows, notice: data.notice, partial: data.partial, asked, bankContext };
+  return { ids: data.rows.map(q => q.id), rows: data.rows, notice: data.notice, pending: data.pending, partial: data.partial, asked, bankContext };
 }
 
 const q = id => ({ id, c: 0 });
@@ -1021,7 +1021,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v51");
+  const shell = sw.store("opofuente-estudio-shell-v52");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1141,7 +1141,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v51");
+  const shell = sw.store("opofuente-estudio-shell-v52");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1440,7 +1440,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v51");
+  const shell = sw.store("opofuente-estudio-shell-v52");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -1863,4 +1863,86 @@ test("vista imprimible: rango seguido y remisión cuando las preguntas van salte
   assert.equal(salteadas.intro.get(0).title, "Enunciado 1, para las preguntas 1 y 3");
   assert.equal(salteadas.intro.get(1).title, "Enunciado para la pregunta 2");
   assert.deepEqual([...salteadas.refs], [[0, "Ver enunciado 1"], [2, "Ver enunciado 1"]]);
+});
+
+test("Repaso: con más de 50 se avisa y el resto queda para la tanda siguiente", async () => {
+  const many = n => {
+    const ids = Array.from({ length: n }, (_, i) => `p${i}`);
+    return { banks: { b1: ids.map(q), b4: [] }, items: ids.map((id, i) => tarjeta(id, "b1", i)) };
+  };
+  for (const n of [0, 50]) {
+    const { banks, items } = many(n);
+    const small = await reviewRun(items, { banks });
+    assert.deepEqual([small.ids.length, small.pending, small.notice], [n, undefined, ""]);
+  }
+  for (const [n, rest] of [[51, 1], [120, 70]]) {
+    const { banks, items } = many(n);
+    const first = await reviewRun(items, { banks });
+    assert.equal(first.ids.length, 50);
+    assert.equal(first.pending.length, rest);
+    assert.equal(new Set([...first.ids, ...first.pending]).size, n, "sin repetir");
+    assert.equal(first.notice, `Tanda de 50 de ${n}: podrás seguir con el resto al terminar.`);
+  }
+  const { banks, items } = many(60);
+  const lost = await reviewRun([...items, tarjeta("retirada", "b1")], { banks });
+  assert.equal(lost.pending.length, 10);
+  assert.equal(lost.notice, "Tanda de 50 de 60: podrás seguir con el resto al terminar. " +
+    "No se ha podido cargar 1 pregunta porque ya no está en esta edición.");
+});
+
+test("Repaso: el resultado ofrece seguir con las pendientes", async () => {
+  const block = await pageBlock("function showResult", "function resultQuestion");
+  const show = (pending, answers) => {
+    const buttons = new Map(), started = [];
+    let html = "";
+    run(block, {
+      result: { mode: "review", title: "Repaso programado", questions: [{ id: "a", c: 0 }], answers, pending,
+        summary: { correct: answers[0] === 0 ? 1 : 0, wrong: answers[0] === 1 ? 1 : 0, blank: 0 } },
+      cards: new Map([["b", { id: "b" }], ["c", { id: "c" }]]), gradable: () => true, setSesion() {},
+      resultGroups: () => [], heading: () => "", esc: text => text, archivedNotes: () => "", metrics: () => "",
+      resultSheet: () => "", score: new Intl.NumberFormat("es-ES"), number: new Intl.NumberFormat("es-ES"),
+      button: (label, id, kind = "") => `[${id}|${label}|${kind}]`, setMain: (view, content) => { html = content; },
+      get: id => html.includes(`[${id}|`) ? buttons.get(id) ?? buttons.set(id, {}).get(id) : null,
+      main: { querySelectorAll: () => [] }, startReview: (items, title) => started.push([items.map(c => c.id), title]),
+    }, "showResult();");
+    buttons.get("more-review")?.onclick();
+    return { html, started };
+  };
+  const ok = show(["b", "c"], { 0: 0 });
+  assert.match(ok.html, /\[more-review\|Seguir con las pendientes \(2\)\|primary\]/);
+  assert.deepEqual(ok.started, [[["b", "c"], "Repaso programado"]]);
+  const failed = show(["b", "c"], { 0: 1 });
+  assert.match(failed.html, /\[first-miss\|.*\[more-review\|Seguir con las pendientes \(2\)\|\]/s);
+  assert.equal(failed.started.length, 1);
+  assert.doesNotMatch(show(undefined, { 0: 0 }).html, /more-review/);
+});
+
+test("Android: sin copia de seguridad no hay botones, recordatorio ni fecha guardada", async () => {
+  const block = await pageBlock("/* Recordatorio discreto", "async function countProgramProgress");
+  const paint = async android => {
+    let html = "";
+    const stored = [], nodes = new Map();
+    await run(block, {
+      android, localStorage: { getItem: () => null, setItem: key => stored.push(key) },
+      setMain: (view, content) => { html = content; }, heading: () => "", activeView: "progress", cards: new Map(),
+      progress: { allExams: async () => [], allCaseCompletions: async () => ({ x: 1 }),
+        allGuidedStudies: async () => [], allStudyDays: async () => [], needsRetry: () => false },
+      directory: { cases: [{ id: "x" }], openCases: [], pdfTopics: [] }, getProgram: () => "tai-2026",
+      programShort: () => "TAI", directoryPrograms: () => [], option: () => "", esc: text => text,
+      number: new Intl.NumberFormat("es-ES"), metrics: () => "", weekPanel: () => "", studyOnline: () => true,
+      nativeLibrary: {}, button: (label, id) => `<button id="${id}">${label}</button>`,
+      main: { querySelectorAll: () => [] }, countProgramProgress() {}, programScope: () => "tai",
+      notify: message => assert.fail(message),
+      get: id => html.includes(`id="${id}"`) ? nodes.get(id) ?? nodes.set(id, {}).get(id) : null,
+    }, "return progressView();");
+    return { html, nodes, stored };
+  };
+  const native = await paint(true);
+  assert.match(native.html, /no hay copia de seguridad/);
+  assert.doesNotMatch(native.html, /id="(export|import|import-file|backup-now|backup-nudge)"/);
+  assert.deepEqual(native.stored, []);
+  const web = await paint(false);
+  assert.match(web.html, /id="backup-now"/);
+  assert.equal(typeof web.nodes.get("export").onclick, "function");
+  assert.equal(typeof web.nodes.get("import-file").onchange, "function");
 });

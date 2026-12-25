@@ -424,6 +424,24 @@ export function siguientePaso(programa, estudios = [], temas = []) {
   return paso(row, "leer", null, "Continuar lectura", `${tema.label ?? ""} · En curso`.trim());
 }
 
+/* Posición de lectura independiente del ancho y de la letra: qué bloque queda
+   bajo la cabecera (line, en coordenadas de la ventana) y cuánto se ha pasado.
+   boxes son los rectángulos {top, height} de los bloques, en orden. */
+export function readingAnchor(boxes, line) {
+  let block = boxes.findIndex(box => box.height > 0 && box.top + box.height > line);
+  if (block < 0) block = boxes.findLastIndex(box => box.height > 0);
+  if (block < 0) return undefined;
+  const { top, height } = boxes[block];
+  return { block, fraction: Math.round(10000 * Math.min(1, Math.max(-1, (line - top) / height))) / 10000 };
+}
+
+// Cuánto desplazar para recuperar el ancla; sin ese bloque, el más cercano.
+export function anchorDelta(boxes, anchor, line) {
+  if (!anchor || !boxes.length) return undefined;
+  const box = boxes[Math.min(anchor.block, boxes.length - 1)];
+  return box.height > 0 ? box.top + anchor.fraction * box.height - line : undefined;
+}
+
 export function validGuidedStudy(row) {
   const id = value => typeof value === "string" && /^[\w:.-]+$/.test(value);
   const time = value => Number.isFinite(value) && value >= 0;
@@ -436,6 +454,9 @@ export function validGuidedStudy(row) {
       answer.choice < 4 && typeof answer.correct === "boolean" && time(answer.date));
   return object(row) && id(row.id) && time(row.updated) && (row.section === null || id(row.section)) &&
     object(row.positions) && Object.entries(row.positions).every(([key, value]) => id(key) && time(value)) &&
+    (row.anchors === undefined || (object(row.anchors) && Object.entries(row.anchors).every(([key, value]) =>
+      id(key) && object(value) && Number.isInteger(value.block) && value.block >= 0 &&
+      Number.isFinite(value.fraction) && Math.abs(value.fraction) <= 1))) &&
     Array.isArray(row.read) && row.read.every(id) &&
     object(row.active) && Object.entries(row.active).every(([key, value]) => id(key) && attempt(value)) &&
     Array.isArray(row.history) && row.history.every(a => attempt(a) && a.answers.length === a.items.length && object(a) &&
