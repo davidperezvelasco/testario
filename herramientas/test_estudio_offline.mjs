@@ -1,7 +1,7 @@
 // Transiciones sin conexión: actualizar una descarga, publicar y falta del lector.
 // En navegador real: probar_descargas_tablet.py, failed_update().
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import test from "node:test";
 import { mixTopics } from "../app/estudio-orientacion.mjs";
 import { answeredAt, closingSoon, cylGroup, CYL_QUOTA, GSI_QUOTA, quotaSample, TAI_QUOTA, withGsiEvent } from "../app/estudio-recorrido.mjs";
@@ -182,7 +182,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v63");
+  const shell = sw.store("opofuente-estudio-shell-v64");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -554,7 +554,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v63");
+    const shell = sw.store("opofuente-estudio-shell-v64");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1039,7 +1039,7 @@ test("reloj: ocultar cinco minutos pausa solo el supuesto, incluso con pagehide 
   const events = await pageBlock('  window.addEventListener("pagehide", pauseCaseClock)', "  const precalentarPdf");
   for (const mode of ["cases", "exam"]) {
     const page = await practicePage();
-    const session = caseSession({ mode, timed: mode === "cases", deadline: Date.now() + 60_000 });
+    const session = caseSession({ mode, timed: mode === "cases", deadline: Date.now() + 60_000, duration: 1 });
     let finished = 0, tick;
     const document = Object.assign(new EventTarget(), { hidden: false }), window = new EventTarget();
     run(block + events, {
@@ -1218,7 +1218,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v63");
+  const shell = sw.store("opofuente-estudio-shell-v64");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1338,7 +1338,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v63");
+  const shell = sw.store("opofuente-estudio-shell-v64");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1641,7 +1641,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v63");
+  const shell = sw.store("opofuente-estudio-shell-v64");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -1830,11 +1830,11 @@ async function reloadExam(t, { catalogs, expired = false }) {
   const question = { id: "q", c: 0, exam: "x", keyState: "definitiva" };
   const out = { painted: 0, shown: null, archived: null, notices: [], closed: 0 };
   const exam = { id: "e", mode: "exam", title: "Simulacro", questions: [question], answers: { 0: 0 }, denom: 3,
-    deadline: Date.now() + (expired ? -1 : 60_000) };
+    deadline: Date.now() + (expired ? -1 : 60_000), duration: 1 };
   const api = run(block, {
     directory: { examsFile: "e" }, glossaryLookup: terms => terms, json: file => catalogs(file), gradable: () => true,
     progress: { activeExam: async () => ({ ...exam }), finishExam: async (s, summary) => { out.archived = summary; } },
-    renderSession: () => { out.painted++; }, get: () => null, setInterval: () => 1, clearInterval() {}, home: assert.fail, examSheet: () => ({}),
+    renderSession: () => { out.painted++; }, document: { hidden: false }, get: () => null, setInterval: () => 1, clearInterval() {}, home: assert.fail, examSheet: () => ({}),
     refreshCards: async () => {}, clearSavedPractice() {}, savePractice() {},
     notify: message => out.notices.push(message), closeConfirms: () => { out.closed++; },
     window: { scrollTo() {} }, show: () => { out.shown = api.proof(question); }, out,
@@ -1892,6 +1892,128 @@ test("recarga con el tiempo agotado: se entrega sola y espera a la procedencia",
   assert.equal(out.archived.correct, 1);
   assert.equal(out.closed, 1);
   assert.deepEqual(out.notices, ["Tiempo agotado: simulacro entregado."]);
+});
+
+test("simulacro vencido: se fecha en su hora límite; a tiempo, al entregar", async t => {
+  const late = await reloadExam(t, { catalogs: async () => paper, expired: true });
+  await settleAll();
+  assert.equal(late.out.archived.date, late.exam.deadline);
+  t.mock.timers.reset();
+  const onTime = await reloadExam(t, { catalogs: async () => paper });
+  const before = Date.now();
+  await onTime.api.finishSession();
+  assert.ok(onTime.out.archived.date >= before && onTime.out.archived.date < onTime.exam.deadline);
+});
+
+// Reloj real de estudio.mjs con la hora simulada.
+async function examClock(t, { duration, warned, elapsed = 0 }) {
+  const block = await pageBlock("function startClock", "function questionOptions");
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const out = { notices: [], saved: [], finished: 0 };
+  const session = { id: "e", mode: "exam", duration, warned, deadline: Date.now() + (duration - elapsed) * 60_000,
+    questions: [{}, {}, {}], answers: { 0: 1 } };
+  const scope = { session, busy: false, document: { hidden: false }, get: () => null,
+    setInterval: fn => { out.tick = fn; }, clearInterval() {}, notify: message => out.notices.push(message),
+    progress: { markExamWarnings: async (id, list) => { out.saved.push([id, [...list]]); } },
+    finishSession: () => { out.finished++; } };
+  const api = run(block, scope,
+    "let countdown; startClock(); return { startClock, state: value => { ({ busy = busy } = value); } };");
+  // Avanza segundo a segundo hasta que queden `minutes`.
+  const until = minutes => {
+    while (session.deadline - Date.now() > minutes * 60_000) { t.mock.timers.tick(1000); out.tick(); }
+  };
+  return { out, session, until, api, scope };
+}
+const ten = "Quedan 10 minutos · 2 sin responder.", five = "Quedan 5 minutos · 2 sin responder.";
+
+for (const [duration, expected] of [[100, [ten, five]], [20, [ten, five]], [15, [five]], [5, []], [4, []]]) {
+  test(`avisos de tiempo: simulacro de ${duration} minutos, una sola vez`, async t => {
+    const { out, until, api } = await examClock(t, { duration });
+    assert.deepEqual(out.notices, [], "al empezar no avisa");
+    until(1);
+    api.startClock(); // Cambiar de pregunta o volver reinicia el reloj.
+    assert.deepEqual(out.notices, expected);
+    assert.equal(out.saved.length, expected.length);
+  });
+}
+
+test("avisos de tiempo: al despertar, uno solo con el tiempo real; al recargar, ninguno repetido", async t => {
+  const woken = await examClock(t, { duration: 100, elapsed: 89 });
+  t.mock.timers.tick(7 * 60_000);
+  woken.out.tick();
+  assert.deepEqual(woken.out.notices, ["Quedan 4 minutos · 2 sin responder."]);
+  assert.deepEqual(woken.out.saved, [["e", [10, 5]]]);
+  t.mock.timers.reset();
+  const reloaded = await examClock(t, { duration: 100, warned: [10, 5], elapsed: 97 });
+  assert.deepEqual(reloaded.out.notices, []);
+});
+
+test("avisos de tiempo: oculto u ocupado espera; los supuestos no avisan", async t => {
+  const { out, session, until, scope } = await examClock(t, { duration: 100 });
+  scope.document.hidden = true;
+  until(9);
+  assert.deepEqual([out.notices, session.warned], [[], undefined]);
+  scope.document.hidden = false;
+  out.tick();
+  assert.deepEqual(out.notices, ["Quedan 9 minutos · 2 sin responder."]);
+  session.mode = "cases";
+  session.timed = true;
+  until(1);
+  assert.equal(out.notices.length, 1);
+});
+
+test("simulacro guardado: Inicio distingue el tiempo que queda del agotado", async t => {
+  const code = await pageBlock("function packPractices()", "// Antes un supuesto descargado") +
+    await pageBlock("const examExpired", "async function continuePractice");
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const show = async left => {
+    let html;
+    const api = run(code, {
+      cards: new Map(), savedDownloads: new Map(), initialDownloads: null, launchVersion: 0, homeVersion: undefined,
+      directory: {}, libraryChoice: {}, getProgram() {}, directoryPrograms: () => [],
+      packPracticeKey: "test", localStorage: { getItem: () => null }, savedPractice: () => null,
+      pausedExam: { id: "e", title: "Simulacro", deadline: Date.now() + left },
+      progress: { allGuidedStudies: async () => [] }, siguientePaso: () => ({}), civilDate: { format: () => "" },
+      closingSoon, withGsiEvent, madridDay: { format: () => "" }, esc: String, number: new Intl.NumberFormat("es-ES"),
+      get: () => null, setMain: (view, content) => { html = content; }, setSesion() {}, offerUpdate() {},
+    }, "return { home };");
+    await api.home();
+    return html;
+  };
+  const running = await show(14 * 60_000);
+  assert.match(running, /Simulacro en curso/);
+  assert.match(running, /Quedan 14 min/);
+  assert.match(await show(30_000), /Queda 1 min/);
+  const late = await show(-3 * 86_400_000);
+  assert.match(late, /Tiempo agotado · Ver resultado/);
+  assert.doesNotMatch(late, /en curso|Continuar simulacro/);
+});
+
+test("arranque: si Inicio falla, se ofrece volver a intentar", async () => {
+  const block = await pageBlock("  session = await progress.activeExam();", "  const primaryNav");
+  for (const saved of [undefined, { paused: true }]) {
+    const failures = [];
+    const boot = run(`async function boot() {\n${block}}`, {
+      progress: { activeExam: async () => saved }, home: async () => { throw Error("fallo al pintar"); },
+      loadFailed: error => failures.push(error.message), session: null, pausedExam: null,
+    }, "return boot;");
+    await boot();
+    await settleAll();
+    assert.deepEqual(failures, ["fallo al pintar"]);
+  }
+  assert.match(await pageBlock("function loadFailed", "init().catch(loadFailed);"), /Volver a intentar/);
+});
+
+test("app: sin métodos que falten en navegadores aún en uso (Safari 15.4, Chrome 97)", async () => {
+  const recent = /\.(toSpliced|toSorted|toReversed|union|intersection|difference|isSubsetOf)\(|\b(Object\.groupBy|Map\.groupBy\(|Array\.fromAsync|Promise\.withResolvers|AbortSignal\.(any|timeout))(?! \?)/g;
+  const root = new URL("../app/", import.meta.url);
+  const found = [];
+  for (const name of (await readdir(root)).filter(name => name.endsWith(".mjs"))) {
+    const source = await readFile(new URL(name, root), "utf8");
+    // Map.groupBy solo vale tras comprobar que existe.
+    for (const [match] of source.replace(/Map\.groupBy \? Map\.groupBy\(/g, "").matchAll(recent)) found.push(`${name}: ${match}`);
+  }
+  assert.deepEqual(found, []);
 });
 
 test("Oficiales recientes: cinco tandas respondidas por bloque sin repetir mientras queden oficiales", async t => {
@@ -2431,6 +2553,16 @@ test("GSI: comparte plazo con TAI aunque el índice no la traiga, y manda el ín
   assert.equal(all[1].deadlineSource, undefined);
   assert.equal(all[1].follow, undefined);
   assert.equal(events.length, 2, "no modifica el índice");
+  // Safari 15 y Chrome < 110 no tienen toSpliced.
+  const { toSpliced } = Array.prototype;
+  delete Array.prototype.toSpliced;
+  try {
+    for (const [input, ids] of [[events, all.map(e => e.id)], [[], ["gsi-age-2026"]],
+      [[events[0]], ["tai-age-2026", "gsi-age-2026"]], [[events[1]], ["gsi-age-2026", "cyl-soporte-libre-2025"]]])
+      assert.deepEqual(withGsiEvent(input).map(e => e.id), ids);
+  } finally {
+    if (toSpliced) Object.defineProperty(Array.prototype, "toSpliced", { value: toSpliced, writable: true, configurable: true });
+  }
   for (const [day, left] of [[18, null], [19, 10], [28, 1], [29, 0], [30, null]])
     assert.equal(closingSoon(all, "gsi-2026", `2026-12-${day}`)?.left ?? null, left, String(day));
   const own = [{ id: "gsi-age-2026", start: "2026-11-27", end: "2027-01-05" }];

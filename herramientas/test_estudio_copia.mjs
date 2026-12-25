@@ -282,6 +282,35 @@ test("simulacro entregado: conserva IDs, respuestas y blancos, y viaja igual en 
   assert.deepEqual([await progress.allCards(), await progress.allExams()], [[], []], "nada cambia");
 });
 
+test("simulacro vencido: no pisa lo repasado después de su hora límite", async () => {
+  await progress.allCards();
+  reset();
+  const deadline = Date.now() - 3 * 86_400_000;
+  const cards = stores.get("cards").data;
+  const questions = [{ id: "antes", b: "b1", c: 0 }, { id: "despues", b: "b1", c: 0 }];
+  const exam = await progress.storeExam({ id: "v", questions, answers: { 0: 1, 1: 1 }, deadline }, true);
+  await progress.answer(questions[1], true);
+  const later = structuredClone(cards.get("despues"));
+  await progress.finishExam(exam, { id: "v", title: "Simulacro", date: deadline, correct: 0, wrong: 2, blank: 0, denom: 3, score: -2 / 3 });
+  assert.equal(cards.get("antes").updated, deadline);
+  assert.equal(Number(cards.get("antes").card.last_review), deadline);
+  assert.deepEqual(cards.get("despues"), later);
+});
+
+test("avisos de tiempo: se guardan sin subir la revisión ni tocar otro simulacro", async () => {
+  await progress.allCards();
+  reset();
+  const exam = await progress.storeExam({ id: "w", questions: [], answers: {} }, true);
+  await progress.markExamWarnings("otro", [5]);
+  assert.equal((await progress.activeExam()).warned, undefined);
+  await progress.markExamWarnings("w", [10]);
+  assert.deepEqual(await progress.activeExam(), { ...exam, warned: [10] });
+  await progress.storeExam({ ...exam, warned: [10], index: 1 });
+  await progress.discardExam(await progress.activeExam());
+  await progress.markExamWarnings("w", [5]);
+  assert.equal(await progress.activeExam(), undefined, "no resucita un simulacro cerrado");
+});
+
 // Importar: historial y marcas se fusionan por separado.
 const at = day => Date.parse(`${day}T10:00:00Z`);
 const dump = async () => JSON.parse(JSON.stringify(await progress.exportProgress()));

@@ -191,7 +191,9 @@ const GSI_EVENT = {
 // Detrás de TAI, con la que comparte plazo.
 export function withGsiEvent(events = []) {
   if (events.some(event => eventProgram(event) === "gsi-2026")) return events;
-  return events.toSpliced(events.findIndex(event => eventProgram(event) === "tai-2026") + 1, 0, GSI_EVENT);
+  // Sin toSpliced: falta en navegadores que aún abren la web (Safari 15, Chrome < 110).
+  const at = events.findIndex(event => eventProgram(event) === "tai-2026") + 1;
+  return [...events.slice(0, at), GSI_EVENT, ...events.slice(at)];
 }
 
 // Inscripción abierta de la oposición activa que cierra en `days` días o menos.

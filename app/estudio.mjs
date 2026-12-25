@@ -622,6 +622,13 @@ function clearSavedPractice(state) {
   try { localStorage.removeItem(practiceKey); } catch { /* Almacenamiento bloqueado. */ }
 }
 
+const examExpired = exam => Date.now() >= exam.deadline;
+function examTimeLeft(exam) {
+  if (examExpired(exam)) return "tiempo agotado";
+  const minutes = Math.ceil((exam.deadline - Date.now()) / 60_000);
+  return `${minutes === 1 ? "queda" : "quedan"} ${minutes} min`;
+}
+
 async function home() {
   const version = ++launchVersion;
   homeVersion = version;
@@ -702,7 +709,8 @@ async function home() {
     </button></div>` : "";
   const detallePaso = paso.detalle || "";
   const btnExam = pausedExam
-    ? `<button type="button" class="action soft" id="resume-exam">Continuar simulacro guardado ${icoArrow}</button>` : "";
+    ? `<button type="button" class="action soft" id="resume-exam">${examExpired(pausedExam) ? "Tiempo agotado · Ver resultado" :
+      `Continuar simulacro guardado · ${examTimeLeft(pausedExam)}`} ${icoArrow}</button>` : "";
   const btnIndex = pasoTema
     ? `<button type="button" class="action link" id="home-index">${icoList} Índice del tema</button>` : "";
   const feature = guidedPrimary ? `
@@ -722,8 +730,9 @@ async function home() {
     </div></section>` : pausedExam ? `
     <section class="feature gap">${art}<div class="feature-copy">
       <p class="eyebrow row">${icoBookmark} Continúa donde lo dejaste</p>
-      <h2 class="space">Simulacro en curso</h2>
-      <div class="gap row"><button type="button" class="action lime" id="resume-exam">Continuar simulacro ${icoArrow}</button></div>
+      <h2 class="space">${examExpired(pausedExam) ? "Simulacro sin entregar" : "Simulacro en curso"}</h2>
+      <p class="tight sub">${examTimeLeft(pausedExam).replace(/^./, c => c.toUpperCase())}</p>
+      <div class="gap row"><button type="button" class="action lime" id="resume-exam">${examExpired(pausedExam) ? "Tiempo agotado · Ver resultado" : "Continuar simulacro"} ${icoArrow}</button></div>
     </div></section>` : `
     <section class="feature gap">${art}<div class="feature-copy">
       <p class="eyebrow row">${icoBookmark} Empieza tu estudio</p>
@@ -1365,8 +1374,9 @@ function examSetup(ajustes) {
   }
   const examGroupOrder = ["TAI", "GSI", "Soporte CyL", "Otros organismos C1"];
   setMain("exam", heading("Simulacro cronometrado", "Puedes cambiar o dejar en blanco las respuestas hasta que entregues.") + `<div class="of-extras">
-    ${pausedExam ? `<section class="panel"><h2>Simulacro en curso</h2><p class="muted">${esc(pausedExam.title)} · el tiempo sigue corriendo.</p>
-      <div class="actions"><button type="button" class="button primary" id="exam-resume">Continuar simulacro</button>
+    ${pausedExam ? `<section class="panel"><h2>${examExpired(pausedExam) ? "Simulacro sin entregar" : "Simulacro en curso"}</h2><p class="muted">${esc(pausedExam.title)} · ${
+      examTimeLeft(pausedExam)}${examExpired(pausedExam) ? "" : "; el tiempo sigue corriendo"}.</p>
+      <div class="actions"><button type="button" class="button primary" id="exam-resume">${examExpired(pausedExam) ? "Ver resultado" : "Continuar simulacro"}</button>
       <button type="button" class="button quiet" id="exam-discard">Descartar simulacro</button></div></section>` : ""}
     <form id="exam-form" class="panel">
       <div class="form-grid">
@@ -3300,6 +3310,7 @@ async function loadSession(mode, load, { ownStore = false } = {}) {
       id: globalThis.crypto?.randomUUID?.() ?? `exam-${Date.now()}-${Math.random()}` };
     if (mode === "exam") {
       next.deadline = Date.now() + data.duration * 60_000;
+      next.duration = Number(data.duration);
       next = await progress.storeExam(next, true);
       if (launchVersion !== stamp) {
         session = next;
@@ -3353,12 +3364,29 @@ function startClock() {
       clock.textContent = `${Math.floor(remaining / 60)}:${String(remaining % 60).padStart(2, "0")}`;
       clock.classList.toggle("urgent", remaining < 60);
     }
+    if (session.mode === "exam" && remaining > 0) warnExamTime(session, remaining);
     if (remaining === 0 && !busy) { clearInterval(countdown); finishSession(); return; }
     clearInterval(countdown);
     countdown = setInterval(tick, remaining <= 60 ? 250 : 1000);
   };
   countdown = setInterval(tick, 1000);
   tick();
+}
+
+// Avisa una vez a falta de 10 y de 5 minutos (solo de 5 en simulacros de menos
+// de 20). Oculta u ocupada, la página espera al siguiente tic.
+function warnExamTime(s, remaining) {
+  if (busy || document.hidden) return;
+  const duration = s.duration ?? Infinity;
+  const due = (duration < 20 ? [5] : [10, 5]).filter(minutes =>
+    minutes < duration && remaining <= minutes * 60 && !s.warned?.includes(minutes));
+  if (!due.length) return;
+  s.warned = [...(s.warned ?? []), ...due];
+  const left = Math.ceil(remaining / 60);
+  const blank = s.questions.length - Object.keys(s.answers).length;
+  notify(`${left === 1 ? "Queda 1 minuto" : `Quedan ${left} minutos`} · ${blank} sin responder.`);
+  // Si no se puede anotar, como mucho el aviso se repite al recargar.
+  progress.markExamWarnings(s.id, s.warned).catch(() => {});
 }
 
 function questionOptions(q, chosen, reveal) {
@@ -4179,7 +4207,9 @@ async function finishSession() {
     else if (response === q.c) correct++;
     else wrong++;
   });
-  const summary = { id: s.id, title: s.title, date: Date.now(), correct, wrong, blank,
+  // Un simulacro abandonado se fecha cuando venció, no cuando se vuelve a él.
+  const date = s.mode === "exam" ? Math.min(Date.now(), s.deadline) : Date.now();
+  const summary = { id: s.id, title: s.title, date, correct, wrong, blank,
     denom: s.denom, score: correct - (s.denom ? wrong / s.denom : 0) };
   try {
     if (s.mode === "exam") {
@@ -4993,13 +5023,13 @@ async function init() {
   if (session?.paused) {
     pausedExam = session;
     session = null;
-    home();
+    home().catch(loadFailed);
   } else if (session?.mode === "exam") {
     renderSession();
     startClock();
     // En paralelo: el examen no espera a los catálogos de la corrección.
     prepareSession();
-  } else home();
+  } else home().catch(loadFailed);
   const primaryNav = get("primary-nav");
   if (primaryNav) primaryNav.inert = false;
   document.querySelectorAll('[data-view="progress"]').forEach(btn => { btn.disabled = false; });
@@ -5011,8 +5041,10 @@ async function init() {
   loadPdfViewer().catch(() => {});
 }
 
-init().catch(error => {
+function loadFailed(error) {
   main.innerHTML = `<section class="panel pad"><h1>El estudio no se ha podido cargar</h1><p>${esc(error.message)}</p>
     <p><button class="button primary" id="reload">Volver a intentar</button></p></section>`;
   get("reload").onclick = () => location.reload();
-});
+}
+
+init().catch(loadFailed);

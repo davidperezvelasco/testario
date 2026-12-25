@@ -184,6 +184,18 @@ export async function storeExam(exam, starting = false) {
   return saved;
 }
 
+// Avisos de tiempo ya dados. No sube la revisión: así no choca con una
+// respuesta que se esté guardando a la vez.
+export function markExamWarnings(id, warned) {
+  return transaction("settings", "readwrite", tx => {
+    const settings = tx.objectStore("settings");
+    const check = settings.get("activeExam");
+    check.onsuccess = () => {
+      if (check.result?.id === id) settings.put({ ...check.result, warned }, "activeExam");
+    };
+  });
+}
+
 // Tras la primera respuesta guardada se pide, una sola vez por sesión, que el
 // navegador no desaloje el progreso. No se espera: estudiar no depende de ello.
 let persistAsked = false;
