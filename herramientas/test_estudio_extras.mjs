@@ -84,8 +84,9 @@ test("U7-I2 hoja (astra 3): filas completas, scroll solo de la rejilla y accione
   assert.match(mjs, /grid\.scrollTop \+= activeRect\.bottom - \(gridRect\.bottom - padBottom - outline\);/);
   assert.doesNotMatch(mjs, /active\.scrollIntoView|querySelector\('\[aria-current="true"\]'\)\?\.scrollIntoView/);
   // Se ajusta al abrir (ontoggle) y tras cada render (saltos de pregunta).
-  assert.match(mjs, /sheet\.ontoggle = \(\) => \{ s\.sheetOpen = sheet\.open; if \(sheet\.open\) requestAnimationFrame\(fitExamSheet\); \};/);
-  assert.match(mjs, /if \(sheet\?\.\open\) requestAnimationFrame\(fitExamSheet\);/);
+  assert.match(mjs, /sheet\.ontoggle = refresh;/);
+  assert.match(mjs, /previous\.refresh\(\);/);
+  assert.match(mjs, /function refresh\(\) \{\s*if \(!sheet\.open\) \{\s*grid\.replaceChildren\(\);[\s\S]*?requestAnimationFrame\(fitExamSheet\);/);
   assert.match(mjs, /window\.addEventListener\("resize", fitExamSheet\);/);
   // Las acciones van fuera de la rejilla: tras su </div> en examNavigation.
   const nav = mjs.slice(mjs.indexOf("function examNavigation"), mjs.indexOf("function examNavigation") + 1400);

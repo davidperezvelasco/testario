@@ -84,7 +84,8 @@ test("inicio y sesiones U4-C: siguiente paso de B, presupuesto y salida local", 
   assert.doesNotMatch(mjs, /variant-result/);
   // Hoja de respuestas plegada con el recuento en el resumen.
   assert.match(mjs, /class="exam-sheet" id="exam-sheet"/);
-  assert.match(mjs, /s\.sheetOpen = sheet\.open/);
+  assert.match(mjs, /placeholder\.replaceWith\(previous\.sheet\);/);
+  assert.match(mjs, /if \(!sheet\.open\) \{\s*grid\.replaceChildren\(\);/);
 });
 
 test("armazón U4: sesión sin marco global, una cabecera y heredados en oscuro", async () => {
@@ -150,7 +151,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v53/);
+  assert.match(sw, /opofuente-estudio-shell-v54/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];

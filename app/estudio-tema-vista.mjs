@@ -17,7 +17,7 @@ if (typeof document !== "undefined" && !document.querySelector('link[data-gt-css
 }
 
 export function createGuidedView({ main, render, directory, loadPack, packAvailable, esc, inline, reading,
-  questionPrompt, questionOptions, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf = () => null, getProgram = null, setProgram = null, practiceTopic = null, goView = null }) {
+  questionPrompt, questionOptions, answerVerdict, proposalNote, usableForStudy, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf = () => null, getProgram = null, setProgram = null, practiceTopic = null, goView = null }) {
   const formatScore = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 1 });
   const date = new Intl.DateTimeFormat("es-ES", { dateStyle: "medium", timeStyle: "short" });
   const icoCheck = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
@@ -620,10 +620,12 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
   // lleva ese rótulo en su letra; en el resultado se conserva, porque allí
   // no se pintan las opciones.
   function correction(q, answer, repetirEnLinea = true) {
+    const verdict = answerVerdict(q, answer?.choice);
     return `<section class="guided-correction correction panel pad" ${answer ? `data-correct="${answer.correct}"` : ""}>
       ${answer ? `<div class="row"><span class="node ${answer.correct ? "done" : "gt-node-bad"}" aria-hidden="true">${answer.correct ? icoCheck : icoCross}</span>
-        <h2>${answer.correct ? "Correcta" : "Incorrecta"}</h2></div>` : ""}
-      ${repetirEnLinea ? `<p class="space"><b>Respuesta correcta</b> ${inline(q.o[q.c])}</p>` : ""}
+        <h2>${verdict.text}</h2></div>` : ""}
+      <small>${verdict.proof}</small>
+      ${repetirEnLinea ? `<p class="space"><b>${verdict.caption}</b> ${inline(q.o[q.c])}</p>` : ""}
       ${q.vigencia === "historica" ? '<p class="answer-vigencia" role="note">Normativa o tecnología de su convocatoria; puede no estar vigente.</p>' :
         q.vigencia === "discrepancia" ? '<p class="answer-vigencia" role="note">La clave oficial es discutible; lee la explicación.</p>' : ""}
       <div class="space" style="font:1.16rem/1.58 var(--of-book)">${reading(q.x)}</div>
@@ -677,13 +679,14 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
     return `<section class="guided-examples" aria-label="Cómo preguntan"><h2>Cómo preguntan</h2>
       ${rows.map(item => {
         const q = bank.get(item.id);
+        const verdict = answerVerdict(q);
         const wrong = q.w?.findIndex((reason, i) => reason && i !== q.c) ?? -1;
         return `<details class="guided-example"><summary class="gt-tile tilelike"><strong class="grow">${questionPrompt(q.e)}</strong>${chev}</summary>
           <div class="guided-example-body">${source(q)}
           <p><b>Enfoque habitual</b> ${esc(item.pattern)}</p>
           ${context(q, route)}<ol type="A">${q.o.map(text => `<li>${inline(text)}</li>`).join("")}</ol>
           <details class="gt-revelar"><summary>Mostrar respuesta</summary><div class="gt-respuesta">
-          <p><b>Respuesta correcta</b> ${inline(q.o[q.c])}</p>
+          <p><b>${verdict.caption}</b> ${inline(q.o[q.c])}</p><small>${verdict.proof}</small>
           ${wrong >= 0 ? `<p><b>Error frecuente</b> ${inline(String(q.o[wrong]).trim().replace(/\.+$/, ""))}.</p><p>${inline(q.w[wrong])}</p>` : reading(q.x)}
           </div></details>
           </div></details>`;
@@ -776,6 +779,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
       if (!route) throw Error("Actualiza la descarga de este tema para abrir el recorrido.");
       topic = packageTopic ? { ...packageTopic, ...topic } : topic;
       const bank = guidedQuestions(route, rows);
+      for (const [id, q] of bank) if (!usableForStudy(q)) bank.delete(id);
       const sections = new Map(route.sections.map(s => [s.id, s]));
       const cards = route.cards.length ? route.cards : topic.review?.exercise && topic.review?.answer
         ? [{ pregunta: topic.review.exercise, respuesta: topic.review.answer }] : [];
@@ -1464,6 +1468,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
               <strong>${esc(scoreLabel)}</strong><span>${esc(scoreSub)}</span></div>
             <div class="grow" style="min-width:210px"><h2>${run.correct} de ${run.total} aciertos</h2>
               <p class="tight sub">${hint}</p>
+              ${proposalNote(run.items.map(item => bank.get(item.id)).filter(Boolean))}
               <p class="tight sub">${date.format(run.date)}</p>
             </div></div></section>
           ${fallosPrimero ? fallos : ""}

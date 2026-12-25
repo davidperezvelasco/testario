@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v53");
+  const shell = sw.store("opofuente-estudio-shell-v54");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -352,7 +352,7 @@ test("Repasar fallos y dudas: todas las tarjetas pendientes, sin bloque al azar 
     const calls = { review: [], notices: [], submitted: [] };
     const block = { value: chosen }, button = { dataset: { preset }, querySelector: () => null, setAttribute() {} };
     const filters = run(presets, {
-      document: { querySelectorAll: () => [button] }, cards, progress: { isDue: card => card.due },
+      document: { querySelectorAll: () => [button] }, cards, excludedReviews: new Set(), progress: { isDue: card => card.due },
       notify: message => calls.notices.push(message), startReview: (items, title) => calls.review.push([items, title]),
       queue: {}, size: {}, order: {}, presentation: {}, updateFilters() {}, topic: { value: "" }, block,
       eligeBloquePreset: () => "b3", setTimeout() {}, form: { requestSubmit: () => calls.submitted.push(block.value) },
@@ -380,7 +380,7 @@ test("Repasar fallos y dudas: todas las tarjetas pendientes, sin bloque al azar 
   const review = await pageBlock("// Preguntas de los supuestos guardados", "function reviewSetup");
   const asked = [];
   const session = await run(review, {
-    loadSession: (mode, load) => load(), directory: bankDirectory(), gradable: () => true, json: async () => [],
+    loadSession: (mode, load) => load(), directory: bankDirectory(), usableForStudy: () => true, json: async () => [],
     questions: async blocks => { asked.push(blocks); return blocks.map(b => ({ id: "q" + b.slice(1) })); },
   }, `return startReview([{ id: "q1", block: "b1" }, { id: "q4", block: "b4" }], "Repaso");`);
   assert.deepEqual(asked, [["b1", "b4"]]);
@@ -417,13 +417,13 @@ test("wifi sin salida: questions() usa las descargas, marca el resultado y avisa
 });
 
 test("Continuar: una pregunta que solo falta en las descargas no borra la tanda", async () => {
-  const block = await pageBlock("async function continuePractice", "const option = ");
+  const block = await pageBlock("const gradable =", "const button =") + await pageBlock("async function continuePractice", "const option = ");
   const resume = async (partial, ids = ["a", "x"]) => {
     const cleared = [], notices = [], resumed = [];
     const continuePractice = run(block, {
       prepareSession: async () => {}, startDownloadTest() {}, savedDownloads: new Map(),
       resumeSaved: (saved, rows, retired) => resumed.push([rows.map(q => q.id), retired]),
-      fullBank: () => true, questions: async () => Object.assign([{ id: "a" }], partial && { partial }),
+      fullBank: () => true, questions: async () => Object.assign([{ id: "a", c: 1 }, { id: "u", c: 0, keyState: "sin_verificar" }], partial && { partial }),
       clearSavedPractice: state => cleared.push(state), home() {}, notify: message => notices.push(message),
     }, "let launchVersion = 0, session;\nreturn continuePractice;");
     await continuePractice({ questionIds: ids, blocks: ["b1"], index: 0, answers: {} });
@@ -432,6 +432,7 @@ test("Continuar: una pregunta que solo falta en las descargas no borra la tanda"
   const kept = await resume(true);
   assert.deepEqual([kept.cleared, kept.resumed], [[], []]);
   assert.match(kept.notice, /Queda guardada/);
+  assert.deepEqual((await resume(true, ["u", "a"])).resumed, [[["a"], 1]]);
   const some = await resume(false);
   assert.deepEqual([some.cleared, some.resumed], [[], [[["a"], 1]]], "se quita solo la retirada");
   const none = await resume(false, ["x", "y"]);
@@ -451,7 +452,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v53");
+    const shell = sw.store("opofuente-estudio-shell-v54");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -491,7 +492,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
 });
 
 const byQuestion = (ids, values) => Object.fromEntries(Object.entries(values).map(([i, value]) => [ids[i], value]));
-const six = () => [1, 2, 3, 4, 5, 6].map(n => ({ id: `q${n}`, t: "t", e: `Enunciado ${n}` }));
+const six = () => [1, 2, 3, 4, 5, 6].map(n => ({ id: `q${n}`, c: 0, t: "t", e: `Enunciado ${n}` }));
 
 // Botón «Pregunta similar» con la pregunta 1 en pantalla.
 async function similar(candidate, answers) {
@@ -531,7 +532,7 @@ test("Pregunta similar: al insertar o mover, cada respuesta sigue en su pregunta
 
 // resumeSaved() y startDownloadTest() viven en la página.
 async function resumePage(material) {
-  const block = await pageBlock("// Continúa una tanda guardada", "async function openDownload");
+  const block = await pageBlock("const gradable =", "const button =") + await pageBlock("// Continúa una tanda guardada", "async function openDownload");
   const { realign } = await import("../app/estudio-recorrido.mjs");
   const out = { notices: [], cleared: [] };
   const api = run(block, {
@@ -556,7 +557,7 @@ test("Continuar: se quitan las retiradas y respuestas y posición siguen a su pr
       assert.equal(now.length, 5);
       assert.equal(now[session.index], current, `${gone}, descarga ${download}`);
       assert.deepEqual(byQuestion(now, session.answers), gone === "q4" ? { q1: 1 } : { q1: 1, q4: 2 });
-      assert.deepEqual(page.notices, ["Se ha retirado 1 pregunta; continúas con 5."]);
+      assert.deepEqual(page.notices, ["Se ha retirado 1 pregunta por cambios en el banco o en la verificación de la clave. Continúas con 5."]);
       assert.equal(page.cleared.length, 0);
     }
   }
@@ -655,13 +656,14 @@ test("catálogos y textos del PDF llegan a la página mientras se guardan", asyn
 });
 
 async function reviewRun(items, { banks = { b1: [], b4: [] }, cases = [], saved = [], online = true } = {}) {
-  const review = await pageBlock("// Preguntas de los supuestos guardados", "function reviewSetup");
+  const review = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("// Preguntas de los supuestos guardados", "function reviewSetup");
   const asked = [];
   let loaded;
   run(review, {
     directory: { blocks: Object.keys(banks).map(id => ({ id })), caseFile: "casos.json" },
     savedDownloads: new Map(saved.map(pack => [pack.id, pack])),
-    number: new Intl.NumberFormat("es-ES"), gradable: p => Number.isInteger(p.c), fullBank: () => online,
+    number: new Intl.NumberFormat("es-ES"), fullBank: () => online,
     loadSession: (mode, load) => { loaded = load(); },
     questions: async blocks => {
       const wanted = blocks ?? Object.keys(banks);
@@ -684,6 +686,21 @@ async function reviewRun(items, { banks = { b1: [], b4: [] }, cases = [], saved 
 
 const q = id => ({ id, c: 0 });
 const tarjeta = (id, block, due = 0) => ({ id, block, doubt: false, card: { due } });
+
+test("Repaso: una clave sin verificar no entra ni vuelve como pendiente desde otro origen", async () => {
+  const unknown = { ...q("u"), keyState: "sin_verificar" };
+  const rows = Array.from({ length: 50 }, (_, i) => q(`v${i}`));
+  const items = [unknown, ...rows].map(p => tarjeta(p.id, "b1"));
+  const cases = [{ questions: [q("u")] }];
+  const saved = [{ kind: "caso", file: "x", data: { case: { questions: [unknown] } } }];
+  for (const options of [{ banks: { b1: [unknown, ...rows] }, cases },
+    { banks: { b1: rows }, online: false, cases: TypeError("sin red"), saved }]) {
+    const data = await reviewRun(items, options);
+    assert.deepEqual(data.ids, rows.map(q => q.id));
+    assert.equal(data.pending, undefined);
+    assert.match(data.notice, /1 pregunta apartada.*historial/);
+  }
+});
 
 test("Repaso: las preguntas que solo están en supuestos se cargan de caseFile", async () => {
   const banks = { b1: [q("t1")], b4: [] }, cases = [{ questions: [q("s-c1"), q("s-casos")] }];
@@ -908,9 +925,10 @@ test("cronómetro agotado: pregunta antes de seguir sin tiempo o reiniciarlo", a
 });
 
 test("Continuar un supuesto desde Inicio: el reloj no llega vencido a la sesión", async () => {
-  const block = await pageBlock("// Continúa una tanda guardada", "async function openDownload");
+  const block = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("// Continúa una tanda guardada", "async function openDownload");
   let session;
-  const rows = [{ id: "a" }];
+  const rows = [{ id: "a", c: 0 }];
   await run(block, {
     prepareSession: async () => {}, realign: () => ({}), renderSession() {}, startClock() {}, notify() {}, clearSavedPractice() {},
     json: async () => ({ rows }), packSourceRows: data => data.rows, packPractice() {}, caseMinutes: () => 10,
@@ -1021,7 +1039,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v53");
+  const shell = sw.store("opofuente-estudio-shell-v54");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1074,9 +1092,9 @@ test("bloque descargado: completo, corto y falladas solo con preguntas aptas; la
   assert.deepEqual(ids(page.loaded[0]), ["a", "b", "vieja"]);
   assert.deepEqual(ids(page.loaded[1]), ["a", "b", "vieja"]);
   assert.deepEqual(ids(page.loaded[2]), ["vieja", "a", "b"]);
-  // Temas y supuestos no cambian.
+  // Los temas también excluyen las claves no aptas, pero admiten las de fuera de programa.
   await page.startDownloadTest({ id: "tema-x", kind: "tema", file: "x" }, false, null);
-  assert.deepEqual(ids(page.loaded[3]), blockRows().map(q => q.id));
+  assert.deepEqual(ids(page.loaded[3]), ["vieja", "fuera", "a", "b"]);
 });
 
 test("bloque descargado: al continuar se retiran las no aptas y las respuestas siguen a su pregunta", async () => {
@@ -1088,7 +1106,7 @@ test("bloque descargado: al continuar se retiran las no aptas y las respuestas s
   assert.deepEqual(session.questions.map(q => q.id), ["vieja", "a", "b"]);
   assert.deepEqual(byQuestion(session.questions.map(q => q.id), session.answers), { vieja: 1, a: 2 });
   assert.equal(session.questions[session.index].id, "a");
-  assert.deepEqual(page.notices, ["Se han retirado 3 preguntas; continúas con 3."]);
+  assert.deepEqual(page.notices, ["Se han retirado 3 preguntas por cambios en el banco o en la verificación de la clave. Continúas con 3."]);
 });
 
 // «Ver corrección» de un simulacro guardado.
@@ -1141,7 +1159,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v53");
+  const shell = sw.store("opofuente-estudio-shell-v54");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1440,7 +1458,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v53");
+  const shell = sw.store("opofuente-estudio-shell-v54");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -1473,11 +1491,11 @@ test("Continuar espera al PDF, al glosario y a la procedencia aunque falle otro 
     await pageBlock("const acceptsProposals", "const civilDate") +
     await pageBlock("function answerProof", "function answerBody");
   const directory = { examsFile: "e", pdfTopicsFile: "p", glossaryFile: "g", downloadsFile: "d" };
-  const q = { exam: "x", keyState: "cotejada_fuente" };
+  const q = { id: "a", c: 0, exam: "x", keyState: "cotejada_fuente" };
   let release, shown;
   const gate = new Promise(resolve => { release = resolve; });
   const api = run(block, {
-    directory, q, glossaryLookup: terms => terms, fullBank: () => true,
+    directory, q, glossaryLookup: terms => terms, fullBank: () => true, questions: async () => [q], usableForStudy: () => true,
     json: async file => {
       if (file === "d") throw Error("sin red");
       await gate;
@@ -1904,7 +1922,7 @@ test("Repaso: el resultado ofrece seguir con las pendientes", async () => {
         summary: { correct: answers[0] === 0 ? 1 : 0, wrong: answers[0] === 1 ? 1 : 0, blank: 0 } },
       cards: new Map([["b", { id: "b" }], ["c", { id: "c" }]]), gradable: () => true, setSesion() {},
       resultGroups: () => [], heading: () => "", esc: text => text, archivedNotes: () => "", metrics: () => "",
-      resultSheet: () => "", score: new Intl.NumberFormat("es-ES"), number: new Intl.NumberFormat("es-ES"),
+      resultSheet: () => "", proposalNote: () => "", score: new Intl.NumberFormat("es-ES"), number: new Intl.NumberFormat("es-ES"),
       button: (label, id, kind = "") => `[${id}|${label}|${kind}]`, setMain: (view, content) => { html = content; },
       get: id => html.includes(`[${id}|`) ? buttons.get(id) ?? buttons.set(id, {}).get(id) : null,
       main: { querySelectorAll: () => [] }, startReview: (items, title) => started.push([items.map(c => c.id), title]),

@@ -176,14 +176,14 @@ test("corrección: acierto, fallo y blanco se dicen con texto, también en el t�
     questionSource: nothing, collectionQuestionLinks: nothing, external: nothing, glossaryDetails: nothing,
   };
   const { correctedQuestion, answerBody } = run(`${verdicts}\n${body}`, scope, "return { correctedQuestion, answerBody };");
-  const q = { e: "¿Cuál?", o: ["uno", "dos"], c: 0 };
+  const q = { e: "¿Cuál?", o: ["uno", "dos"], c: 0, keyUrl: "https://example.org/clave" };
   const proposed = { ...q, keyState: "propuesta" };
   const shown = html => /<p class="answer-verdict">(.*?)<\/p>/.exec(html)?.[1].replace(/<[^>]+>/g, "").trim();
   const focused = html => /<h2 id="feedback-title" tabindex="-1">(.*?)<\/h2>/.exec(html)[1].replace(/<[^>]+>/g, "");
   for (const [question, choice, visible, text] of [
     [q, 0, "✓ Correcta", "Correcta"], [q, 1, "✗ Incorrecta", "Incorrecta"], [q, undefined, "En blanco", "En blanco"],
     [proposed, 0, "✓ Coincide con la respuesta propuesta", "Coincide con la respuesta propuesta"],
-    [proposed, 1, "✗ No coincide", "No coincide"], [proposed, undefined, "En blanco", "En blanco"],
+    [proposed, 1, "✗ No coincide con la respuesta propuesta", "No coincide con la respuesta propuesta"], [proposed, undefined, "En blanco", "En blanco"],
   ]) {
     const corrected = correctedQuestion(question, choice);
     assert.equal(shown(corrected), visible);
@@ -246,4 +246,57 @@ test("simulacro: cambiar de programa aplica su formato de examen", async () => {
   elements.block.value = "b1";
   elements.block.onchange?.();
   assert.equal(elements.minutes.value, 33, "cambiar de bloque conserva los ajustes");
+});
+
+test("hojas: cerradas sin casillas, páginas de 100 y saltos por posición original", async () => {
+  const block = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("function examNavigation", "// Se reutiliza la rejilla") +
+    await pageBlock("function resultSheet", "function showResult");
+  const { studyNavigation, examNavigation, resultSheet, sheetPage } = run(block, { button: () => "" },
+    "return { studyNavigation, examNavigation, resultSheet, sheetPage };");
+  const s = { questions: Array.from({ length: 20135 }, (_, i) => ({ id: i, c: 1 })), answers: { 0: 1, 20011: 0 } };
+  for (const html of [studyNavigation(s, 2), resultSheet(s), examNavigation(s, 2)]) {
+    assert.doesNotMatch(html, /data-(?:result-)?index=/);
+    assert.match(html, /20133 en blanco/);
+  }
+  assert.deepEqual(sheetPage(s, "bad", undefined, 0).indices, [20011]);
+  assert.deepEqual(sheetPage(s, "blank", undefined, 101).indices, Array.from({ length: 100 }, (_, i) => i + 101));
+  const last = sheetPage(s, "all", undefined, 20134);
+  assert.deepEqual([last.page, last.pages, last.indices.length, last.indices.at(-1)], [201, 202, 35, 20134]);
+  assert.equal(sheetPage(s, "all", 0, 20134).indices.length, 100);
+  s.answers[20011] = 1;
+  assert.deepEqual(sheetPage(s, "bad", 1, 20011).indices, []);
+});
+
+test("Temas y Tests comparten el veredicto, las opciones, los ejemplos y la procedencia", async () => {
+  const code = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("function questionOptions", "function whyNot") +
+    await pageBlock("// El resultado se dice con palabras", "function correctedQuestion") +
+    await pageBlock("function answerProof", "function answerBody");
+  const view = await read("app/estudio-tema-vista.mjs");
+  const correction = view.slice(view.indexOf("  function correction("), view.indexOf("  function distractores("));
+  const examples = view.slice(view.indexOf("  function examples("), view.indexOf("  async function catalog("));
+  const identity = text => text, empty = () => "";
+  const ui = run(code + correction + examples, { letter: identity, inline: identity, esc: identity, reading: identity,
+    readingInline: identity, questionPrompt: identity, source: empty, context: empty, icoCheck: "", icoCross: "", chev: "" },
+    "return { questionOptions, correction, examples, answerVerdict };");
+  const q = { id: "p", c: 0, o: ["uno", "dos"], keyState: "propuesta" };
+  for (const choice of [0, 1]) {
+    const answer = { correct: choice === 0, choice };
+    const options = ui.questionOptions(q, choice, true);
+    assert.match(options, /Respuesta propuesta/);
+    assert.doesNotMatch(ui.questionOptions(q, choice, false), /propuesta/);
+    for (const repeat of [true, false]) {
+      const shown = ui.correction(q, answer, repeat);
+      assert.match(shown, choice ? /No coincide con la respuesta propuesta/ : /Coincide con la respuesta propuesta/);
+      assert.doesNotMatch(options + shown, /correcta/i);
+    }
+  }
+  assert.match(ui.examples([q], new Map([[q.id, q]]), {}), /Respuesta propuesta/);
+  assert.equal(ui.answerVerdict({ ...q, keyState: "sin_verificar" }, 0), null);
+  for (const [keyState, proof] of [["provisional", "Plantilla provisional"], ["definitiva", "Plantilla oficial"]]) {
+    const verified = { ...q, keyState };
+    assert.equal(ui.answerVerdict(verified, 0).proof, proof);
+    assert.ok(ui.correction(verified, { choice: 1, correct: false }).includes(proof));
+  }
 });

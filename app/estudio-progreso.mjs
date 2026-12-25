@@ -113,7 +113,7 @@ export function startGuidedAttempt(id, key, attempt, replace = false) {
 }
 
 export function storeGuidedAnswer(id, key, attempt, index, q, choice) {
-  if (attempt.items[index]?.id !== q.id || !Number.isInteger(choice) || choice < 0 || choice >= q.o.length) {
+  if (q.keyState === "sin_verificar" || attempt.items[index]?.id !== q.id || !Number.isInteger(choice) || choice < 0 || choice >= q.o.length) {
     throw Error("No se pudo registrar esa respuesta.");
   }
   return keepAfter(editGuided(id, ["cards"], (row, tx) => {
@@ -249,6 +249,7 @@ function edit(p, change, studied = false) {
 }
 
 export function answer(p, correct, rating = correct ? Rating.Good : Rating.Again, clearDoubt = false, assisted = false) {
+  if (p.keyState === "sin_verificar") throw Error("Clave sin verificar.");
   return keepAfter(edit(p, card => recordAnswer(card, correct, rating, new Date(), clearDoubt, assisted), true));
 }
 
@@ -271,6 +272,7 @@ function saveReviews(rows) {
 }
 
 export function holdReviewAnswer(p, correct) {
+  if (p.keyState === "sin_verificar") return;
   saveReviews({ ...heldReviews(), [p.id]: { block: p.b, correct, date: Date.now() } });
 }
 
@@ -303,12 +305,17 @@ function applyHeldReview(id, { block, correct, date }) {
   });
 }
 
-export async function recoverReviewAnswers() {
-  for (const [id, row] of Object.entries(heldReviews())) {
+export async function recoverReviewAnswers(check) {
+  const rows = Object.entries(heldReviews());
+  if (!rows.length) return;
+  const eligible = check ? await check(rows.map(([id, row]) => ({ id, block: row?.block }))) : () => true;
+  for (const [id, row] of rows) {
     const valid = id && typeof row?.block === "string" && typeof row.correct === "boolean" &&
       row.date > 0 && row.date < Date.now() + 86_400_000;
     try {
-      if (valid) await applyHeldReview(id, row);
+      const allowed = valid && eligible(id);
+      if (allowed === undefined) continue; // Sin cobertura, se reintenta al arrancar.
+      if (allowed) await applyHeldReview(id, row);
       dropReviewAnswer(id);
     } catch { /* Se reintenta en el próximo arranque. */ }
   }
@@ -349,7 +356,7 @@ export async function finishExam(exam, summary) {
       const now = new Date(summary.date);
       exam.questions.forEach((p, index) => {
         const choice = exam.answers[index];
-        if (!Number.isInteger(choice)) return;
+        if (!Number.isInteger(choice) || p.keyState === "sin_verificar") return;
         const read = cards.get(p.id);
         read.onsuccess = () => {
           try {

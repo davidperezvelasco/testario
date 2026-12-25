@@ -499,6 +499,16 @@ test("repaso sin valorar: se aplica una vez, con su fecha, y aguanta datos rotos
   assert.deepEqual(await progress.allStudyDays(), ["2026-03-10"]);
   assert.equal(data.size, 0);
 
+  hold("retirada", true);
+  hold("sin-red", false);
+  await progress.recoverReviewAnswers(async () => id => id === "retirada" ? false : undefined);
+  assert.equal(await card("retirada"), undefined);
+  assert.equal(await card("sin-red"), undefined);
+  assert.deepEqual(Object.keys(JSON.parse([...data.values()][0])), ["sin-red"]);
+  await progress.recoverReviewAnswers(async () => () => true);
+  assert.equal((await card("sin-red")).attempts, 1);
+  assert.equal(await card("retirada"), undefined);
+
   // Ya valorada (o estudiada después): el pendiente se descarta.
   hold("valorada", true);
   const held = [...data];

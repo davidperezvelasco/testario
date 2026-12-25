@@ -101,8 +101,8 @@ const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[c]);
 const letter = i => "ABCD"[i] ?? "";
-const gradable = p => Number.isInteger(p.c);
-const usableForStudy = p => gradable(p) && p.keyState !== "sin_verificar";
+const gradable = p => Number.isInteger(p.c) && p.keyState !== "sin_verificar";
+const usableForStudy = gradable;
 const inStudyBank = p => usableForStudy(p) && !p.outsideProgram;
 const button = (label, id, extra = "") => `<button type="button" class="button ${extra}" id="${id}">${label}</button>`;
 const heading = (title, copy = "") =>
@@ -160,6 +160,7 @@ async function refreshIndex() {
     // Sin catálogo nuevo se conserva el par anterior y el próximo 404 repite.
     else delete next.downloadsFile;
   }
+  if (next.built && next.built !== directory.built) excludedReviews.clear();
   Object.assign(directory, next);
 }
 // El nombre que el índice o el catálogo de descargas dan hoy a un fichero
@@ -565,7 +566,7 @@ function savePractice(state) {
       // Se guarda lo que queda, no la hora límite: fuera de la sesión no corre.
       remaining: state.timed ? state.pausedRemaining ?? Math.max(0, state.deadline - Date.now()) : undefined,
       blocks: [...new Set(questions.map(q => q.b).filter(Boolean))],
-      ratings: {}, savedAt: Date.now(), packShort: Boolean(state.packShort), caseReturn: state.caseReturn };
+      ratings: {}, savedAt: Date.now(), packShort: Boolean(state.packShort), sheetFilter: state.sheetFilter, caseReturn: state.caseReturn };
     if (state.caseId) {
       localStorage.setItem(casePracticeKey(state.caseId), JSON.stringify({ ...saved, caseId: state.caseId, questionIds: questions.map(q => q.id) }));
       return;
@@ -605,7 +606,7 @@ function clearSavedPractice(state) {
 async function home() {
   setSesion(null);
   getProgram();
-  const due = [...cards.values()].filter(card => progress.isDue(card)).length;
+  const due = [...cards.values()].filter(card => !excludedReviews.has(card.id) && progress.isDue(card)).length;
   const resumePack = [...savedDownloads.values()].flatMap(item => [packPractice(item), packPractice(item, true)]).filter(Boolean)
     .sort((a, b) => b.savedAt - a.savedAt)[0];
   const standard = savedPractice();
@@ -732,19 +733,20 @@ async function continuePractice(saved) {
       complete &&= !rows.partial;
       return new Map(rows.map(q => [q.id, q]));
     };
-    let byId = saved.questionIds && await load(saved.blocks?.length ? saved.blocks : undefined);
+    const ids = saved.questionIds ?? saved.questions.map(q => q.id);
+    let byId = await load(saved.blocks?.length ? saved.blocks : undefined);
     // Una pregunta que ya no está en sus bloques guardados puede haberse
     // movido: antes de darla por retirada se mira en todo el banco.
-    if (byId && complete && saved.questionIds.some(id => !byId.has(id))) byId = await load();
+    if (complete && ids.some(id => !byId.has(id))) byId = await load();
     complete &&= fullBank();
     if (stamp !== launchVersion) return;
-    const rows = byId ? saved.questionIds.map(id => byId.get(id)) : saved.questions;
-    const kept = rows.filter(Boolean);
-    if (kept.length < rows.length && !complete) return notify("Sin conexión faltan preguntas de esta tanda. Queda guardada: continúa cuando vuelvas a tener red.");
+    const rows = ids.map(id => byId.get(id));
+    const kept = rows.filter(q => q && usableForStudy(q));
+    if (rows.some(q => !q) && !complete) return notify("Sin conexión faltan preguntas de esta tanda. Queda guardada: continúa cuando vuelvas a tener red.");
     if (!kept.length) {
       clearSavedPractice(saved);
       home();
-      return notify("El banco se ha actualizado. Empieza otra tanda para continuar desde tu progreso.");
+      return notify("El banco se ha actualizado. No quedan preguntas con clave verificada en esta tanda. Tu historial se conserva.");
     }
     resumeSaved(saved, kept, rows.length - kept.length);
   } catch (error) { if (stamp === launchVersion) notify(error.message); }
@@ -1172,7 +1174,7 @@ function studySetup() {
       const preset = btn.dataset.preset;
       if (preset === "due") {
         // Mismo recorrido que en Repaso: carga los bloques de las tarjetas.
-        const due = [...cards.values()].filter(card => progress.isDue(card));
+        const due = [...cards.values()].filter(card => !excludedReviews.has(card.id) && progress.isDue(card));
         return due.length ? startReview(due, "Repaso programado") :
           notify("No tienes repaso pendiente. Cuando falles o marques una duda, aparecerá aquí.");
       }
@@ -1447,57 +1449,77 @@ async function downloadedCaseQuestions() {
   return caseQuestions(packs.map(pack => pack?.case));
 }
 
+// Solo se apartan claves conocidas de esta edición. Una descarga incompleta
+// no debe ocultar fichas, ni una edición nueva heredar estas exclusiones.
+const excludedReviews = new Set();
+const exclusionKey = "opofuente-repaso-apartadas-v1";
+const exclusionNotice = count => `${count === 1 ? "1 pregunta apartada" : `${number.format(count)} preguntas apartadas`} por falta de clave verificada. Se conserva el historial.`;
+
+async function reviewSources(items) {
+  const references = new Map();
+  let partial = false;
+  const missing = () => items.filter(c => !references.has(c.id)).length;
+  // Cada origen solo se pide si aún faltan preguntas; si falla, se repasa el resto.
+  const add = async load => {
+    if (!missing()) return;
+    try {
+      const rows = await load();
+      partial ||= Boolean(rows.partial);
+      for (const p of rows) references.set(p.id, p);
+    } catch { partial = true; }
+  };
+  const blocks = [...new Set(items.map(c => c.block))].filter(id => directory.blocks.some(b => b.id === id));
+  if (blocks.length) await add(() => questions(blocks));
+  // Los supuestos se piden siempre: traen preguntas que no están en el banco y
+  // el enunciado de otras que el banco guarda sin él.
+  const fromCases = new Map((await json(directory.caseFile).then(caseQuestions, () => {
+    partial ||= missing() > 0;
+    return downloadedCaseQuestions();
+  })).map(p => [p.id, p]));
+  for (const [id, p] of fromCases) if (!references.has(id)) references.set(id, p);
+  // Último recurso: el banco completo (preguntas movidas o tarjetas sin bloque).
+  await add(() => questions());
+  const lost = missing();
+  partial ||= lost > 0 && !fullBank();
+  const excluded = items.filter(c => references.has(c.id) && !usableForStudy(references.get(c.id)));
+  if (excluded.length) {
+    for (const c of excluded) excludedReviews.add(c.id);
+    try {
+      localStorage.setItem(exclusionKey, JSON.stringify({ built: directory.built, ids: [...excludedReviews] }));
+    } catch { /* En memoria mientras dure la sesión. */ }
+  }
+  return { references, fromCases, partial, lost, excluded };
+}
+
 function startReview(items, title) {
   return loadSession("review", async () => {
-    const references = new Map();
-    let partial = false;
-    const missing = () => items.filter(c => !references.has(c.id)).length;
-    // Cada origen solo se pide si aún faltan preguntas; si falla, se repasa el resto.
-    const add = async load => {
-      if (!missing()) return;
-      try {
-        const rows = await load();
-        partial ||= Boolean(rows.partial);
-        for (const p of rows) if (gradable(p)) references.set(p.id, p);
-      } catch { partial = true; }
-    };
-    const blocks = [...new Set(items.map(c => c.block))].filter(id => directory.blocks.some(b => b.id === id));
-    if (blocks.length) await add(() => questions(blocks));
-    // Los supuestos se piden siempre: traen preguntas que no están en el banco y
-    // el enunciado de otras que el banco guarda sin él.
-    const fromCases = new Map((await json(directory.caseFile).then(caseQuestions, () => {
-      partial ||= missing() > 0;
-      return downloadedCaseQuestions();
-    })).filter(gradable).map(p => [p.id, p]));
-    for (const [id, p] of fromCases) if (!references.has(id)) references.set(id, p);
-    // Último recurso: el banco completo (preguntas movidas o tarjetas sin bloque).
-    await add(() => questions());
-    const lost = missing();
-    partial ||= lost > 0 && !fullBank();
+    const { references, fromCases, lost, excluded, partial } = await reviewSources(items);
     const notice = lost ? `${lost === 1 ? "No se ha podido cargar 1 pregunta" : `No se han podido cargar ${number.format(lost)} preguntas`}${
       partial ? ": comprueba la conexión." : ` porque ya no ${lost === 1 ? "está" : "están"} en esta edición.`}` : "";
     const found = items.sort((a, b) => Number(b.doubt) - Number(a.doubt) ||
       Number(a.card?.due ?? 0) - Number(b.card?.due ?? 0))
-      .map(c => references.get(c.id)).filter(Boolean);
+      .map(c => references.get(c.id)).filter(q => q && usableForStudy(q));
     const rows = found.slice(0, 50)
       .map(p => p.context || !fromCases.get(p.id)?.context ? p : { ...p, context: fromCases.get(p.id).context });
     // Lo que no cabe en la tanda se ofrece al terminarla, sin repetir lo ya preguntado.
     const rest = found.slice(50).map(p => p.id);
     const limit = rest.length ? `Tanda de ${rows.length} de ${number.format(found.length)}: podrás seguir con el resto al terminar.` : "";
-    return { title, partial, rows, notice: [limit, notice].filter(Boolean).join(" "),
+    return { title, partial, rows, notice: [excluded.length && exclusionNotice(excluded.length), limit, notice].filter(Boolean).join(" "),
       pending: rest.length ? rest : undefined };
   });
 }
 
 function reviewSetup() {
-  const all = [...cards.values()];
+  const all = [...cards.values()].filter(card => !excludedReviews.has(card.id));
+  const excluded = cards.size - all.length;
   const due = all.filter(c => progress.isDue(c));
   const wrong = all.filter(progress.needsRetry);
   const errata = all.filter(c => c.errata);
   const nada = !due.length && !wrong.length && !errata.length;
   setMain("review", heading("Repaso") + `
     <section class="panel pad pr-review">
-      ${!all.length ? `<p>Aquí aparecerán las preguntas que falles, marques como duda o te toque repasar por repetición espaciada.</p>
+      ${excluded ? `<p role="note">${exclusionNotice(excluded)}</p>` : ""}
+      ${!cards.size ? `<p>Aquí aparecerán las preguntas que falles, marques como duda o te toque repasar por repetición espaciada.</p>
       <p class="sub">Empieza por un tema o un test y el repaso se llenará con tus propios fallos.</p>
       <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-cards-empty">Tarjetas rápidas</button><button type="button" class="button" id="review-topics">Ir a Temas</button></div>` :
       nada ? `<p>Todo al día: no tienes nada pendiente de repasar.</p>
@@ -1713,8 +1735,9 @@ async function prepareCase(id, pack = undefined) {
   try {
     const [data, draft] = await Promise.all([fuentePack ? json(fuentePack.file) : json(directory.caseFile), progress.caseDraft(id)]);
     if (version !== launchVersion || activeView !== "cases") return;
-    const found = fuentePack ? data.case : data.find(c => c.id === id);
-    if (!found) throw Error("El caso no está disponible en esta edición.");
+    const original = fuentePack ? data.case : data.find(c => c.id === id);
+    const found = original && { ...original, questions: original.questions.filter(usableForStudy) };
+    if (!found?.questions.length) throw Error("El caso no está disponible en esta edición.");
     const guide = found.guide;
     const caseReturn = pack ? "downloads" : "cases";
     const previous = savedCase(found.id) || (found.previousCaseId && savedCase(found.previousCaseId));
@@ -2591,7 +2614,7 @@ function priorityView() {
       return [...items, ...extra];
     }).then(items => {
       if (!list.isConnected) return;
-      personal.counts = topicProgress(topics, items, cards, progress.isDue);
+      personal.counts = topicProgress(topics, items.filter(usableForStudy), cards, progress.isDue);
       personal.ready = true;
       if (sort.value === "mine") render();
     }).catch(error => { personal.cargando = false; if (list.isConnected) notify(error.message); });
@@ -3002,7 +3025,7 @@ function loadGuided() {
   },
   packAvailable: topic => Boolean(guidedPack(topic) &&
     (studyOnline() || nativeLibrary.complete || savedDownloads.has(`tema-${topic.id}`))),
-  esc, inline: readingInline, reading: readingText, questionPrompt, questionOptions, whyNot, questionCode,
+  esc, inline: readingInline, reading: readingText, questionPrompt, questionOptions, answerVerdict, proposalNote, usableForStudy, whyNot, questionCode,
   questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf,
   getProgram, setProgram, practiceTopic: topic => startTopicPractice(topic, false, 10), goView: go,
 });
@@ -3198,11 +3221,12 @@ function startClock() {
 }
 
 function questionOptions(q, chosen, reveal) {
+  const verdict = reveal && answerVerdict(q, chosen);
   return q.o.map((text, i) => {
     const selected = i === chosen;
-    const correct = reveal && gradable(q) && i === q.c;
-    const wrong = reveal && gradable(q) && selected && !correct;
-    const status = correct ? "Respuesta correcta" : wrong ? "Tu respuesta" : selected && reveal ? "Tu elección" : "";
+    const correct = verdict && i === q.c;
+    const wrong = verdict && selected && !correct;
+    const status = correct ? verdict.caption : wrong ? "Tu respuesta" : selected && reveal ? "Tu elección" : "";
     return `<button type="button" class="option ${correct ? "correct" : wrong ? "wrong" : selected ? "selected" : ""}"
       data-choice="${i}" aria-pressed="${selected}" ${reveal ? "disabled" : ""}>
       <span class="letter">${letter(i)}</span><span>${readingInline(text)}${status ? `<small class="option-status">${status}</small>` : ""}</span></button>`;
@@ -3219,21 +3243,31 @@ function whyNot(q, chosen) {
 
 // El resultado se dice con palabras, sin depender del color. Sin clave no hay
 // veredicto; con clave propuesta no se afirma que la respuesta sea correcta.
+const proposedKey = q => (q.keyState ?? q.keyStatus ?? q.proof) === "propuesta";
+function proposalNote(rows) {
+  return rows.some(proposedKey)
+    ? '<p class="muted" role="note">En las preguntas con respuesta propuesta, se cuenta como acierto coincidir con la propuesta.</p>' : "";
+}
+
 function answerVerdict(q, chosen) {
   if (!gradable(q)) return null;
-  if (!Number.isInteger(chosen)) return { mark: "", text: "En blanco" };
+  const proposed = proposedKey(q);
+  const caption = proposed ? "Respuesta propuesta" : "Respuesta correcta";
+  const proof = proposed ? "Respuesta orientativa" : answerProof(q);
+  const blank = !Number.isInteger(chosen);
   const hit = chosen === q.c;
-  const text = q.keyState === "propuesta" ? (hit ? "Coincide con la respuesta propuesta" : "No coincide")
+  const text = blank ? "En blanco" : proposed
+    ? (hit ? "Coincide con la respuesta propuesta" : "No coincide con la respuesta propuesta")
     : hit ? "Correcta" : "Incorrecta";
-  return { mark: hit ? "✓" : "✗", text };
+  return { mark: blank ? "" : hit ? "✓" : "✗", text, caption, proof };
 }
 
 function correctedQuestion(q, chosen) {
   const verdict = answerVerdict(q, chosen);
-  const rule = gradable(q) ? q.c : chosen;
-  const caption = q.keyState === "propuesta" ? "Respuesta propuesta" : gradable(q) ? "Respuesta correcta" : "Tu respuesta";
+  const rule = verdict ? q.c : chosen;
+  const caption = verdict?.caption ?? "Tu respuesta";
   const missed = Number.isInteger(chosen) && chosen !== rule;
-  const state = missed ? "incorrect" : chosen === rule ? "accepted" : "";
+  const state = !verdict ? "" : missed ? "incorrect" : chosen === rule ? "accepted" : "";
   const long = q.e.trim().length > 315 || q.e.split("\n").length > 5;
   const preview = long ? shortContext(q.e, 315) : q.e;
   return `<h1 class="question-title">${questionPrompt(preview)}</h1>
@@ -3295,7 +3329,7 @@ const officialKey = q => q.proof === "oficial" && answerProof(q) !== "Respuesta 
 
 function answerBody(q, choice, compact = false, context) {
   if (!gradable(q)) return '<section><h2>Plantilla pendiente</h2></section>';
-  const proof = answerProof(q);
+  const verdict = answerVerdict(q, choice);
   const { main: explanation, rest } = explanationBlocks(q.x, compact);
   const topic = questionPdfTopic(q);
   const section = sectionForQuestion(q, topic);
@@ -3306,9 +3340,9 @@ function answerBody(q, choice, compact = false, context) {
   const [term, , meaning] = definitions(q.o[q.c], topicId).find(([term, name, meaning]) =>
     /^[A-Z][A-Z0-9-]{1,10}$/.test(term) && !searchKey(reason || "").includes(searchKey(name)) && meaning.length <= 205) ?? [];
   const motivoElegido = gradable(q) && Number.isInteger(choice) && choice !== q.c && q.w?.[choice]
-    ? `<div class="answer-chosen-reason"><p><strong>Por qué ${letter(choice)} no es correcta:</strong> ${readingInline(q.w[choice])}</p></div>` : "";
+    ? `<div class="answer-chosen-reason"><p><strong>Por qué se descarta ${letter(choice)}:</strong> ${readingInline(q.w[choice])}</p></div>` : "";
   // El título recibe el foco al responder: lleva el veredicto en su nombre.
-  return `<section><h2 id="feedback-title" tabindex="-1"><span class="sr-only">${answerVerdict(q, choice).text}. </span>Explicación</h2>
+  return `<section><h2 id="feedback-title" tabindex="-1"><span class="sr-only">${verdict.text}. </span>Explicación</h2>
     ${avisoVigencia(q)}
     ${reason ? `<div class="answer-reading answer-key-idea">${readingText(reason)}</div>` :
       `<p>${q.collectionAuthor ? (directory.pdfBase ? "Consulta Temario PDF para repasar este concepto." : "Consulta el apartado del tema en Temas para repasar este concepto.") : "Explicación pendiente."}</p>`}
@@ -3327,11 +3361,11 @@ function answerBody(q, choice, compact = false, context) {
       ${section?.lesson ? `<div class="answer-reading">${readingText(section.lesson)}</div>` : ""}` : ""}
     ${glossaryDetails(glossary, "answer-more")}
       <h3>Fuentes</h3>
-      <p class="muted">${esc(proof)}</p>
+      <p class="muted">${esc(verdict.proof)}</p>
       ${questionSource(q)}
       ${collectionQuestionLinks(q)}
       ${external(section?.reference?.url, section?.reference?.label || "Referencia")}
-      ${q.keyUrl !== section?.reference?.url ? external(q.keyUrl, proof.startsWith("Plantilla") ? "Plantilla" : "Referencia de las respuestas") : ""}
+      ${q.keyUrl !== section?.reference?.url ? external(q.keyUrl, verdict.proof.startsWith("Plantilla") ? "Plantilla" : "Referencia de las respuestas") : ""}
       ${q.reference !== section?.reference?.url ? external(q.reference, "Referencia de la explicación") : ""}
     </details></div></section>
     ${q.theory && !topic && !compact ? '<section id="theory" hidden></section>' : ""}`;
@@ -3394,6 +3428,7 @@ function bindMarkers(q) {
       btn.setAttribute("aria-pressed", card[field]);
       const markMenu = btn.closest(".mark-menu");
       if (markMenu) markMenu.querySelector("summary").textContent = card.doubt || card.errata ? "Marcar · con aviso" : "Marcar";
+      if (field === "doubt") sheetViews.get(session)?.refresh();
       const markLabel = get("mark-label");
       if (markLabel) markLabel.textContent = card.doubt || card.errata ? "Marcar · con aviso" : "Marcar";
       notify(card[field] ? `${label} guardada.` : `${label} retirada.`);
@@ -3564,9 +3599,6 @@ function renderSession(focus = true, afterAnswer = false) {
     if (get("submit-exam-sheet")) get("submit-exam-sheet").onclick = submitExam;
     get("exit-exam").onclick = () => leaveExam("home");
   } else {
-    const sheet = get("study-sheet");
-    if (sheet) sheet.ontoggle = () => { s.sheetOpen = sheet.open; if (sheet.open) requestAnimationFrame(fitExamSheet); };
-    if (sheet?.open) requestAnimationFrame(fitExamSheet);
     if (get("exit-session")) get("exit-session").onclick = exitSession;
     if (get("repasar-question")) get("repasar-question").onclick = () => {
       const aid = get("study-aid");
@@ -3592,10 +3624,7 @@ function renderSession(focus = true, afterAnswer = false) {
     bindQuestionPdf(aidQuestion, (s.pdfPinned && (!s.newOnly || reveal || s.consulted?.[s.index])) ||
       afterAnswer && !s.newOnly && !s.compact && !s.pdfClosed && (!s.packId || chosen !== q.c));
   }
-  main.querySelectorAll("[data-index]").forEach(btn => { btn.onclick = () => move(Number(btn.dataset.index)); });
-  main.querySelectorAll("[data-sheet-filter]").forEach(btn => {
-    btn.onclick = () => { s.sheetFilter = btn.dataset.sheetFilter; applyStudySheetFilter(s); };
-  });
+  bindSheet(s, get(exam ? "exam-sheet" : "study-sheet"));
   // Intro o Espacio sobre el propio control; no el ratón ni los atajos 1-4 (click()).
   const keyed = event => event?.isTrusted && !event.detail && document.activeElement === event.currentTarget
     ? event.currentTarget : null;
@@ -3656,7 +3685,7 @@ function renderSession(focus = true, afterAnswer = false) {
    pregunta incluidos); no desplaza la página ni el enunciado. Las
    acciones quedan fuera de la rejilla (hermano posterior en el marcado). */
 function fitExamSheet() {
-  const sheet = get("exam-sheet") ?? get("study-sheet");
+  const sheet = get("exam-sheet") ?? get("study-sheet") ?? get("result-sheet");
   const grid = sheet?.querySelector(".number-grid");
   if (!sheet?.open || !grid) return;
   const cells = [...grid.querySelectorAll("button")].filter(cell => !cell.hidden);
@@ -3696,67 +3725,148 @@ function fitExamSheet() {
 }
 
 function examNavigation(s, answeredCount) {
-  return `<details class="exam-sheet" id="exam-sheet" ${s.sheetOpen ? "open" : ""}>
+  return `<details class="exam-sheet" id="exam-sheet">
     <summary>Hoja de respuestas · ${answeredCount} respondidas · ${s.questions.length - answeredCount} en blanco</summary>
-    <div class="number-grid-wrap">
-    <div class="number-grid" aria-label="Ir a la pregunta">
-      ${s.questions.map((_, i) => `<button type="button" data-index="${i}" aria-label="Pregunta ${i + 1}${Number.isInteger(s.answers[i]) ? ", respondida" : ", en blanco"}"
-        data-answered="${Number.isInteger(s.answers[i])}" ${i === s.index ? 'aria-current="true"' : ""}>${i + 1}</button>`).join("")}
-    </div>
-    </div>
+    <div class="number-grid-wrap"><div class="number-grid" aria-label="Ir a la pregunta"></div></div>
     <div class="exam-sheet-actions">${button("Entregar simulacro", "submit-exam-sheet", "primary")}</div>
   </details>`;
 }
 
-// Hoja de respuestas de practica: mismo navegador numerado que el simulacro
-// y, al corregir cada pregunta, marca acierto/fallo en la casilla.
-function studyNavigation(s, answeredCount) {
-  const state = i => {
-    if (!Number.isInteger(s.answers[i])) return "blank";
-    const q = s.questions[i];
-    return gradable(q) ? (s.answers[i] === q.c ? "ok" : "bad") : "done";
-  };
-  const states = s.questions.map((_, i) => state(i));
-  const ok = states.filter(st => st === "ok").length;
-  const bad = states.filter(st => st === "bad").length;
-  const blank = s.questions.length - ok - bad - states.filter(st => st === "done").length;
-  const filtro = s.sheetFilter || "all";
-  const visible = st => filtro === "all" || (filtro === "bad" && st === "bad") || (filtro === "blank" && st === "blank");
-  const icon = { ok: " ✓", bad: " ✗" };
-  return `<details class="exam-sheet study-sheet" id="study-sheet" ${s.sheetOpen ? "open" : ""}>
-    <summary>Hoja de respuestas · ✓ ${ok} aciertos · ✗ ${bad} fallos · ${blank} en blanco</summary>
+const sheetSize = 100;
+function sheetState(s, i) {
+  const choice = s.answers[i], q = s.questions[i];
+  if (!q || !Number.isInteger(choice)) return "blank";
+  return gradable(q) ? (choice === q.c ? "ok" : "bad") : "done";
+}
+
+function studyNavigation(s, answeredCount, results = false) {
+  let ok = 0, bad = 0;
+  for (const i in s.answers) {
+    const state = sheetState(s, i);
+    if (state === "ok") ok++;
+    if (state === "bad") bad++;
+  }
+  const blank = s.questions.length - answeredCount;
+  const id = results ? "result-sheet" : "study-sheet";
+  return `<details class="exam-sheet ${id}" id="${id}">
+    <summary>Hoja de ${results ? "resultados" : "respuestas"} · ✓ ${ok} aciertos · ✗ ${bad} fallos · ${blank} en blanco</summary>
     <div class="sheet-filters" role="group" aria-label="Filtrar preguntas de la hoja">
       ${[["all", "Todas"], ["bad", "Falladas"], ["blank", "En blanco"]].map(([id, label]) =>
-        `<button type="button" data-sheet-filter="${id}" aria-pressed="${String(filtro === id)}">${label}</button>`).join("")}
+        `<button type="button" data-sheet-filter="${id}">${label}</button>`).join("")}
     </div>
-    <div class="number-grid-wrap">
-    <div class="number-grid" aria-label="Ir a la pregunta">
-      ${s.questions.map((_, i) => {
-        const st = states[i];
-        const q = s.questions[i];
-        const doubt = Boolean(cards.get(q.id)?.doubt);
-        const extra = icon[st] ? `<span aria-hidden="true">${icon[st]}</span>` : "";
-        const label = st === "ok" ? ", correcta" : st === "bad" ? ", incorrecta" : st === "blank" ? ", en blanco" : ", respondida";
-        return `<button type="button" data-index="${i}" data-state="${st}" data-doubt="${String(doubt)}"
-          aria-label="Pregunta ${i + 1}${label}${doubt ? ", marcada como duda" : ""}"
-          data-answered="${st !== "blank"}" ${visible(st) ? "" : "hidden"} ${i === s.index ? 'aria-current="true"' : ""}>${i + 1}${extra}</button>`;
-      }).join("")}
-    </div>
-    </div>
+    <div class="number-grid-wrap"><div class="number-grid" aria-label="Ir a la pregunta"></div></div>
   </details>`;
 }
 
-function applyStudySheetFilter(s) {
-  const sheet = get("study-sheet");
-  if (!sheet) return;
-  const filtro = s.sheetFilter || "all";
-  sheet.querySelectorAll("[data-sheet-filter]").forEach(btn =>
-    btn.setAttribute("aria-pressed", String(btn.dataset.sheetFilter === filtro)));
-  sheet.querySelectorAll(".number-grid button").forEach(cell => {
-    const st = cell.dataset.state;
-    cell.hidden = !(filtro === "all" || (filtro === "bad" && st === "bad") || (filtro === "blank" && st === "blank"));
-  });
-  fitExamSheet();
+// Las posiciones siempre son las de la tanda, incluso al paginar un filtro.
+function sheetPage(s, filter, requested, current) {
+  const matches = [];
+  if (filter !== "all") {
+    for (let i = 0; i < s.questions.length; i++) if (sheetState(s, i) === filter) matches.push(i);
+  }
+  const total = filter === "all" ? s.questions.length : matches.length;
+  const pages = Math.ceil(total / sheetSize);
+  const position = filter === "all" ? current : matches.indexOf(current);
+  const page = Math.max(0, Math.min(requested ?? Math.floor(position / sheetSize), pages - 1));
+  const start = page * sheetSize;
+  const indices = filter === "all" ? Array.from({ length: Math.min(sheetSize, total - start) }, (_, i) => start + i)
+    : matches.slice(start, start + sheetSize);
+  return { indices, page, pages };
+}
+
+// Se reutiliza la rejilla al repintar la pregunta. El DOM queda fuera del
+// estado que se guarda en IndexedDB al pausar un simulacro.
+const sheetViews = new WeakMap();
+function bindSheet(s, placeholder) {
+  if (!placeholder) return;
+  const results = placeholder.id === "result-sheet";
+  const exam = placeholder.id === "exam-sheet";
+  const previous = sheetViews.get(s);
+  if (previous) {
+    const summary = previous.sheet.querySelector("summary");
+    summary.textContent = placeholder.querySelector("summary").textContent;
+    placeholder.replaceWith(previous.sheet);
+    previous.refresh();
+    return;
+  }
+  const sheet = placeholder;
+  sheetViews.set(s, { sheet, refresh });
+  const grid = sheet.querySelector(".number-grid");
+  const pager = document.createElement("div");
+  pager.className = "sheet-filters";
+  grid.parentElement.before(pager);
+  let filter = results ? "all" : s.sheetFilter || "all";
+  let current = results ? 0 : s.index, page, pages;
+
+  function refresh() {
+    if (!sheet.open) {
+      grid.replaceChildren();
+      pager.replaceChildren();
+      pages = undefined;
+      page = undefined;
+      return;
+    }
+    if (!results && current !== s.index) {
+      current = s.index;
+      page = undefined;
+    }
+    const view = sheetPage(s, filter, page, current);
+    page = view.page;
+    sheet.querySelectorAll("[data-sheet-filter]").forEach(btn =>
+      btn.setAttribute("aria-pressed", String(btn.dataset.sheetFilter === filter)));
+    if (pages !== view.pages) {
+      pages = view.pages;
+      pager.hidden = pages <= 1;
+      pager.innerHTML = pages > 1 ? `<label>Página <select aria-label="Página de la hoja">${Array.from({ length: pages },
+        (_, i) => `<option value="${i}">${i + 1} de ${pages}</option>`).join("")}</select></label>` : "";
+    }
+    if (pages > 1) pager.querySelector("select").value = String(page);
+    if (!pages) {
+      grid.textContent = "No hay preguntas con este filtro.";
+      grid.style.height = "";
+      grid.parentElement.classList.remove("has-more-above", "has-more-below");
+      return;
+    }
+    if (!grid.children.length) grid.textContent = "";
+    while (grid.children.length > view.indices.length) grid.lastElementChild.remove();
+    view.indices.forEach((i, slot) => {
+      const q = s.questions[i];
+      const state = exam ? (Number.isInteger(s.answers[i]) ? "done" : "blank") : sheetState(s, i);
+      const doubt = !results && !exam && Boolean(cards.get(q.id)?.doubt);
+      const active = !results && i === current;
+      const cell = grid.children[slot];
+      const key = `${q.id}-${i}-${state}-${doubt}`;
+      if (cell?.dataset.cell !== key) {
+        const verdict = !exam && state !== "blank" && answerVerdict(q, s.answers[i]);
+        const label = verdict ? verdict.text : state === "blank" ? "En blanco" : "Respondida";
+        const icon = verdict ? `<span aria-hidden="true"> ${verdict.mark}</span>` : "";
+        const html = `<button type="button" data-cell="${esc(key)}" ${results ? "data-result-index" : "data-index"}="${i}"
+          data-state="${state}" data-doubt="${doubt}" data-answered="${state !== "blank"}"
+          aria-label="Pregunta ${i + 1}, ${label}${doubt ? ", marcada como duda" : ""}">${i + 1}${icon}</button>`;
+        if (cell) cell.outerHTML = html;
+        else grid.insertAdjacentHTML("beforeend", html);
+      }
+      const button = grid.children[slot];
+      if (active && !button.hasAttribute("aria-current")) button.setAttribute("aria-current", "true");
+      if (!active && button.hasAttribute("aria-current")) button.removeAttribute("aria-current");
+    });
+    requestAnimationFrame(fitExamSheet);
+  }
+
+  sheet.ontoggle = refresh;
+  pager.onchange = event => { page = Number(event.target.value); refresh(); };
+  sheet.onclick = event => {
+    const btn = event.target.closest("button");
+    if (!btn) return;
+    if (btn.dataset.sheetFilter) {
+      filter = btn.dataset.sheetFilter;
+      if (!results) s.sheetFilter = filter;
+      page = undefined;
+      refresh();
+    } else if (btn.dataset.resultIndex != null) resultQuestion(Number(btn.dataset.resultIndex));
+    else if (btn.dataset.index != null) move(Number(btn.dataset.index));
+  };
+  if (sheet.open) refresh();
 }
 
 async function choose(choice, keyboardControl) {
@@ -3933,28 +4043,7 @@ function resultGroups(result) {
 }
 
 function resultSheet(result) {
-  if (result.questions.length < 2) return "";
-  const state = i => {
-    if (!Number.isInteger(result.answers[i])) return "blank";
-    const q = result.questions[i];
-    return gradable(q) ? (result.answers[i] === q.c ? "ok" : "bad") : "done";
-  };
-  const states = result.questions.map((_, i) => state(i));
-  const ok = states.filter(st => st === "ok").length;
-  const bad = states.filter(st => st === "bad").length;
-  const blank = states.filter(st => st === "blank").length;
-  const icon = { ok: " ✓", bad: " ✗" };
-  return `<details class="exam-sheet result-sheet">
-    <summary>Hoja de resultados · ✓ ${ok} aciertos · ✗ ${bad} fallos · ${blank} en blanco</summary>
-    <div class="number-grid-wrap"><div class="number-grid" aria-label="Ir a una pregunta del resultado">
-      ${states.map((st, i) => {
-        const extra = icon[st] ? `<span aria-hidden="true">${icon[st]}</span>` : "";
-        const label = st === "ok" ? ", correcta" : st === "bad" ? ", incorrecta" : st === "blank" ? ", en blanco" : ", respondida";
-        return `<button type="button" data-result-index="${i}" data-state="${st}" aria-label="Pregunta ${i + 1}${label}"
-          data-answered="${st !== "blank"}">${i + 1}${extra}</button>`;
-      }).join("")}
-    </div></div>
-  </details>`;
+  return result.questions.length < 2 ? "" : studyNavigation(result, Object.keys(result.answers).length, true);
 }
 
 function showResult() {
@@ -3987,6 +4076,7 @@ function showResult() {
   setMain("results", heading(exam ? "Resultado del simulacro" : "Sesión terminada", esc(title)) + `
     <section class="panel result-panel ${mode === "study" || mode === "review" ? "pr-result" : ""}">
       ${archivedNotes(result)}
+      ${proposalNote(result.questions)}
       ${metrics([["Aciertos", r.correct], ["Fallos", r.wrong], ["En blanco", r.blank]])}
       ${answered ? `<p class="result-rate"><strong>${score.format(100 * r.correct / answered)} %</strong> de aciertos entre las respondidas</p>` : ""}
       ${!missed.length && blanks.length ? `<p>Sin fallos. Dejaste ${blanks.length} ${blanks.length === 1 ? "pregunta" : "preguntas"} en blanco.</p>` : ""}
@@ -4015,9 +4105,7 @@ function showResult() {
   }
   if (more && get("more-topic")) get("more-topic").onclick = () => startTopicPractice(pdfTopicFor(more.id), false, more.size || 15);
   if (weak?.topic && get("weak-topic")) get("weak-topic").onclick = () => startTopicPractice(pdfTopicFor(weak.topic.id), false, 15);
-  main.querySelectorAll("[data-result-index]").forEach(btn => {
-    btn.onclick = () => resultQuestion(Number(btn.dataset.resultIndex));
-  });
+  if (result.questions.length > 1) bindSheet(result, get("result-sheet"));
   if (mode === "cases" && get("more-cases")) get("more-cases").onclick = () => go(result.caseReturn || "cases");
   if (get("first-miss")) get("first-miss").onclick = () => resultQuestion(result.questions.indexOf(missed[0]));
   if (get("first-blank")) get("first-blank").onclick = () => resultQuestion(blanks[0]);
@@ -4083,7 +4171,7 @@ function printableView(rows, title, onBack, { complete = false } = {}) {
     <ol class="print-options" type="A">${q.o.map(opt => `<li>${esc(opt)}</li>`).join("")}</ol>
   </li>`).join("");
   const sheet = usable.map((_, i) => `<tr><th>${i + 1}</th>${["A", "B", "C", "D"].map(letter => `<td>[ ] ${letter}</td>`).join("")}</tr>`).join("");
-  const keys = usable.map((q, i) => `<span>${i + 1}. ${Number.isInteger(q.c) ? "ABCD"[q.c] : "—"}</span>`).join(" ");
+  const keys = usable.map((q, i) => `<span>${i + 1}. ${gradable(q) ? "ABCD"[q.c] + (q.keyState === "propuesta" ? " (propuesta)" : "") : "—"}</span>`).join(" ");
   setMain("printable", heading(title, `Vista imprimible: ${usable.length} preguntas${recortado ? ` (de ${todos.length}; límite ${MAX_PRINT} por hoja)` : ""}, hoja de respuestas y claves en páginas separadas.`) + `<div class="of-extras"><div class="printable">
     <div class="actions print-actions"><button type="button" class="button primary" id="print-now">Imprimir</button>
       <button type="button" class="button quiet" id="print-back">Volver</button></div>
@@ -4099,7 +4187,7 @@ function printableView(rows, title, onBack, { complete = false } = {}) {
 }
 
 function incidentText(q, comment) {
-  const key = Number.isInteger(q.c) ? "ABCD"[q.c] : "—";
+  const key = gradable(q) ? "ABCD"[q.c] + (q.keyState === "propuesta" ? " (propuesta)" : "") : "—";
   const topic = questionPdfTopic(q)?.label || blockNames[q.b] || "Supuesto práctico";
   return ["Testario · incidencia",
     `Fecha: ${new Date().toISOString().slice(0, 10)}`,
@@ -4217,13 +4305,13 @@ function resumeSaved(saved, rows, retired) {
     ...(retired && realign({ ...saved, ids: saved.questionIds ?? saved.questions.map(q => q?.id) }, rows)) };
   renderSession(true, Number.isInteger(session.answers[session.index]));
   if (session.timed) startClock();
-  if (retired) notify(`${retired === 1 ? "Se ha retirado 1 pregunta" : `Se han retirado ${retired} preguntas`}; continúas con ${rows.length}.`);
+  if (retired) notify(`${retired === 1 ? "Se ha retirado 1 pregunta" : `Se han retirado ${retired} preguntas`} por cambios en el banco o en la verificación de la clave. Continúas con ${rows.length}.`);
 }
 // fin de resumeSaved()
 
 // El pack de bloque es el fichero entero del bloque: solo entra lo que usaría
-// Tests. Temas y supuestos van tal cual.
-const packTestRows = (pack, rows) => pack.kind === "bloque" ? rows.filter(inStudyBank) : rows;
+// Tests. Los demás packs también necesitan una clave apta.
+const packTestRows = (pack, rows) => rows.filter(pack.kind === "bloque" ? inStudyBank : usableForStudy);
 const historicLast = (pack, rows) => pack.kind !== "bloque" ? rows :
   [...rows].sort((a, b) => Number(a.vigencia === "historica") - Number(b.vigencia === "historica"));
 
@@ -4239,7 +4327,7 @@ async function startDownloadTest(pack, short = false, previous = packPractice(pa
     const [material] = await Promise.all([json(pack.file), prepareSession()]);
     if (launchVersion !== stamp) return;
     if (pack.kind === "caso" && !short) {
-      const found = material.case;
+      const found = { ...material.case, questions: material.case.questions.filter(usableForStudy) };
       const saved = realignCase(previous, found.questions);
       if (!saved) return openDownload(pack, "open");
       const clock = await resumeClock(saved, caseMinutes(found.questions.length));
@@ -4552,7 +4640,14 @@ async function init() {
   await progress.migrateLegacy();
   // Antes de que una respuesta nueva sustituya las fechas que ya había.
   await progress.seedStudyDays().catch(() => {});
-  await progress.recoverReviewAnswers().catch(() => {});
+  try {
+    const saved = JSON.parse(localStorage.getItem(exclusionKey));
+    if (saved?.built && saved.built === directory.built) for (const id of saved.ids) excludedReviews.add(id);
+  } catch { /* Sin exclusiones guardadas. */ }
+  await progress.recoverReviewAnswers(async items => {
+    const { references } = await reviewSources(items);
+    return id => references.has(id) ? usableForStudy(references.get(id)) : undefined;
+  }).catch(() => {});
   await refreshCards();
   migrateCasePractices();
   // Recargar, cerrar o apagar la pantalla no debe gastar el cronómetro.
