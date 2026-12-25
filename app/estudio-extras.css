@@ -294,6 +294,11 @@ body[data-sesion="examen"] .insight { position: relative; z-index: 1; }
   content: ""; position: absolute; top: 4px; inset-inline-end: 4px;
   width: 8px; height: 8px; border-radius: 50%; background: var(--of-amber);
 }
+.of .exam-flag { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--of-s2); }
+.of .exam-flag > button { margin-inline-start: auto; }
+.of .number-grid button[data-flag="true"]::before {
+  content: "⚑"; position: absolute; top: 1px; inset-inline-end: 3px; font-size: .75rem; line-height: 1;
+}
 .of .sheet-filters { display: flex; flex-wrap: wrap; gap: var(--of-s2); margin-top: var(--of-s3); }
 .of .sheet-filters button { min-height: 44px; padding: 8px 14px; border: 1px solid var(--of-edge); border-radius: 999px; background: var(--of-sheet); color: var(--of-brand); font: 650 .9rem var(--of-ui); }
 .of .sheet-filters button[aria-pressed="true"] { background: var(--of-soft); border-color: var(--of-brand); font-weight: 750; }

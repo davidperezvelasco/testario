@@ -176,12 +176,29 @@ export function quotaSample(rows, count, weights, random = Math.random, answered
 
 // El índice publicado puede no traer `program` en la convocatoria: se deduce del id.
 const eventPrograms = [[/^tai-/, "tai-2026"], [/^cyl-soporte-/, "cyl-soporte-2026"], [/^gsi-/, "gsi-2026"]];
+const eventProgram = event => event.program ?? eventPrograms.find(([pattern]) => pattern.test(event.id))?.[1];
+
+// GSI sale en la misma resolución que TAI (BOE-A-2026-24839, base 4.6 y anexo IX)
+// y el índice publicado aún no la trae. En cuanto la traiga, manda el índice.
+const GSI_EVENT = {
+  id: "gsi-age-2026", title: "GSI AGE · Ingreso libre", places: 400,
+  start: "2026-11-27", end: "2026-12-29", examDate: null,
+  format: "Primer ejercicio: hasta 100 preguntas, 100 min, −⅓ por fallo.",
+  notice: "https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-24839", noticeLabel: "Convocatoria en el BOE",
+  apply: "https://ips.redsara.es/IPSC/secure/buscarConvocatorias", applyLabel: "Inscribirse en IPS",
+};
+
+// Detrás de TAI, con la que comparte plazo.
+export function withGsiEvent(events = []) {
+  if (events.some(event => eventProgram(event) === "gsi-2026")) return events;
+  return events.toSpliced(events.findIndex(event => eventProgram(event) === "tai-2026") + 1, 0, GSI_EVENT);
+}
 
 // Inscripción abierta de la oposición activa que cierra en `days` días o menos.
 // Las fechas son días civiles de Madrid («AAAA-MM-DD»).
 export function closingSoon(events, program, today, days = 10) {
   for (const event of events ?? []) {
-    const own = event.program ?? eventPrograms.find(([pattern]) => pattern.test(event.id))?.[1];
+    const own = eventProgram(event);
     if (own !== program || !(today >= event.start)) continue;
     const left = Math.round((Date.parse(event.end) - Date.parse(today)) / 86_400_000);
     if (left >= 0 && left <= days) return { event, left };

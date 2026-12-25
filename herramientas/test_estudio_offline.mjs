@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { mixTopics } from "../app/estudio-orientacion.mjs";
-import { answeredAt, closingSoon, cylGroup, CYL_QUOTA, GSI_QUOTA, quotaSample, TAI_QUOTA } from "../app/estudio-recorrido.mjs";
+import { answeredAt, closingSoon, cylGroup, CYL_QUOTA, GSI_QUOTA, quotaSample, TAI_QUOTA, withGsiEvent } from "../app/estudio-recorrido.mjs";
 
 const BASE = "https://example.test/app/";
 const INDEX = BASE + "estudio-datos/indice.json";
@@ -182,7 +182,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v62");
+  const shell = sw.store("opofuente-estudio-shell-v63");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -554,7 +554,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v62");
+    const shell = sw.store("opofuente-estudio-shell-v63");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -877,7 +877,7 @@ test("Inicio: ni el inventario ni el progreso guiado tardíos cambian la vista o
       progress: { allGuidedStudies: async () => { if (delay === "guided") await gate; return []; } },
       savedDownloads: new Map(), initialDownloads: null, loadedPacks: false, launchVersion: 0, homeVersion: undefined,
       cards: new Map(), directory: {}, libraryChoice: {}, getProgram() {}, directoryPrograms: () => [],
-      closingSoon, madridDay: { format: () => "" },
+      closingSoon, withGsiEvent, madridDay: { format: () => "" },
       packPracticeKey: "test", localStorage: { getItem: () => JSON.stringify({ [pack.id]: saved }) },
       savedPractice: () => null, pausedExam: null, siguientePaso: () => ({}), civilDate: { format: () => "" },
       esc: String, get: () => null, setMain, setSesion() {}, offerUpdate() {}, activeView: "home",
@@ -1218,7 +1218,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v62");
+  const shell = sw.store("opofuente-estudio-shell-v63");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1338,7 +1338,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v62");
+  const shell = sw.store("opofuente-estudio-shell-v63");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1641,7 +1641,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v62");
+  const shell = sw.store("opofuente-estudio-shell-v63");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -2404,7 +2404,7 @@ test("Inicio: avisa del cierre de la oposición activa y enlaza con Convocatoria
       libraryChoice: { program }, getProgram() {}, directoryPrograms: () => [], programShort: () => "TAI",
       packPracticeKey: "test", localStorage: { getItem: () => null }, savedPractice: () => null, pausedExam: null,
       progress: { allGuidedStudies: async () => [] }, siguientePaso: () => ({}), civilDate: { format: () => "" },
-      closingSoon, madridDay: { format: () => today }, dayLabel: () => "29 de diciembre de 2026",
+      closingSoon, withGsiEvent, madridDay: { format: () => today }, dayLabel: () => "29 de diciembre de 2026",
       esc: String, number: new Intl.NumberFormat("es-ES"), get: () => null, setMain: (view, content) => { html = content; },
       setSesion() {}, offerUpdate() {},
     }, "return { home };");
@@ -2418,7 +2418,144 @@ test("Inicio: avisa del cierre de la oposición activa y enlaza con Convocatoria
   assert.match(await show("tai-2026", "2026-12-28"), /queda 1 día/);
   assert.match(await show("tai-2026", "2026-12-29"), /Inscripción TAI: cierra hoy/);
   assert.doesNotMatch(await show("tai-2026", "2026-12-30"), /Inscripción/);
-  assert.doesNotMatch(await show("gsi-2026", "2026-12-25"), /Inscripción/);
+  assert.match(await show("gsi-2026", "2026-12-25"), /hasta el 29 de diciembre · quedan 4 días/);
+  assert.doesNotMatch(await show("cyl-soporte-2026", "2026-12-25"), /Inscripción/);
+});
+
+test("GSI: comparte plazo con TAI aunque el índice no la traiga, y manda el índice si la trae", () => {
+  const events = [{ id: "tai-age-2026", start: "2026-11-27", end: "2026-12-29" },
+    { id: "cyl-soporte-libre-2025", start: "2026-11-19", end: "2026-12-18" }];
+  const all = withGsiEvent(events);
+  assert.deepEqual(all.map(e => e.id), ["tai-age-2026", "gsi-age-2026", "cyl-soporte-libre-2025"]);
+  assert.deepEqual([all[1].places, all[1].start, all[1].end], [400, "2026-11-27", "2026-12-29"]);
+  assert.equal(all[1].deadlineSource, undefined);
+  assert.equal(all[1].follow, undefined);
+  assert.equal(events.length, 2, "no modifica el índice");
+  for (const [day, left] of [[18, null], [19, 10], [28, 1], [29, 0], [30, null]])
+    assert.equal(closingSoon(all, "gsi-2026", `2026-12-${day}`)?.left ?? null, left, String(day));
+  const own = [{ id: "gsi-age-2026", start: "2026-11-27", end: "2027-01-05" }];
+  assert.equal(withGsiEvent(own), own);
+  assert.deepEqual(withGsiEvent(undefined).map(e => e.id), ["gsi-age-2026"]);
+});
+
+test("Convocatorias: GSI con fechas, plazas e inscripción, sin tarjeta genérica repetida", async () => {
+  const code = await pageBlock("const dayLabel", "function examArchive");
+  let html;
+  run(code, {
+    civilDate: { format: date => date.toISOString().slice(0, 10) }, madridDay: { format: () => "2026-12-25" },
+    esc: String, number: new Intl.NumberFormat("es-ES"), heading: () => "", withGsiEvent,
+    programEntry: () => ({ url: "https://example.test/gsi" }), setMain: (view, content) => { html = content; },
+    directory: { convocatorias: { checked: "2026-12-01", events: [], sources: [] } },
+  }, "agenda();");
+  assert.match(html, /GSI AGE · Ingreso libre/);
+  assert.match(html, /<dd>400<\/dd>/);
+  assert.match(html, /href="https:\/\/ips\.redsara\.es[^"]*"[^>]*>Inscribirse en IPS/);
+  assert.match(html, /BOE-A-2026-24839/);
+  assert.doesNotMatch(html, /<h2>GSI 2026<\/h2>/);
+});
+
+test("simulacro TAI por bloque: sin preguntas de supuestos y con la cifra real si no llega", async () => {
+  const block = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("function matchesStudyScope", "function studyTopicOptions") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody") +
+    await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
+  const q = (id, context) => ({ id, b: "b3", t: "b3-t01", c: 0, proof: "oficial", keyState: "definitiva", context });
+  const bank = [...Array.from({ length: 20 }, (_, i) => q(`s${i}`)),
+    ...Array.from({ length: 40 }, (_, i) => q(`caso${i}`, "Enunciado"))];
+  const { loadExamRows } = run(block, {
+    directory: { exams: [{ id: "p", count: 1 }], blocks: [{ id: "b3", name: "Bloque 3" }], studyIndex: [] },
+    questions: async () => bank, scopeBlocks: () => ["b3"], number: new Intl.NumberFormat("es-ES"),
+    studySample: assert.fail, quotaSample, GSI_QUOTA, TAI_QUOTA, CYL_QUOTA, cylGroup, answeredAt, cards: new Map(),
+  }, "return { loadExamRows };");
+  for (const orientativas of ["", "on"]) {
+    const data = await loadExamRows(new Map([["program", "tai"], ["block", "b3"], ["count", "50"], ["orientativas", orientativas]]));
+    assert.equal(data.rows.length, 20);
+    assert.ok(data.rows.every(p => !p.context));
+    assert.match(data.notice, /Solo hay 20 preguntas/);
+  }
+});
+
+test("simulacro TAI publicado por bloque: 200 sorteos por cantidad sin supuestos", async t => {
+  const edition = await publicEdition();
+  if (!edition) return t.skip("Sin edición pública local");
+  const { directory, blocks } = edition;
+  const block = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("function matchesStudyScope", "function studyTopicOptions") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody") +
+    await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
+  let pool;
+  const { loadExamRows } = run(block, {
+    directory, questions: async ids => ids.flatMap(id => blocks.get(id)), number: new Intl.NumberFormat("es-ES"),
+    studySample: assert.fail, TAI_QUOTA, GSI_QUOTA, CYL_QUOTA, cylGroup, answeredAt, cards: new Map(),
+    quotaSample: (rows, count, weights) => quotaSample(pool = rows, count, weights, () => 0),
+  }, "return { loadExamRows };");
+  const random = seeded(17);
+  for (const id of Object.keys(TAI_QUOTA)) {
+    await loadExamRows(new Map([["program", "tai"], ["block", id], ["count", "80"]]));
+    assert.ok(pool.every(p => p.b === id && !p.context), id);
+    const size = new Set(pool.map(p => p.studyKey || p.id)).size;
+    t.diagnostic(`${id}: ${size} sin supuestos`);
+    for (const count of [15, 30, 50, 80, 100]) {
+      for (let i = 0; i < 200; i++) {
+        const { rows } = quotaSample(pool, count, { [id]: 1 }, random);
+        assert.equal(rows.length, Math.min(count, size));
+        assert.ok(rows.every(p => !p.context));
+      }
+    }
+  }
+});
+
+test("Revisar luego: se guarda con el simulacro, sobrevive a releerlo y no toca respuestas", async () => {
+  const code = await pageBlock("// «Revisar luego» solo vive", "async function rate(");
+  const old = { id: "e", mode: "exam", revision: 1, deadline: Infinity, index: 0, answers: { 0: 2 }, questions: [{}, {}] };
+  let stored = structuredClone(old), painted = 0, finished = 0;
+  const notices = [];
+  const open = () => {
+    const session = structuredClone(stored);
+    const toggle = run(code, {
+      session, busy: false, document: { activeElement: null }, main: { querySelector: () => null },
+      renderSession: () => { painted++; }, notify: text => notices.push(text), finishSession: () => { finished++; },
+      progress: { storeExam: async exam => {
+        stored = structuredClone({ ...exam, revision: exam.revision + 1 });
+        return stored;
+      } },
+    }, "return toggleFlag;");
+    return { session, toggle };
+  };
+  let page = open();
+  await page.toggle();
+  page.session.index = 1;
+  await page.toggle();
+  assert.deepEqual(stored.flags, { 0: true, 1: true });
+  assert.deepEqual(stored.answers, { 0: 2 });
+  page = open();
+  await page.toggle();
+  assert.deepEqual([page.session.flags, stored.flags], [{ 0: true }, { 0: true }]);
+  assert.deepEqual([painted, finished, notices], [3, 0, []]);
+  page.session.deadline = 0;
+  await page.toggle();
+  assert.equal(finished, 1, "con el tiempo agotado no se marca: se entrega");
+  assert.deepEqual(stored.flags, { 0: true });
+});
+
+test("Revisar luego: la entrega pregunta si hay marcadas, aunque no queden en blanco", async () => {
+  const code = await pageBlock("    const submitExam = async () => {", '    if (get("submit-exam"))');
+  const submit = async (answers, flags) => {
+    const asked = [];
+    let finished = 0;
+    const s = { questions: [{}, {}], answers, flags };
+    await run(code, { s, session: s, finishSession: () => { finished++; },
+      askConfirm: async options => { asked.push(options.message); return false; } }, "return submitExam;")();
+    return [asked, finished];
+  };
+  const full = { 0: 1, 1: 1 };
+  assert.deepEqual(await submit(full, undefined), [[], 1], "simulacro anterior, sin el campo");
+  assert.deepEqual(await submit(full, {}), [[], 1]);
+  assert.deepEqual(await submit(full, { 0: true, 1: true }), [["2 marcadas para revisar. ¿Entregar el simulacro?"], 0]);
+  assert.deepEqual(await submit({ 0: 1 }, { 1: true }),
+    [["Quedan 1 preguntas en blanco. 1 marcada para revisar. ¿Entregar el simulacro?"], 0]);
 });
 
 test("atajos de una tecla: no responden sobre otros controles y se pueden apagar", async () => {

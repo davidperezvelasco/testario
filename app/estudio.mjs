@@ -1,7 +1,7 @@
 import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
 import { enableDownloads, watchUpdate, applyUpdate, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
-import { answeredAt, closingSoon, cylGroup, CYL_QUOTA, examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, quotaSample, realign, realignCase, studyStreak, GSI_QUOTA, TAI_QUOTA } from "./estudio-recorrido.mjs";
+import { answeredAt, closingSoon, cylGroup, CYL_QUOTA, examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, quotaSample, realign, realignCase, studyStreak, withGsiEvent, GSI_QUOTA, TAI_QUOTA } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
 
@@ -691,7 +691,7 @@ async function home() {
     <path d="M77 138h320v7H77zm9 10h300v9H86z" fill="#a8c6a9"/>
     <path d="M86 274h300v7H86zm-10 9h304v7H76zm-10 9h300v7H66zm-10 9h300v9H56z" fill="#a9c5a5"/>
     <path d="M0 310q44-55 94-17 42-5 63 17" fill="#3d7963"/></svg>`;
-  const cierre = closingSoon(directory.convocatorias?.events, libraryChoice.program, madridDay.format(now));
+  const cierre = closingSoon(withGsiEvent(directory.convocatorias?.events), libraryChoice.program, madridDay.format(now));
   const diaCierre = cierre ? dayLabel(cierre.event.end).replace(/ de \d{4}$/, "") : "";
   const avisoCierre = cierre ? `<div class="panel tight home-deadline"><button type="button" class="tile" data-go="agenda">
       <span class="symbol amber">${icoBookmark}</span>
@@ -824,10 +824,11 @@ const external = (href, name) => href?.startsWith("https://") ?
 
 function agenda() {
   const data = directory.convocatorias;
+  const events = withGsiEvent(data.events);
   const today = madridDay.format(new Date());
   setMain("agenda", heading("Convocatorias") + `<div class="of-extras">
     <div class="agenda-list">
-      ${data.events.map(event => {
+      ${events.map(event => {
         const status = today < event.start ? "Próxima inscripción" : today <= event.end ? "Inscripción abierta" : "Inscripción cerrada";
         const statusClass = today < event.start ? "is-next" : today <= event.end ? "is-open" : "is-closed";
         return `<section class="panel">
@@ -854,7 +855,7 @@ function agenda() {
       </section>
       ${(() => {
         const gsi = programEntry("gsi-2026");
-        if (!gsi?.url || data.events.some(event => /gsi/i.test(event.title))) return "";
+        if (!gsi?.url || events.some(event => /gsi/i.test(event.title))) return "";
         return `<section class="panel"><div class="agenda-heading"><h2>GSI 2026</h2><span class="agenda-status is-next">Convocatoria</span></div>
           <p class="muted">Consulta la convocatoria y los plazos oficiales de Gestión de Sistemas e Informática.</p>
           <div class="actions">${external(gsi.url, "Convocatoria oficial")}</div></section>`;
@@ -1493,14 +1494,14 @@ function examSetup(ajustes) {
     const rows = bank.filter(p => usableForStudy(p) && p.proof === "oficial" && !orientative.has(p.exam) &&
       (withOrientative || answerProof(p) !== "Respuesta orientativa") && !p.outsideProgram && (!scope || matchesStudyScope(p.b, p.t, scope)));
     const wanted = Number(data.get("count"));
-    // TAI con todos los bloques: como la primera parte, sin preguntas de supuestos.
+    // TAI: como la primera parte, sin preguntas de supuestos, con o sin bloque.
     // GSI: ni normativa derogada ni claves discutibles. TAI y GSI reparten por
     // bloques y CyL entre materias comunes y específicas; con oposición elegida,
     // lo ya respondido queda para el final.
     const gsi = scope === "gsi", cyl = scope === "cyl";
     const inBlock = block ? rows.filter(p => p.b === block) : rows;
     const pool = gsi ? inBlock.filter(p => p.vigencia !== "historica" && p.vigencia !== "discrepancia") :
-      cyl || (scope === "tai" && block) ? inBlock : scope === "tai" ? rows.filter(p => !p.context) : null;
+      scope === "tai" ? inBlock.filter(p => !p.context) : cyl ? inBlock : null;
     // Un solo bloque de TAI o GSI no tiene nada que repartir.
     const { rows: sample, short, repeated = 0 } = pool ?
       quotaSample(pool, wanted, cyl ? CYL_QUOTA : block ? { [block]: 1 } : gsi ? GSI_QUOTA : TAI_QUOTA, Math.random,
@@ -3688,7 +3689,9 @@ function renderSession(focus = true, afterAnswer = false) {
       <summary>${inlineFigure ? "Figura del enunciado" : "Contexto"}</summary><div class="reading">${readingText(q.context)}</div></details>` : ""}
     <div class="session-grid ${s.compact ? "compact-session" : ""} ${!exam ? "pr-session" : ""}">
       <article class="question-panel">
-        ${questionMeta(q, !exam && reveal)}
+        ${exam ? `<div class="exam-flag">${questionMeta(q, false)}<button type="button" class="button quiet${
+          s.flags?.[s.index] ? " marked" : ""}" id="flag-question" aria-pressed="${Boolean(s.flags?.[s.index])}" aria-keyshortcuts="M"><span
+          aria-hidden="true">${s.flags?.[s.index] ? "⚑" : "⚐"} </span>Revisar luego</button></div>` : questionMeta(q, !exam && reveal)}
         ${reveal ? correctedQuestion(q, chosen) + questionCode(q) : `<h1 class="question-title">${questionPrompt(q.e)}</h1>
           ${questionCode(q, true)}
           ${hideChoices ? `<div class="recall-prompt"><p>Intenta decir la respuesta y su motivo.</p>
@@ -3708,7 +3711,7 @@ function renderSession(focus = true, afterAnswer = false) {
     </div>
     <div class="session-actions${!exam && reveal ? " session-actions-compact" : ""}">
       <span class="muted session-hints">${hideChoices ? "<kbd>Espacio</kbd> opciones" : !exam && reveal ? "<kbd>Intro</kbd> avanzar · <kbd>←</kbd> <kbd>→</kbd> preguntas · <kbd>H</kbd> hoja" :
-        `<kbd>1</kbd>-<kbd>${q.o.length}</kbd> opciones ${!exam ? "· <kbd>M</kbd> duda" : ""}`}</span>
+        `<kbd>1</kbd>-<kbd>${q.o.length}</kbd> opciones · <kbd>M</kbd> ${exam ? "revisar luego" : "duda"}`}</span>
       ${exam ? `${examMore}${s.index ? button("Anterior", "previous") : ""}${examPrimary}` : reveal ? `
         ${s.index ? button("‹ Anterior", "previous") : salirEstudio}
         ${correctionMore}
@@ -3729,8 +3732,11 @@ function renderSession(focus = true, afterAnswer = false) {
     if (clock) clock.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
     const submitExam = async () => {
       const blank = s.questions.length - Object.keys(s.answers).length;
-      if (!blank || await askConfirm({ title: "Entregar simulacro",
-        message: `Quedan ${blank} preguntas en blanco. ¿Entregar el simulacro?`,
+      const flagged = Object.keys(s.flags ?? {}).length;
+      if (!(blank || flagged) || await askConfirm({ title: "Entregar simulacro",
+        message: [blank ? `Quedan ${blank} preguntas en blanco.` : "",
+          flagged ? `${flagged} ${flagged === 1 ? "marcada" : "marcadas"} para revisar.` : "",
+          "¿Entregar el simulacro?"].filter(Boolean).join(" "),
         confirmLabel: "Entregar", cancelLabel: "Cancelar" })) {
         if (session === s) finishSession();
       }
@@ -3738,6 +3744,7 @@ function renderSession(focus = true, afterAnswer = false) {
     if (get("submit-exam")) get("submit-exam").onclick = submitExam;
     if (get("submit-exam-sheet")) get("submit-exam-sheet").onclick = submitExam;
     get("exit-exam").onclick = () => leaveExam("home");
+    if (get("flag-question")) get("flag-question").onclick = toggleFlag;
   } else {
     if (get("exit-session")) get("exit-session").onclick = exitSession;
     if (get("repasar-question")) get("repasar-question").onclick = () => {
@@ -3865,8 +3872,14 @@ function fitExamSheet() {
 }
 
 function examNavigation(s, answeredCount) {
+  const flagged = Object.keys(s.flags ?? {}).length;
   return `<details class="exam-sheet" id="exam-sheet">
-    <summary>Hoja de respuestas · ${answeredCount} respondidas · ${s.questions.length - answeredCount} en blanco</summary>
+    <summary>Hoja de respuestas · ${answeredCount} respondidas · ${s.questions.length - answeredCount} en blanco${
+      flagged ? ` · ${flagged} para revisar` : ""}</summary>
+    <div class="sheet-filters" role="group" aria-label="Filtrar preguntas de la hoja">
+      ${[["all", "Todas"], ["flag", "Para revisar"]].map(([id, label]) =>
+        `<button type="button" data-sheet-filter="${id}">${label}</button>`).join("")}
+    </div>
     <div class="number-grid-wrap"><div class="number-grid" aria-label="Ir a la pregunta"></div></div>
     <div class="exam-sheet-actions">${button("Entregar simulacro", "submit-exam-sheet", "primary")}</div>
   </details>`;
@@ -3902,7 +3915,8 @@ function studyNavigation(s, answeredCount, results = false) {
 function sheetPage(s, filter, requested, current) {
   const matches = [];
   if (filter !== "all") {
-    for (let i = 0; i < s.questions.length; i++) if (sheetState(s, i) === filter) matches.push(i);
+    for (let i = 0; i < s.questions.length; i++)
+      if (filter === "flag" ? s.flags?.[i] : sheetState(s, i) === filter) matches.push(i);
   }
   const total = filter === "all" ? s.questions.length : matches.length;
   const pages = Math.ceil(total / sheetSize);
@@ -3973,16 +3987,17 @@ function bindSheet(s, placeholder) {
       const q = s.questions[i];
       const state = exam ? (Number.isInteger(s.answers[i]) ? "done" : "blank") : sheetState(s, i);
       const doubt = !results && !exam && Boolean(cards.get(q.id)?.doubt);
+      const flag = exam && Boolean(s.flags?.[i]);
       const active = !results && i === current;
       const cell = grid.children[slot];
-      const key = `${q.id}-${i}-${state}-${doubt}`;
+      const key = `${q.id}-${i}-${state}-${doubt}-${flag}`;
       if (cell?.dataset.cell !== key) {
         const verdict = !exam && state !== "blank" && answerVerdict(q, s.answers[i]);
         const label = verdict ? verdict.text : state === "blank" ? "En blanco" : "Respondida";
         const icon = verdict ? `<span aria-hidden="true"> ${verdict.mark}</span>` : "";
         const html = `<button type="button" data-cell="${esc(key)}" ${results ? "data-result-index" : "data-index"}="${i}"
-          data-state="${state}" data-doubt="${doubt}" data-answered="${state !== "blank"}"
-          aria-label="Pregunta ${i + 1}, ${label}${doubt ? ", marcada como duda" : ""}">${i + 1}${icon}</button>`;
+          data-state="${state}" data-doubt="${doubt}" data-flag="${flag}" data-answered="${state !== "blank"}"
+          aria-label="Pregunta ${i + 1}, ${label}${doubt ? ", marcada como duda" : ""}${flag ? ", para revisar" : ""}">${i + 1}${icon}</button>`;
         if (cell) cell.outerHTML = html;
         else grid.insertAdjacentHTML("beforeend", html);
       }
@@ -4047,6 +4062,29 @@ async function choose(choice, keyboardControl) {
         if (feedback.getBoundingClientRect().bottom > innerHeight * .75) feedback.scrollIntoView({ block: "center" });
       }
     }
+  } catch (error) { notify(error.message); }
+  finally { busy = false; }
+}
+
+// «Revisar luego» solo vive en el simulacro en curso: no cambia respuestas,
+// nota ni Repaso.
+async function toggleFlag() {
+  if (session?.mode !== "exam" || busy) return;
+  const s = session;
+  if (Date.now() >= s.deadline) return finishSession();
+  busy = true;
+  try {
+    const flags = { ...s.flags };
+    if (flags[s.index]) delete flags[s.index];
+    else flags[s.index] = true;
+    s.revision = (await progress.storeExam({ ...s, flags })).revision;
+    s.flags = flags;
+    if (session !== s) return;
+    // Repintar quita el control enfocado: se vuelve al botón o a la opción.
+    const { id, dataset } = document.activeElement ?? {};
+    const back = id === "flag-question" ? "#flag-question" : dataset?.choice ? `[data-choice="${dataset.choice}"]` : "";
+    renderSession(false);
+    if (back) main.querySelector(back)?.focus({ preventScroll: true });
   } catch (error) { notify(error.message); }
   finally { busy = false; }
 }
@@ -4938,7 +4976,7 @@ async function init() {
     // Sobre «Salir», «Saltar» o un menú, una letra suelta no responde.
     if (index >= 0 && event.target.closest("button, a, summary") && !event.target.closest("[data-choice]")) return;
     const target = index >= 0 ? main.querySelector(`[data-choice="${index}"]:enabled`)
-      : key === "m" ? get("doubt") : key === "!" ? get("report") : key === "s" ? get("skip-question")
+      : key === "m" ? get("doubt") ?? get("flag-question") : key === "!" ? get("report") : key === "s" ? get("skip-question")
       : key === "arrowleft" ? (activeView === "results" ? get("previous-result") : get("previous"))
       : key === "arrowright" ? (activeView === "results" ? get("next-result") : get("next"))
       : key === " " && !event.target.closest("button, a, summary") ? get("show-choices")

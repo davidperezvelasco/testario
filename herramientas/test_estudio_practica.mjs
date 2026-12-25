@@ -339,6 +339,11 @@ test("hojas: cerradas sin casillas, páginas de 100 y saltos por posición origi
   assert.equal(sheetPage(s, "all", 0, 20134).indices.length, 100);
   s.answers[20011] = 1;
   assert.deepEqual(sheetPage(s, "bad", 1, 20011).indices, []);
+  assert.deepEqual(sheetPage(s, "flag", undefined, 0).indices, []);
+  s.flags = { 1: true, 205: true };
+  assert.deepEqual(sheetPage(s, "flag", undefined, 0).indices, [1, 205]);
+  assert.match(examNavigation(s, 2), /20133 en blanco · 2 para revisar/);
+  assert.match(examNavigation(s, 2), /data-sheet-filter="flag">Para revisar/);
 });
 
 test("Temas y Tests comparten el veredicto, las opciones, los ejemplos y la procedencia", async () => {
