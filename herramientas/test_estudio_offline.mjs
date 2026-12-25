@@ -178,7 +178,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v54");
+  const shell = sw.store("opofuente-estudio-shell-v55");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -347,18 +347,17 @@ const run = (block, scope, tail = "") => new Function(...Object.keys(scope), `${
 const bankDirectory = () => ({ blocks: ["b1", "b2", "b3", "b4"].map(id => ({ id, file: `${id}.json` })), caseFile: "casos.json" });
 
 test("Repasar fallos y dudas: todas las tarjetas pendientes, sin bloque al azar ni filtro fijado", async () => {
-  const presets = await pageBlock('  document.querySelectorAll(".study-preset")', '  ensureLazy(["downloads"]).then(() => { if (form.isConnected)');
+  const presets = await pageBlock('  let activePreset =', '  ensureLazy(["downloads"]).then(() => { if (form.isConnected)');
   const press = (preset, cards, chosen = "") => {
     const calls = { review: [], notices: [], submitted: [] };
     const block = { value: chosen }, button = { dataset: { preset }, querySelector: () => null, setAttribute() {} };
-    const filters = run(presets, {
+    run(presets, {
       document: { querySelectorAll: () => [button] }, cards, excludedReviews: new Set(), progress: { isDue: card => card.due },
       notify: message => calls.notices.push(message), startReview: (items, title) => calls.review.push([items, title]),
       queue: {}, size: {}, order: {}, presentation: {}, updateFilters() {}, topic: { value: "" }, block,
-      eligeBloquePreset: () => "b3", setTimeout() {}, form: { requestSubmit: () => calls.submitted.push(block.value) },
-      FormData: class { constructor() { this.block = block.value; } },
-    }, "let studyFilters; document.querySelectorAll()[0].onclick(); return studyFilters;");
-    return { ...calls, block: block.value, filters };
+      setTimeout() {}, form: { requestSubmit: () => calls.submitted.push(block.value) },
+    }, "document.querySelectorAll()[0].onclick();");
+    return { ...calls, block: block.value };
   };
   const cards = new Map([["q1", { id: "q1", block: "b1", due: true }], ["q4", { id: "q4", block: "b4", due: true }],
     ["q2", { id: "q2", block: "b2", due: false }]]);
@@ -371,11 +370,10 @@ test("Repasar fallos y dudas: todas las tarjetas pendientes, sin bloque al azar 
   assert.match(none.notices[0], /No tienes repaso pendiente/);
   for (const preset of ["quick", "official"]) {
     const result = press(preset, cards);
-    assert.deepEqual(result.submitted, ["b3"], "la tanda usa un solo bloque");
+    assert.deepEqual(result.submitted, [""], "el sorteo no modifica el formulario");
     assert.equal(result.block, "");
-    assert.equal(result.filters.block, "");
   }
-  assert.equal(press("quick", cards, "b2").filters.block, "b2", "el bloque elegido se respeta");
+  assert.deepEqual(press("quick", cards, "b2").submitted, ["b2"], "el bloque elegido se respeta");
 
   const review = await pageBlock("// Preguntas de los supuestos guardados", "function reviewSetup");
   const asked = [];
@@ -385,6 +383,60 @@ test("Repasar fallos y dudas: todas las tarjetas pendientes, sin bloque al azar 
   }, `return startReview([{ id: "q1", block: "b1" }, { id: "q4", block: "b4" }], "Repaso");`);
   assert.deepEqual(asked, [["b1", "b4"]]);
   assert.deepEqual(session.rows.map(row => row.id), ["q1", "q4"]);
+});
+
+test("Tanda rápida y Oficiales: agotan bloques y temas compatibles sin salir del programa", async () => {
+  const code = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("const packRows =", "const packSourceRows") +
+    await pageBlock("// Con conexión, con la biblioteca completa", "function shuffle") +
+    await pageBlock("function matchesStudyScope", "function scopeBlocks") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody") +
+    await pageBlock("  const baseRows =", "  function showActualCount") +
+    await pageBlock("  const bloquesPreset =", "  const cargarBanco =");
+  const { pendingQuestions } = await import("../app/estudio-recorrido.mjs");
+  const directory = { ...bankDirectory(), exams: [] };
+  const ids = directory.blocks.map(b => b.id);
+  const p = (id, b, extra) => ({ id, b, t: b + "-t01", c: 0, proof: "oficial", tags: ["red"], ...extra });
+  const b1 = [p("apta", "b1"), p("gsi", "b1", { t: "g1-t01" }), p("otra", "b1", { tags: [] }),
+    p("sin clave", "b1", { keyState: "sin_verificar" })];
+  const b2 = [p("vista", "b2", { proof: "practica" })];
+  const cards = new Map([["vista", { attempts: 1 }]]);
+  const select = async (official, first, online, packs) => {
+    const calls = [];
+    const data = new Map([["scope", "tai"], ["queue", official ? "all" : "new"], ["tag", "red"]]);
+    const savedDownloads = new Map();
+    const initialDownloads = Promise.resolve().then(() => {
+      for (const pack of packs) savedDownloads.set(pack.id, pack);
+    });
+    const load = run(code, {
+      directory, cards, pendingQuestions, nativeLibrary: {}, studyOnline: () => online, notify() {},
+      block: { options: ids.map(value => ({ value })) }, shuffle: list => [first, ...list.filter(id => id !== first)],
+      savedDownloads, initialDownloads,
+      json: async file => {
+        calls.push(file);
+        const pack = packs.find(item => item.file === file);
+        if (!pack) throw Error("sin red");
+        return pack.data;
+      },
+    }, "return (data, official) => presetSelection(data, bloquesPreset(15), [], official);");
+    const selection = await load(data, official);
+    return { ids: selection.rows.map(q => q.id), calls };
+  };
+  const block = { id: "bloque-b1", kind: "bloque", file: "b1.json", data: b1 };
+  const topic = { id: "tema-b1-t01", kind: "tema", file: "tema.json", data: { rows: b1 } };
+  const exhausted = { id: "bloque-b2", kind: "bloque", file: "b2.json", data: b2 };
+  for (const official of [true, false]) {
+    for (const pack of [block, topic]) for (const first of ids) {
+      assert.deepEqual(await select(official, first, false, [pack]), { ids: ["apta"], calls: [pack.file] });
+      assert.deepEqual((await select(official, first, true, [pack])).ids, ["apta"]);
+    }
+    for (const online of [true, false]) {
+      assert.deepEqual((await select(official, "b2", online, [block, exhausted])).ids, ["apta"]);
+      assert.deepEqual((await select(official, "b2", online, [exhausted])).ids, []);
+    }
+    assert.deepEqual((await select(official, "b1", true, [block, exhausted])).calls, ["b1.json"]);
+  }
 });
 
 test("wifi sin salida: questions() usa las descargas, marca el resultado y avisa en español", async () => {
@@ -452,7 +504,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v54");
+    const shell = sw.store("opofuente-estudio-shell-v55");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -718,6 +770,39 @@ test("Repaso: el banco completo es el último recurso y lo que falta se avisa", 
   const many = Array.from({ length: 60 }, (_, i) => q(`t${i}`));
   const limit = await reviewRun(many.map((p, i) => tarjeta(p.id, "b1", i)), { banks: { b1: many } });
   assert.deepEqual([limit.ids.length, limit.asked], [50, ["b1", "casos.json"]]);
+});
+
+test("Arranque: Repaso espera el inventario y valida el supuesto local sin pedir el fichero global", async () => {
+  const code = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("// Preguntas de los supuestos guardados", "function reviewSetup") +
+    await pageBlock("function updateDownloads", "function packNeedsUpdate") +
+    "async function boot() {\n" + await pageBlock("  const controlled = navigator.serviceWorker", "  await progress.migrateLegacy()") +
+    await pageBlock("  await progress.recoverReviewAnswers", "  await refreshCards();") + "}";
+  const items = ["local", "apartada", "ausente"].map(id => tarjeta(id, "casos"));
+  const calls = [];
+  let release, answers;
+  const inventory = new Promise(resolve => { release = resolve; });
+  const boot = run(code, {
+    directory: bankDirectory(), savedDownloads: new Map(), loadedPacks: false, activeView: undefined, initialDownloads: null,
+    enableDownloads: () => true, navigator: { serviceWorker: { controller: {} } },
+    downloadCommand: type => { calls.push(type); return inventory; },
+    fullBank: () => false, questions: async () => [],
+    json: async file => {
+      calls.push(file);
+      return { case: { questions: [q("local"), { ...q("apartada"), keyState: "sin_verificar" }] } };
+    },
+    progress: { recoverReviewAnswers: async check => {
+      const eligible = await check(items);
+      answers = items.map(item => eligible(item.id));
+    } },
+  }, "return boot();");
+  await settleAll();
+  assert.deepEqual(calls, ["packs-list"]);
+  assert.equal(answers, undefined);
+  release({ packs: [{ id: "caso-x", kind: "caso", file: "local.json" }] });
+  await boot;
+  assert.deepEqual(calls, ["packs-list", "local.json"]);
+  assert.deepEqual(answers, [true, false, undefined]);
 });
 
 test("Repaso sin caseFile: supuestos descargados y aviso de conexión", async () => {
@@ -1039,7 +1124,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v54");
+  const shell = sw.store("opofuente-estudio-shell-v55");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1159,7 +1244,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v54");
+  const shell = sw.store("opofuente-estudio-shell-v55");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1458,7 +1543,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v54");
+  const shell = sw.store("opofuente-estudio-shell-v55");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -1910,6 +1995,35 @@ test("Repaso: con más de 50 se avisa y el resto queda para la tanda siguiente",
   assert.equal(lost.pending.length, 10);
   assert.equal(lost.notice, "Tanda de 50 de 60: podrás seguir con el resto al terminar. " +
     "No se ha podido cargar 1 pregunta porque ya no está en esta edición.");
+});
+
+test("Resultados y archivo: el código se conserva íntegro, escapado y accesible por teclado", async () => {
+  const code = await pageBlock("const esc =", "const letter =") +
+    await pageBlock("function questionCode", "function avisoVigencia") +
+    await pageBlock("function resultQuestion", "function printableView");
+  const edition = await publicEdition();
+  const bank = edition ? [...edition.blocks.values()].flat().filter(q => q.code) : [];
+  const questions = [{ code: "a < b && c > d\n</code>" }, {}, ...bank];
+  const { examRecord } = await import("../app/estudio-recorrido.mjs");
+  const record = examRecord({ ids: bank.map(q => q.id), answers: {} }, bank);
+  const empty = () => "";
+  let html;
+  for (const result of [{ mode: "study", questions, answers: {} }, { mode: "exam", ...record }]) {
+    const show = run(code, {
+      result, setSesion() {}, clearQuestionPdf() {}, setQuestionMain: (_, text) => { html = text; },
+      questionPosition: empty, questionMeta: empty, correctedQuestion: empty, answerBody: empty, button: empty,
+      caseContextAction: empty, questionPdfAction: empty, attachTheory() {}, bindMarkers() {}, bindCaseContext() {},
+      bindQuestionPdf() {}, revealCorrectionDetails() {}, main: { querySelectorAll: () => [] }, get: () => ({}), showResult() {},
+    }, "return resultQuestion;");
+    result.questions.forEach((question, i) => {
+      show(i);
+      if (!question.code) return assert.doesNotMatch(html, /question-extra/);
+      const match = html.match(/<pre class="reading-code" tabindex="0"><code>([^<]*)<\/code>/);
+      assert.ok(match, question.id);
+      assert.equal(match[1].replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"')
+        .replaceAll("&#39;", "'").replaceAll("&amp;", "&"), question.code);
+    });
+  }
 });
 
 test("Repaso: el resultado ofrece seguir con las pendientes", async () => {

@@ -68,7 +68,7 @@ const setProgram = id => {
 };
 let launchVersion = 0;
 let busy = false;
-let savedDownloads = new Map(), packSelection = "", loadedPacks = false;
+let savedDownloads = new Map(), packSelection = "", loadedPacks = false, initialDownloads;
 const android = location.hostname === "appassets.androidplatform.net";
 let pcConnected = false;
 let nativeLibrary = {};
@@ -605,6 +605,7 @@ function clearSavedPractice(state) {
 
 async function home() {
   setSesion(null);
+  if (initialDownloads) await initialDownloads;
   getProgram();
   const due = [...cards.values()].filter(card => !excludedReviews.has(card.id) && progress.isDue(card)).length;
   const resumePack = [...savedDownloads.values()].flatMap(item => [packPractice(item), packPractice(item, true)]).filter(Boolean)
@@ -1131,15 +1132,44 @@ function studySetup() {
     // Sin red y sin ese pack guardado, questions() busca en las demás descargas.
     return json(pack.file).then(packRows, () => null);
   };
-  const eligeBloquePreset = count => {
-    const opciones = [...block.options].map(opt => opt.value).filter(Boolean);
-    if (!opciones.length) return "";
+  const bloquesPreset = count => {
+    const opciones = shuffle([...block.options].map(opt => opt.value).filter(Boolean));
     const porBloque = new Map();
     for (const [b, , , , , n] of directory.studyIndex ?? []) porBloque.set(b, (porBloque.get(b) ?? 0) + (n ?? 0));
-    const validos = opciones.filter(id => (porBloque.get(id) ?? 0) >= count);
-    const lista = validos.length ? validos : opciones;
-    return lista[Math.floor(Math.random() * lista.length)];
+    const suficiente = id => (porBloque.get(id) ?? 0) >= count;
+    return opciones.sort((a, b) => Number(suficiente(b)) - Number(suficiente(a)));
   };
+
+  // En red basta normalmente un bloque. Sin red, los packs de tema pueden
+  // cubrir varios bloques: se comprueban las preguntas reales una sola vez.
+  async function presetSelection(data, blocks, seenBlocks, official) {
+    await initialDownloads;
+    const select = (bank, options) => {
+      const rows = filtered(baseRows(bank, data), bank, data);
+      const chosen = options.find(id => rows.some(p => p.b === id && (!official || officialKey(p))));
+      return { bank, chosen, rows: rows.filter(p => p.b === chosen) };
+    };
+    const wanted = ids => [...new Set([...ids, ...seenBlocks])];
+    if (!fullBank()) return select(await questions(wanted(blocks)), blocks);
+    let selection;
+    for (const id of blocks) {
+      let bank;
+      try {
+        bank = await questions(wanted([id]));
+      } catch (error) {
+        if (!savedDownloads.size) throw error;
+      }
+      if (bank) {
+        selection = select(bank, [id]);
+        if (selection.chosen) return selection;
+        if (!bank.partial) continue;
+      }
+      // Wifi sin salida: no encadenar un tiempo de espera por bloque.
+      const all = wanted(blocks);
+      return select(partialRows(await downloadedQuestions(all), all), blocks);
+    }
+    return selection;
+  }
 
   const cargarBanco = () => {
     const data = new FormData(form);
@@ -1167,8 +1197,8 @@ function studySetup() {
     // Cantidad, orden y presentación no cambian el banco: no recargar.
     if (!["count", "order", "presentation"].includes(event.target.name)) cargarBanco();
   });
-  // Solo el botón «Oficiales recientes»; el orden del formulario a medida no cambia.
-  let officialPreset = false;
+  // Solo el botón «Oficiales recientes» restringe la procedencia.
+  let activePreset = "";
   document.querySelectorAll(".study-preset").forEach(btn => {
     btn.onclick = () => {
       const preset = btn.dataset.preset;
@@ -1187,15 +1217,9 @@ function studySetup() {
       if (preset === "quick") { queue.value = "new"; size.value = "15"; order.value = "recent"; presentation.value = "test"; }
       if (preset === "official") { queue.value = "all"; size.value = "30"; order.value = "official"; presentation.value = "test"; }
       updateFilters();
-      // Si no hay tema ni bloque elegidos, carga un solo bloque (en vez de b1-b4).
-      const elegido = !topic.value && !block.value ? eligeBloquePreset(preset === "official" ? 30 : 15) : "";
-      if (elegido) block.value = elegido;
-      officialPreset = preset === "official";
+      activePreset = preset;
       form.requestSubmit();
-      officialPreset = false;
-      // El bloque al azar vale para esta tanda: no queda fijado en el formulario.
-      if (elegido) block.value = "";
-      studyFilters = new FormData(form);
+      activePreset = "";
     };
   });
   ensureLazy(["downloads"]).then(() => { if (form.isConnected) updateFilters(); }).catch(() => {});
@@ -1226,19 +1250,22 @@ function studySetup() {
     e.preventDefault();
     const data = new FormData(form);
     studyFilters = data;
-    const official = officialPreset;
+    const official = activePreset === "official";
+    const blocks = activePreset && !topic.value && !block.value ? bloquesPreset(Number(data.get("count"))) : [];
     loadSession("study", async () => {
       if (official && !directory.exams) throw Error("No se pudo cargar la procedencia de las claves. Comprueba la conexión.");
-      const chosen = data.get("block");
-      const key = wantedKeyFor(data);
-      const bank = pool && poolKey === key ? pool : await topicPackRows(data) ?? await (async () => {
+      const seenBlocks = data.get("queue") === "new"
+        ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
+          .filter(block => directory.blocks.some(entry => entry.id === block)))] : [];
+      let chosen = data.get("block"), bank, rows;
+      if (blocks.length) {
+        ({ chosen, bank, rows } = await presetSelection(data, blocks, seenBlocks, official));
+      } else {
         const wanted = wantedFor(data);
-        const seenBlocks = data.get("queue") === "new"
-          ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
-            .filter(block => directory.blocks.some(entry => entry.id === block)))] : [];
-        return questions(wanted ? [...new Set([...wanted, ...seenBlocks])] : undefined);
-      })();
-      const rows = filtered(baseRows(bank, data), bank, data);
+        bank = pool && poolKey === wantedKeyFor(data) ? pool : await topicPackRows(data) ??
+          await questions(wanted ? [...new Set([...wanted, ...seenBlocks])] : undefined);
+        rows = filtered(baseRows(bank, data), bank, data);
+      }
       const full = data.get("count") === "continua";
       const count = full ? rows.length : Number(data.get("count"));
       const order = data.get("order");
@@ -1455,7 +1482,7 @@ const excludedReviews = new Set();
 const exclusionKey = "opofuente-repaso-apartadas-v1";
 const exclusionNotice = count => `${count === 1 ? "1 pregunta apartada" : `${number.format(count)} preguntas apartadas`} por falta de clave verificada. Se conserva el historial.`;
 
-async function reviewSources(items) {
+async function reviewSources(items, recovery = false) {
   const references = new Map();
   let partial = false;
   const missing = () => items.filter(c => !references.has(c.id)).length;
@@ -1470,12 +1497,15 @@ async function reviewSources(items) {
   };
   const blocks = [...new Set(items.map(c => c.block))].filter(id => directory.blocks.some(b => b.id === id));
   if (blocks.length) await add(() => questions(blocks));
-  // Los supuestos se piden siempre: traen preguntas que no están en el banco y
-  // el enunciado de otras que el banco guarda sin él.
-  const fromCases = new Map((await json(directory.caseFile).then(caseQuestions, () => {
+  // Al recuperar solo hace falta validar la clave. En una sesión también
+  // buscamos el enunciado de los supuestos que el banco guarda sin él.
+  const loadCases = () => json(directory.caseFile).then(caseQuestions, () => {
     partial ||= missing() > 0;
     return downloadedCaseQuestions();
-  })).map(p => [p.id, p]));
+  });
+  const cases = recovery && !missing() ? [] :
+    recovery && !fullBank() ? await downloadedCaseQuestions() : await loadCases();
+  const fromCases = new Map(cases.map(p => [p.id, p]));
   for (const [id, p] of fromCases) if (!references.has(id)) references.set(id, p);
   // Último recurso: el banco completo (preguntas movidas o tarjetas sin bloque).
   await add(() => questions());
@@ -4124,7 +4154,7 @@ function resultQuestion(index) {
   setQuestionMain("results", `
     ${questionPosition("Corrección", index + 1, result.questions.length)}
     <div class="session-grid pr-session"><article class="question-panel">
-      ${questionMeta(q, true)}${correctedQuestion(q, choice)}</article>
+      ${questionMeta(q, true)}${correctedQuestion(q, choice)}${questionCode(q)}</article>
       <aside class="insight" aria-label="Explicación">${answerBody(q, choice, false, result.context)}</aside>
     </div>
     <div class="session-actions session-actions-compact">
@@ -4637,6 +4667,16 @@ async function init() {
   // El glosario perezoso se pide tras el primer pintado; las vistas que lo
   // necesitan lo esperan con ensureLazy (go/loadSession).
   blockNames = Object.fromEntries(directory.blocks.map(b => [b.id, b.name.split(" · ")[0]]));
+  // Sin controlador todavía no hay copias accesibles. No esperar a que
+  // termine una primera instalación, que puede necesitar la red.
+  const controlled = navigator.serviceWorker?.controller;
+  const inventory = enableDownloads() ? downloadCommand("packs-list").then(data => {
+    const before = [...savedDownloads.values()].map(pack => `${pack.id}:${pack.savedAt ?? ""}`).sort().join("|");
+    updateDownloads(data);
+    const after = [...savedDownloads.values()].map(pack => `${pack.id}:${pack.savedAt ?? ""}`).sort().join("|");
+    if ((!activeView || activeView === "home") && before !== after) home();
+  }).catch(() => {}) : null;
+  initialDownloads = controlled ? inventory : Promise.resolve();
   await progress.migrateLegacy();
   // Antes de que una respuesta nueva sustituya las fechas que ya había.
   await progress.seedStudyDays().catch(() => {});
@@ -4645,7 +4685,8 @@ async function init() {
     if (saved?.built && saved.built === directory.built) for (const id of saved.ids) excludedReviews.add(id);
   } catch { /* Sin exclusiones guardadas. */ }
   await progress.recoverReviewAnswers(async items => {
-    const { references } = await reviewSources(items);
+    await initialDownloads;
+    const { references } = await reviewSources(items, true);
     return id => references.has(id) ? usableForStudy(references.get(id)) : undefined;
   }).catch(() => {});
   await refreshCards();
@@ -4721,7 +4762,7 @@ async function init() {
     const key = event.key.toLowerCase();
     const resultShortcut = activeView === "results" && ["e", "p", "arrowleft", "arrowright", "enter"].includes(key);
     if ((activeView !== "session" && !resultShortcut) || document.querySelector("dialog[open]") || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
-        event.target.closest("input, textarea, select, [contenteditable], #question-pdf")) return;
+        event.target.closest("input, textarea, select, [contenteditable], #question-pdf, .reading-code")) return;
     if (activeView === "session" && key === "h") {
       const sheet = get("study-sheet") ?? get("exam-sheet");
       if (sheet) {
@@ -4746,12 +4787,6 @@ async function init() {
       event.preventDefault();
     }
   });
-  if (enableDownloads()) downloadCommand("packs-list").then(data => {
-    const before = [...savedDownloads.values()].map(pack => `${pack.id}:${pack.savedAt ?? ""}`).sort().join("|");
-    updateDownloads(data);
-    const after = [...savedDownloads.values()].map(pack => `${pack.id}:${pack.savedAt ?? ""}`).sort().join("|");
-    if (activeView === "home" && before !== after) home();
-  }).catch(() => {});
   session = await progress.activeExam();
   if (session?.paused) {
     pausedExam = session;
