@@ -118,6 +118,11 @@ body.of[data-sesion] .page { padding-bottom: calc(24px + env(safe-area-inset-bot
 .of .mas-theme-options label { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 10px 6px; border: 1px solid var(--of-edge); border-radius: var(--of-r); background: var(--of-sheet); cursor: pointer; font-weight: 600; }
 .of .mas-theme-options label:has(input:checked) { background: var(--of-soft); border-color: var(--of-brand); color: var(--of-brand); font-weight: 750; }
 .of .mas-theme-options input { accent-color: var(--of-brand); width: 20px; height: 20px; }
+.of .mas-shortcuts { display: flex; align-items: center; gap: 10px; min-height: 48px; margin-top: var(--of-s2); font-weight: 600; cursor: pointer; }
+.of .mas-shortcuts input { accent-color: var(--of-brand); width: 20px; height: 20px; }
+.of .mas-theme h3 ~ h3 { margin-top: var(--of-s4); }
+/* Sin atajos, sus pistas no se anuncian (sin mover el resto del pie). */
+html[data-sin-atajos] .session-hints, html[data-sin-atajos] .recall-prompt small { visibility: hidden; }
 .of .mas-legacy { display: block; padding: 0 var(--of-s6) var(--of-s6); color: var(--of-sub); font-weight: 650; }
 @media (min-width: 1060px) {
   .of .mas-panel { left: 50%; right: auto; bottom: 24px; width: min(560px, 92vw); transform: translateX(-50%); border-radius: var(--of-card); }
@@ -147,6 +152,8 @@ body.of[data-sesion] .legal-foot { display: none; }
 }
 .of .of-home button.tile { width: 100%; border: 0; background: none; font: inherit; color: inherit; text-align: left; }
 .of .of-home button.label { border: 0; min-height: 44px; cursor: pointer; }
+/* Plazo que se acaba: fila completa bajo el título, sin mover la rejilla. */
+.of .of-home .home-deadline { flex: 0 0 100%; max-width: none; }
 /* Selector de oposición en Inicio: pastilla con el chevron nativo del
    <select>, distinguible de las insignias pasivas (.label) sin flecha. */
 .of .of-home #home-program {

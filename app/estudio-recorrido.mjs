@@ -116,6 +116,60 @@ export function examRecord({ ids, answers }, bank) {
   return { questions: rows, answers: realign({ ids, index: 0, answers }, rows).answers, missing: ids.length - rows.length };
 }
 
+// Media de las primeras partes TAI recientes (bloques I a IV, sobre 80).
+export const TAI_QUOTA = { b1: 21, b2: 13, b3: 24, b4: 22 };
+
+function mixed(items, random) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+// Sorteo con reparto por bloque en proporción a `weights` (restos mayores). Lo
+// que no dé un bloque (nombrado en `short`) lo completan los demás.
+export function quotaSample(rows, count, weights, random = Math.random) {
+  const blocks = Object.keys(weights);
+  const total = blocks.reduce((sum, block) => sum + weights[block], 0);
+  const exact = blocks.map(block => count * weights[block] / total);
+  const quotas = exact.map(Math.floor);
+  blocks.map((_, i) => i).sort((a, b) => (exact[b] - quotas[b]) - (exact[a] - quotas[a]) || a - b)
+    .slice(0, count - quotas.reduce((sum, n) => sum + n, 0)).forEach(i => quotas[i]++);
+  const pool = mixed(rows, random), seen = new Set(), picked = [];
+  const take = (matches, limit) => {
+    let taken = 0;
+    for (const question of pool) {
+      if (taken >= limit) break;
+      const key = questionKey(question);
+      if (seen.has(key) || !matches(question)) continue;
+      seen.add(key);
+      picked.push(question);
+      taken++;
+    }
+    return taken;
+  };
+  const short = blocks.filter((block, i) => take(question => question.b === block, quotas[i]) < quotas[i]);
+  take(() => true, count - picked.length);
+  return { rows: mixed(picked, random), short };
+}
+
+// El índice publicado puede no traer `program` en la convocatoria: se deduce del id.
+const eventPrograms = [[/^tai-/, "tai-2026"], [/^cyl-soporte-/, "cyl-soporte-2026"], [/^gsi-/, "gsi-2026"]];
+
+// Inscripción abierta de la oposición activa que cierra en `days` días o menos.
+// Las fechas son días civiles de Madrid («AAAA-MM-DD»).
+export function closingSoon(events, program, today, days = 10) {
+  for (const event of events ?? []) {
+    const own = event.program ?? eventPrograms.find(([pattern]) => pattern.test(event.id))?.[1];
+    if (own !== program || !(today >= event.start)) continue;
+    const left = Math.round((Date.parse(event.end) - Date.parse(today)) / 86_400_000);
+    if (left >= 0 && left <= days) return { event, left };
+  }
+  return null;
+}
+
 // Días seguidos de estudio («AAAA-MM-DD»); si hoy aún no se ha estudiado, cuenta desde ayer.
 export function studyStreak(days, today) {
   const done = new Set(days);

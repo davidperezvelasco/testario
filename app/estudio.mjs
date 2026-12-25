@@ -1,7 +1,7 @@
 import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
 import { enableDownloads, watchUpdate, applyUpdate, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
-import { examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, realign, realignCase, studyStreak } from "./estudio-recorrido.mjs";
+import { closingSoon, examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, quotaSample, realign, realignCase, studyStreak, TAI_QUOTA } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
 
@@ -452,6 +452,17 @@ function closeMasSheet(restoreFocus = false) {
   if (restoreFocus) toggle?.focus();
 }
 
+/* Atajos de una tecla (WCAG 2.1.4): activos salvo que se apaguen en «Más». */
+const shortcutsKey = "opofuente-atajos-v1";
+let singleKeys = true;
+function savedShortcuts() {
+  try { return localStorage.getItem(shortcutsKey) !== "off"; } catch { return true; }
+}
+function applyShortcuts(on) {
+  singleKeys = on;
+  document.documentElement.toggleAttribute("data-sin-atajos", !on);
+}
+
 /* Señal de sesión U4 (contrato-u4.md): B pone lectura/enfoque; C, practica/examen. */
 function setSesion(valor) {
   if (valor) document.body.dataset.sesion = valor;
@@ -679,6 +690,15 @@ async function home() {
     <path d="M77 138h320v7H77zm9 10h300v9H86z" fill="#a8c6a9"/>
     <path d="M86 274h300v7H86zm-10 9h304v7H76zm-10 9h300v7H66zm-10 9h300v9H56z" fill="#a9c5a5"/>
     <path d="M0 310q44-55 94-17 42-5 63 17" fill="#3d7963"/></svg>`;
+  const cierre = closingSoon(directory.convocatorias?.events, libraryChoice.program, madridDay.format(now));
+  const diaCierre = cierre ? dayLabel(cierre.event.end).replace(/ de \d{4}$/, "") : "";
+  const avisoCierre = cierre ? `<div class="panel tight home-deadline"><button type="button" class="tile" data-go="agenda">
+      <span class="symbol amber">${icoBookmark}</span>
+      <span class="grow"><strong>Inscripción ${esc(programShort(libraryChoice.program))}: ${cierre.left ?
+        `hasta el ${esc(diaCierre)} · ${cierre.left === 1 ? "queda 1 día" : `quedan ${cierre.left} días`}` :
+        `cierra hoy, ${esc(diaCierre)}`}</strong><small>Comprueba el plazo oficial en Convocatorias</small></span>
+      ${icoChevron}
+    </button></div>` : "";
   const detallePaso = paso.detalle || "";
   const btnExam = pausedExam
     ? `<button type="button" class="action soft" id="resume-exam">Continuar simulacro guardado ${icoArrow}</button>` : "";
@@ -712,7 +732,7 @@ async function home() {
     </div></section>`;
   setMain("home", `
   <div class="of-home">
-    <div class="split wrap"><div><p class="home-brand" aria-hidden="true">${icoLogo}<span>Testario</span></p><p class="eyebrow">${esc(fecha)}</p><h1>Tu estudio de hoy</h1></div><label class="home-program-field"><span class="sr-only">Oposición activa</span><select id="home-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label></div>
+    <div class="split wrap"><div><p class="home-brand" aria-hidden="true">${icoLogo}<span>Testario</span></p><p class="eyebrow">${esc(fecha)}</p><h1>Tu estudio de hoy</h1></div><label class="home-program-field"><span class="sr-only">Oposición activa</span><select id="home-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>${avisoCierre}</div>
     ${feature}${inicioAccesos}
     ${due ? `<div class="panel tight"><button type="button" class="tile" id="home-review">
       <span class="symbol amber">${icoCards}</span>
@@ -1438,8 +1458,8 @@ function examSetup() {
     const scope = data.get("program");
     if (data.get("origin") && !origin) throw Error("No se pudo cargar la convocatoria.");
     const bank = await questions(origin?.blocks ?? (block ? [block] : scopeBlocks(scope)));
-    const missing = (bank.missingBlocks ?? [])
-      .map(id => directory.blocks.find(b => b.id === id)?.name.split(" · ")[0] ?? id).join(", ");
+    const blockLabels = ids => ids.map(id => directory.blocks.find(b => b.id === id)?.name.split(" · ")[0] ?? id).join(", ");
+    const missing = blockLabels(bank.missingBlocks ?? []);
     // Un examen recortado pasaría por completo: el oficial no empieza.
     if (bank.partial && (origin || !missing)) throw Error(missing ?
       `No se puede abrir el examen completo. Conéctate o descarga: ${missing}.` :
@@ -1456,13 +1476,17 @@ function examSetup() {
     // La misma regla que la corrección: answerProof().
     const rows = bank.filter(p => usableForStudy(p) && p.proof === "oficial" && !orientative.has(p.exam) &&
       (withOrientative || answerProof(p) !== "Respuesta orientativa") && !p.outsideProgram && (!scope || matchesStudyScope(p.b, p.t, scope)));
-    const wanted = Number(data.get("count")), sample = studySample(rows, wanted);
+    const wanted = Number(data.get("count"));
+    // TAI con todos los bloques: como la primera parte, sin preguntas de supuestos.
+    const { rows: sample, short } = scope === "tai" && !block ?
+      quotaSample(rows.filter(p => !p.context), wanted, TAI_QUOTA) : { rows: studySample(rows, wanted), short: [] };
     if (bank.partial && sample.length && !await askConfirm({ title: "Solo con tus descargas",
       message: `Sin descargar: ${missing}. El simulacro saldrá solo con las preguntas que tienes guardadas.`,
       confirmLabel: "Usar mis descargas", cancelLabel: "Cancelar" })) return { origin, rows: [], cancelled: true };
     return { origin, rows: sample, partial: bank.partial, orientative: withOrientative,
       notice: sample.length && sample.length < wanted ? `Solo hay ${number.format(sample.length)} preguntas${
-        withOrientative ? "" : " con clave oficial"} para esta selección.` : "" };
+        withOrientative ? "" : " con clave oficial"} para esta selección.` :
+        short.length ? `Sin preguntas suficientes de ${blockLabels(short)}: se completa con los demás bloques.` : "" };
   };
   if (get("exam-resume")) get("exam-resume").onclick = resumeExam;
   if (get("exam-discard")) get("exam-discard").onclick = async () => {
@@ -4822,7 +4846,17 @@ async function init() {
     input.checked = input.value === (["light", "dark"].includes(theme) ? theme : "auto");
     input.addEventListener("change", () => applyTheme(input.value));
   });
+  applyShortcuts(savedShortcuts());
+  const atajos = get("mas-shortcuts");
+  if (atajos) {
+    atajos.checked = singleKeys;
+    atajos.addEventListener("change", () => {
+      try { localStorage.setItem(shortcutsKey, atajos.checked ? "on" : "off"); } catch { /* Solo cambia esta sesión. */ }
+      applyShortcuts(atajos.checked);
+    });
+  }
   document.addEventListener("keydown", event => {
+    if (!singleKeys) return;
     const key = event.key.toLowerCase();
     const resultShortcut = activeView === "results" && ["e", "p", "arrowleft", "arrowright", "enter"].includes(key);
     if ((activeView !== "session" && !resultShortcut) || document.querySelector("dialog[open]") || event.repeat || event.ctrlKey || event.altKey || event.metaKey ||
@@ -4837,6 +4871,8 @@ async function init() {
       return;
     }
     const index = /^[1-4]$/.test(key) ? Number(key) - 1 : key.length === 1 ? "abcd".indexOf(key) : -1;
+    // Sobre «Salir», «Saltar» o un menú, una letra suelta no responde.
+    if (index >= 0 && event.target.closest("button, a, summary") && !event.target.closest("[data-choice]")) return;
     const target = index >= 0 ? main.querySelector(`[data-choice="${index}"]:enabled`)
       : key === "m" ? get("doubt") : key === "!" ? get("report") : key === "s" ? get("skip-question")
       : key === "arrowleft" ? (activeView === "results" ? get("previous-result") : get("previous"))

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { closingSoon, quotaSample, TAI_QUOTA } from "../app/estudio-recorrido.mjs";
 
 const BASE = "https://example.test/app/";
 const INDEX = BASE + "estudio-datos/indice.json";
@@ -180,7 +181,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v59");
+  const shell = sw.store("opofuente-estudio-shell-v60");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -552,7 +553,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v59");
+    const shell = sw.store("opofuente-estudio-shell-v60");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -875,6 +876,7 @@ test("Inicio: ni el inventario ni el progreso guiado tardíos cambian la vista o
       progress: { allGuidedStudies: async () => { if (delay === "guided") await gate; return []; } },
       savedDownloads: new Map(), initialDownloads: null, loadedPacks: false, launchVersion: 0, homeVersion: undefined,
       cards: new Map(), directory: {}, libraryChoice: {}, getProgram() {}, directoryPrograms: () => [],
+      closingSoon, madridDay: { format: () => "" },
       packPracticeKey: "test", localStorage: { getItem: () => JSON.stringify({ [pack.id]: saved }) },
       savedPractice: () => null, pausedExam: null, siguientePaso: () => ({}), civilDate: { format: () => "" },
       esc: String, get: () => null, setMain, setSesion() {}, offerUpdate() {}, activeView: "home",
@@ -1215,7 +1217,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v59");
+  const shell = sw.store("opofuente-estudio-shell-v60");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1335,7 +1337,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v59");
+  const shell = sw.store("opofuente-estudio-shell-v60");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1470,7 +1472,7 @@ test("simulacro aleatorio: oposición activa preseleccionada, sin fuera de progr
     const loadExamRows = run(scopes + setup + select, {
       get: () => form, getProgram: () => scope, programScope: id => id, directory, questions: async () => bank,
       option: value => `[${value}]`, number: new Intl.NumberFormat("es-ES"), usableForStudy: () => true,
-      studySample: (rows, count) => rows.slice(0, count),
+      studySample: (rows, count) => rows.slice(0, count), quotaSample, TAI_QUOTA,
     }, "return loadExamRows;");
     assert.equal(form.elements.program.value, scope);
     assert.equal(form.elements.block.innerHTML, ["", ...blocks].map(id => `[${id}]`).join(""));
@@ -1478,7 +1480,9 @@ test("simulacro aleatorio: oposición activa preseleccionada, sin fuera de progr
     const random = await loadExamRows(data());
     assert.deepEqual(random.rows.map(p => p.id), [own]);
     assert.match(random.notice, /Solo hay 1 preguntas/);
-    assert.equal((await loadExamRows(data({ count: "1" }))).notice, "");
+    // TAI reparte por bloques: la única pregunta cubre la cuota de otro y se avisa.
+    assert.equal((await loadExamRows(data({ count: "1" }))).notice,
+      scope === "tai" ? "Sin preguntas suficientes de b3: se completa con los demás bloques." : "");
     assert.deepEqual((await loadExamRows(data({ program: "" }))).rows.map(p => p.id), ["tai", "cyl", "gsi"]);
     assert.deepEqual((await loadExamRows(data({ origin: "e" }))).rows.map(p => p.id), bank.map(p => p.id), "el oficial, entero");
   }
@@ -1533,7 +1537,7 @@ async function examPage({ saved = [], choice = true, online = false, broken = fa
     },
     blocksForTopics: () => undefined, pdfTopicFor: () => undefined, packRows: data => data.rows ?? data, notify() {},
     askConfirm: async options => { asked.push(options); return choice; }, studySample: (rows, count) => rows.slice(0, count),
-    usableForStudy: () => true, number: new Intl.NumberFormat("es-ES"),
+    quotaSample, TAI_QUOTA, usableForStudy: () => true, number: new Intl.NumberFormat("es-ES"),
   }, "return loadExamRows;");
   return { asked, load: (fields = {}) => loadExamRows(new Map(Object.entries({ count: "80", program: "tai", ...fields }))) };
 }
@@ -1558,7 +1562,8 @@ test("simulacro aleatorio sin conexión: solo con confirmación cuando faltan bl
   const sample = await yes.load();
   assert.deepEqual([sample.rows.map(p => p.id), sample.partial], [["uno"], true]);
   const covered = await examPage({ saved: ["b1", "b2"] });
-  assert.deepEqual((await covered.load()).rows.map(p => p.id), ["uno", "dos"]);
+  // El sorteo mezcla: importa cuáles salen, no el orden.
+  assert.deepEqual((await covered.load()).rows.map(p => p.id).sort(), ["dos", "uno"]);
   assert.equal(covered.asked.length, 0, "TAI no necesita Castilla y León");
 });
 
@@ -1634,7 +1639,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v59");
+  const shell = sw.store("opofuente-estudio-shell-v60");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -2303,4 +2308,156 @@ test("vista imprimible: una sola preparación y se descarta si se cambia de pant
   }
   assert.deepEqual(notices, ["caída fail"]);
   assert.match(await readFile(new URL("../app/estudio.mjs", import.meta.url), "utf8"), /printable: "Vista imprimible"/);
+});
+
+// Azar fijo (LCG) para sorteos repetibles.
+const seeded = (seed = 1) => () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+const countBlocks = rows => Object.fromEntries(Object.keys(TAI_QUOTA).map(b => [b, rows.filter(p => p.b === b).length]));
+
+test("simulacro TAI: reparto exacto por bloques, sin repetidas y completando el que no llega", () => {
+  const rows = Object.keys(TAI_QUOTA).flatMap(b => Array.from({ length: 60 }, (_, i) => ({ id: `${b}-${i}`, b })));
+  rows.push({ id: "gemela", b: "b2", studyKey: "b1-0" });
+  const random = seeded();
+  for (const [count, expected] of [[15, [4, 2, 5, 4]], [30, [8, 5, 9, 8]], [50, [13, 8, 15, 14]],
+    [80, [21, 13, 24, 22]], [100, [26, 16, 30, 28]]]) {
+    const drawn = quotaSample(rows, count, TAI_QUOTA, random);
+    assert.deepEqual(Object.values(countBlocks(drawn.rows)), expected, String(count));
+    assert.equal(new Set(drawn.rows.map(p => p.studyKey || p.id)).size, count);
+    assert.deepEqual(drawn.short, []);
+  }
+  const scarce = quotaSample(rows.filter(p => p.b !== "b3" || Number(p.id.slice(3)) < 5), 80, TAI_QUOTA, seeded(7));
+  assert.deepEqual([scarce.rows.length, countBlocks(scarce.rows).b3, scarce.short], [80, 5, ["b3"]]);
+  assert.equal(new Set(scarce.rows.map(p => p.id)).size, 80);
+  const tiny = quotaSample(rows.slice(0, 3), 80, TAI_QUOTA, seeded(3));
+  assert.equal(tiny.rows.length, 3);
+});
+
+test("simulacro TAI publicado: sin supuestos y cada bloque en su cuota, 200 sorteos por cantidad", async t => {
+  const edition = await publicEdition();
+  if (!edition) return t.skip("Sin edición pública local");
+  const { directory, blocks } = edition;
+  const block = await pageBlock("const gradable =", "const button =") +
+    await pageBlock("function matchesStudyScope", "function studyTopicOptions") +
+    await pageBlock("const acceptsProposals", "const civilDate") +
+    await pageBlock("function answerProof", "function answerBody") +
+    await pageBlock("  const loadExamRows = async data => {", '  if (get("exam-resume"))');
+  let pool;
+  const { loadExamRows } = run(block, {
+    directory, questions: async ids => ids.flatMap(id => blocks.get(id)), scopeBlocks: () => Object.keys(TAI_QUOTA),
+    studySample: rows => rows, number: new Intl.NumberFormat("es-ES"), TAI_QUOTA,
+    quotaSample: (rows, count, weights) => quotaSample(pool = rows, count, weights, () => 0),
+  }, "return { loadExamRows };");
+  const first = await loadExamRows(new Map([["program", "tai"], ["count", "80"]]));
+  assert.equal(first.notice, "");
+  assert.ok(pool.every(p => !p.context));
+  const unique = [...new Map(pool.map(p => [p.studyKey || p.id, p])).values()];
+  t.diagnostic(`TAI sin supuestos: ${pool.length} candidatas, ${unique.length} distintas ${JSON.stringify(countBlocks(unique))}`);
+  const random = seeded(11);
+  for (const count of [15, 30, 50, 80, 100]) {
+    const quota = Object.values(countBlocks(quotaSample(pool, count, TAI_QUOTA, random).rows));
+    for (let i = 0; i < 200; i++) {
+      const drawn = quotaSample(pool, count, TAI_QUOTA, random);
+      assert.equal(drawn.rows.length, count);
+      assert.equal(new Set(drawn.rows.map(p => p.studyKey || p.id)).size, count);
+      assert.deepEqual(Object.values(countBlocks(drawn.rows)), quota);
+      assert.ok(drawn.rows.every(p => !p.context));
+    }
+    Object.values(TAI_QUOTA).forEach((n, i) => assert.ok(Math.abs(quota[i] - count * n / 80) < 1, `${count}: ${quota}`));
+  }
+});
+
+test("plazo de inscripción: diez días o menos, por día de Madrid y sin `program` en el índice", async () => {
+  const { madridDay } = run(await pageBlock("const civilDate", "const dayLabel"), {}, "return { madridDay };");
+  const events = [{ id: "tai-age-2026", start: "2026-11-27", end: "2026-12-29" },
+    { id: "cyl-soporte-libre-2025", start: "2026-11-19", end: "2026-12-18" }];
+  const zone = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
+  try {
+    for (const [day, left] of [[18, null], [19, 10], [28, 1], [29, 0], [30, null]]) {
+      for (const time of ["00:00", "23:59"]) {
+        const today = madridDay.format(new Date(`2026-12-${day}T${time}:00+01:00`));
+        assert.equal(closingSoon(events, "tai-2026", today)?.left ?? null, left, `${day} ${time}`);
+      }
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone;
+  }
+  assert.equal(closingSoon(events, "gsi-2026", "2026-12-25"), null);
+  assert.equal(closingSoon(events, "cyl-soporte-2026", "2026-12-25"), null);
+  assert.equal(closingSoon(events, "cyl-soporte-2026", "2026-12-18").left, 0);
+  assert.equal(closingSoon([{ ...events[0], id: "otra", program: "gsi-2026" }], "gsi-2026", "2026-12-25").left, 4);
+  assert.equal(closingSoon(events, "tai-2026", "2026-11-26"), null, "sin abrir todavía");
+  assert.equal(closingSoon(undefined, "tai-2026", "2026-12-25"), null);
+});
+
+test("Inicio: avisa del cierre de la oposición activa y enlaza con Convocatorias", async () => {
+  const code = await pageBlock("function packPractices()", "// Antes un supuesto descargado") +
+    await pageBlock("async function home()", "async function continuePractice");
+  const show = async (program, today) => {
+    let html;
+    const api = run(code, {
+      cards: new Map(), savedDownloads: new Map(), initialDownloads: null, launchVersion: 0, homeVersion: undefined,
+      directory: { convocatorias: { events: [{ id: "tai-age-2026", start: "2026-11-27", end: "2026-12-29" }] } },
+      libraryChoice: { program }, getProgram() {}, directoryPrograms: () => [], programShort: () => "TAI",
+      packPracticeKey: "test", localStorage: { getItem: () => null }, savedPractice: () => null, pausedExam: null,
+      progress: { allGuidedStudies: async () => [] }, siguientePaso: () => ({}), civilDate: { format: () => "" },
+      closingSoon, madridDay: { format: () => today }, dayLabel: () => "29 de diciembre de 2026",
+      esc: String, number: new Intl.NumberFormat("es-ES"), get: () => null, setMain: (view, content) => { html = content; },
+      setSesion() {}, offerUpdate() {},
+    }, "return { home };");
+    await api.home();
+    return html;
+  };
+  const html = await show("tai-2026", "2026-12-25");
+  assert.match(html, /data-go="agenda"/);
+  assert.match(html, /Inscripción TAI: hasta el 29 de diciembre · quedan 4 días/);
+  assert.match(html, /Comprueba el plazo oficial/);
+  assert.match(await show("tai-2026", "2026-12-28"), /queda 1 día/);
+  assert.match(await show("tai-2026", "2026-12-29"), /Inscripción TAI: cierra hoy/);
+  assert.doesNotMatch(await show("tai-2026", "2026-12-30"), /Inscripción/);
+  assert.doesNotMatch(await show("gsi-2026", "2026-12-25"), /Inscripción/);
+});
+
+test("atajos de una tecla: no responden sobre otros controles y se pueden apagar", async () => {
+  const block = await pageBlock("const shortcutsKey", "/* Señal de sesión U4") +
+    "function boot() {\n" + await pageBlock("  applyShortcuts(savedShortcuts());", "  session = await progress.activeExam();") + "}\n";
+  const stored = new Map();
+  const load = () => {
+    const clicks = [], attributes = new Set(), box = { addEventListener: (type, fn) => { box.change = fn; } };
+    let keydown;
+    const target = name => ({ disabled: false, click: () => clicks.push(name) });
+    run(block, {
+      localStorage: { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value) },
+      document: { addEventListener: (type, fn) => { keydown = fn; }, querySelector: () => null,
+        documentElement: { toggleAttribute: (name, on) => on ? attributes.add(name) : attributes.delete(name) } },
+      get: id => id === "mas-shortcuts" ? box : target(id), main: { querySelector: selector => target(selector) },
+      activeView: "session", requestAnimationFrame() {}, fitExamSheet() {},
+    }, "boot();");
+    // closest() de un elemento con las etiquetas dadas, dentro de la sesión.
+    const press = (key, ...tags) => {
+      const before = clicks.length;
+      keydown({ key, preventDefault() {}, target: { closest: selector =>
+        selector.split(",").some(part => tags.includes(part.trim())) ? {} : null } });
+      return clicks.length > before;
+    };
+    return { press, box, attributes };
+  };
+  const on = load();
+  assert.equal(on.box.checked, true);
+  for (const key of ["a", "b", "c", "d", "1", "2", "3", "4"]) {
+    for (const tag of ["button", "a", "summary"]) assert.equal(on.press(key, tag), false, `${key} en ${tag}`);
+    assert.equal(on.press(key), true, `${key} en el contenido`);
+    assert.equal(on.press(key, "button", "[data-choice]"), true, `${key} en una opción`);
+  }
+  on.box.checked = false;
+  on.box.change();
+  assert.ok(on.attributes.has("data-sin-atajos"));
+  const off = load();
+  assert.equal(off.box.checked, false, "se conserva al recargar");
+  assert.ok(off.attributes.has("data-sin-atajos"));
+  for (const key of ["a", "1", "h", "m", "s", "ArrowRight", "Enter", " "]) assert.equal(off.press(key), false, key);
+  const [html, css] = await Promise.all(["estudio.html", "estudio-shell.css"]
+    .map(name => readFile(new URL(`../app/${name}`, import.meta.url), "utf8")));
+  assert.match(html, /id="mas-shortcuts" checked> Atajos de una tecla/);
+  assert.match(css, /html\[data-sin-atajos\] \.session-hints/);
 });
