@@ -205,6 +205,7 @@ test("simulacro: un examen propone el formato de su programa, no el de la oposic
     { id: "cyl-soporte-2026", scope: "cyl", exam: { questions: 80, minutes: 97, denom: 4 } },
     { id: "gsi-2026", scope: "gsi", exam: { questions: 100, minutes: 100, denom: 3 } },
   ];
+  programs[0].exam.timedQuestions = 100;
   const index = await read("publicacion/web/estudio-datos/indice.json").then(JSON.parse, () => null);
   const published = index?.examsFile ? JSON.parse(await read(`publicacion/web/estudio-datos/${index.examsFile}`)) : [];
   const catalog = [{ id: "INAP · GSI libre 2016", title: "GSI libre 2016", count: 159 },
@@ -219,7 +220,7 @@ test("simulacro: un examen propone el formato de su programa, no el de la oposic
   const own = formats("tai-2026");
   for (const p of programs) assert.deepEqual(formats(p.id), own, p.id);
   assert.deepEqual(own.slice(0, 6).map(({ minutes, denom }) => [minutes, denom]),
-    [[159, 3], [15, 3], [239, 3], [97, 4], [240, 3], [45, 0]]);
+    [[159, 3], [12, 3], [191, 3], [97, 4], [240, 3], [45, 0]]);
   own.forEach(({ minutes, denom }, i) => {
     assert.ok(minutes >= 1 && minutes <= 240, catalog[i].id);
     if (catalog[i].minutes) assert.equal(minutes, catalog[i].minutes, catalog[i].id);
@@ -246,6 +247,8 @@ test("simulacro: cambiar de programa aplica su formato de examen", async () => {
     { id: "cyl-soporte-2026", scope: "cyl", name: "CyL", exam: { questions: 80, minutes: 97, denom: 4 } },
     { id: "gsi-2026", scope: "gsi", name: "GSI", exam: { questions: 100, minutes: 100, denom: 3 } },
   ]);
+  // Con el índice publicado antes del campo, el ritmo sale de la reserva de la app.
+  const fallback = [{ id: "tai-2026", exam: { questions: 80, minutes: 120, timedQuestions: 100, denom: 3 } }];
   let active = "tai-2026";
   const count = { value: "", set innerHTML(html) { this.value = /value="(\d+)" selected/.exec(html)[1]; } };
   const elements = { block: { value: "" }, program: { value: "" }, origin: { value: "" }, count,
@@ -253,6 +256,7 @@ test("simulacro: cambiar de programa aplica su formato de examen", async () => {
   const nodes = new Map([["exam-form", { elements }]]);
   const paper = { id: "oficial", title: "Oficial", minutes: 45, denom: 2, count: 10 };
   const scope = {
+    fallbackPrograms: fallback,
     programEntry: id => programs.find(p => p.id === id), directoryPrograms: () => programs,
     getProgram: () => active, programScope: id => programs.find(p => p.id === id).scope,
     directory: { blocks: [], exams: [paper] }, pausedExam: null, number: new Intl.NumberFormat("es-ES"),
@@ -265,7 +269,10 @@ test("simulacro: cambiar de programa aplica su formato de examen", async () => {
   run(block, scope, "examSetup();");
   const shown = () => [Number(count.value), Number(elements.minutes.value), Number(elements.denom.value)];
   const choose = program => { elements.program.value = program; elements.program.onchange(); };
-  const format = id => { const { questions, minutes, denom } = programs.find(p => p.id === id).exam; return [questions, minutes, denom]; };
+  const format = id => {
+    const { questions, denom } = programs.find(p => p.id === id).exam;
+    return [questions, { "tai-2026": 96, "cyl-soporte-2026": 97, "gsi-2026": 100 }[id], denom];
+  };
   for (const p of programs) {
     choose(p.scope);
     assert.deepEqual(shown(), format(p.id), p.id);
@@ -286,6 +293,32 @@ test("simulacro: cambiar de programa aplica su formato de examen", async () => {
   elements.block.value = "b1";
   elements.block.onchange?.();
   assert.equal(elements.minutes.value, 33, "cambiar de bloque conserva los ajustes");
+
+  // Cambiar la cantidad recalcula al ritmo del examen y lo explica.
+  const note = () => nodes.get("exam-note").textContent;
+  for (const [program, minutes] of [["tai", [18, 36, 60, 96, 120]], ["cyl", [18, 36, 61, 97, 121]], ["gsi", [15, 30, 50, 80, 100]]]) {
+    choose(program);
+    [15, 30, 50, 80, 100].forEach((n, i) => {
+      count.value = String(n);
+      elements.count.onchange();
+      assert.equal(elements.minutes.value, minutes[i], `${program} ${n}`);
+    });
+  }
+  const pick = n => { count.value = String(n); elements.count.onchange(); };
+  choose("tai");
+  pick(80);
+  assert.match(note(), /96 min: parte proporcional de los 120 oficiales\./);
+  pick(100);
+  assert.doesNotMatch(note(), /oficiales\./);
+  pick(15);
+  elements.minutes.value = "40";
+  elements.minutes.oninput();
+  assert.doesNotMatch(note(), /min:/, "con minutos a mano no se habla de proporción");
+  elements.origin.value = paper.id;
+  elements.origin.onchange();
+  elements.origin.value = "";
+  elements.origin.onchange();
+  assert.equal(elements.minutes.value, 18, "al volver manda la cantidad elegida");
 });
 
 test("hojas: cerradas sin casillas, páginas de 100 y saltos por posición original", async () => {

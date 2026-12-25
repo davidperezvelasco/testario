@@ -1596,6 +1596,7 @@ def main():
                          "name": meta["nombre"], "url": definicion.get("url"), "scope": meta["alcance"],
                          "exam": {"questions": meta["examen"]["preguntas"],
                                   "minutes": meta["examen"]["minutos"],
+                                  "timedQuestions": meta["examen"]["preguntas_en_tiempo"],
                                   "denom": meta["examen"]["denominador"]},
                          "topics": [t["id"] for t in temas],
                          "published": sum(t["id"] in publicados for t in temas)})

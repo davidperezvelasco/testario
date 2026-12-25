@@ -180,7 +180,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v58");
+  const shell = sw.store("opofuente-estudio-shell-v59");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -552,7 +552,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v58");
+    const shell = sw.store("opofuente-estudio-shell-v59");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1215,7 +1215,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v58");
+  const shell = sw.store("opofuente-estudio-shell-v59");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1335,7 +1335,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v58");
+  const shell = sw.store("opofuente-estudio-shell-v59");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1466,7 +1466,7 @@ test("simulacro aleatorio: oposición activa preseleccionada, sin fuera de progr
   const directory = { blocks: [{ id: "b1", name: "B1" }, { id: "cyl", name: "CyL" }], studyIndex: bank.map(p => [p.b, p.t]),
     exams: [{ id: "e", count: bank.length, blocks: ["b1", "cyl"] }] };
   for (const [scope, own, blocks] of [["tai", "tai", ["b1"]], ["cyl", "cyl", ["cyl"]], ["gsi", "gsi", ["b1"]]]) {
-    const form = { elements: { block: { value: "", innerHTML: "" }, program: { value: "" } } };
+    const form = { elements: { block: { value: "", innerHTML: "" }, program: { value: "" }, count: {}, minutes: {} } };
     const loadExamRows = run(scopes + setup + select, {
       get: () => form, getProgram: () => scope, programScope: id => id, directory, questions: async () => bank,
       option: value => `[${value}]`, number: new Intl.NumberFormat("es-ES"), usableForStudy: () => true,
@@ -1634,7 +1634,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v58");
+  const shell = sw.store("opofuente-estudio-shell-v59");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -2279,4 +2279,28 @@ test("Repaso: los apuntes vistos antes de responder llegan al pendiente y a la v
     await rate(4);
     assert.deepEqual(log, [expected, expected], name);
   }
+});
+
+test("vista imprimible: una sola preparación y se descarta si se cambia de pantalla", async () => {
+  const code = "let launchVersion = 0;\n" + await pageBlock("/* Preparar la hoja", "function printableView");
+  const notices = [];
+  const { preparePrintable, navigate } = run(code, { notify: text => notices.push(text) },
+    "return { preparePrintable, navigate: () => ++launchVersion };");
+  for (const away of ["", "navigate", "detach", "fail", "fail-away"]) {
+    const button = { textContent: "Vista imprimible", disabled: false, isConnected: true };
+    let release, built = 0, printed = 0;
+    const gate = new Promise((resolve, reject) => { release = { resolve, reject }; });
+    const build = async current => { built++; await gate; if (current()) printed++; };
+    const first = preparePrintable(button, build);
+    await preparePrintable(button, build);
+    assert.deepEqual([built, button.disabled, button.textContent], [1, true, "Preparando…"], away);
+    if (away === "navigate" || away === "fail-away") navigate();
+    if (away === "detach") button.isConnected = false;
+    if (away.startsWith("fail")) release.reject(Error(`caída ${away}`)); else release.resolve();
+    await first;
+    assert.equal(printed, Number(away === ""), away);
+    assert.deepEqual([button.disabled, button.textContent], [false, "Vista imprimible"], away);
+  }
+  assert.deepEqual(notices, ["caída fail"]);
+  assert.match(await readFile(new URL("../app/estudio.mjs", import.meta.url), "utf8"), /printable: "Vista imprimible"/);
 });

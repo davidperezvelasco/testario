@@ -518,6 +518,13 @@ test("copia: el ancla viaja con sus píxeles y no sobrevive a otros", async () =
   assert.equal(await saved(), undefined);
 });
 
+// Navegador sin navigator.locks, o con uno que se puede «cerrar» por pestaña.
+function useGlobal(t, name, value) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+  Object.defineProperty(globalThis, name, { configurable: true, value });
+  t.after(() => previous ? Object.defineProperty(globalThis, name, previous) : delete globalThis[name]);
+}
+
 test("repaso sin valorar: se aplica una vez, con su fecha, y aguanta datos rotos", async t => {
   const data = new Map();
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -525,6 +532,7 @@ test("repaso sin valorar: se aplica una vez, con su fecha, y aguanta datos rotos
   t.after(() => previous ? Object.defineProperty(globalThis, "localStorage", previous) : delete globalThis.localStorage);
   use({ getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)),
     removeItem: key => data.delete(key) });
+  useGlobal(t, "navigator", {});
   await progress.allCards();
   reset();
   const answered = Date.parse("2026-03-10T10:00:00Z");
@@ -594,6 +602,67 @@ test("repaso sin valorar: se aplica una vez, con su fecha, y aguanta datos rotos
   await progress.recoverReviewAnswers();
 });
 
+test("repaso en dos pestañas: una respuesta, un intento y la nota de su pestaña", async t => {
+  const data = new Map();
+  useGlobal(t, "localStorage", { getItem: key => data.get(key) ?? null,
+    setItem: (key, value) => data.set(key, String(value)), removeItem: key => data.delete(key) });
+  const held = new Set();
+  const locks = { async request(name, options, callback) {
+    if (typeof options === "function") [callback, options] = [options, {}];
+    if (held.has(name)) return callback(null);
+    held.add(name);
+    try { return await callback({ name }); } finally { held.delete(name); }
+  } };
+  const day = 86_400_000, start = Date.parse("2026-05-04T10:00:00Z");
+  const card = async id => (await progress.allCards()).find(row => row.id === id);
+  const state = async id => {
+    const row = await card(id);
+    return [row.attempts, row.hits, row.card.reps, +row.card.due - start];
+  };
+
+  for (const withLocks of [true, false]) {
+    useGlobal(t, "navigator", withLocks ? { locks } : {});
+    // Cada importación es una pestaña distinta.
+    const a = await import(`../app/estudio-progreso.mjs?a=${withLocks}`);
+    const b = await import(`../app/estudio-progreso.mjs?b=${withLocks}`);
+    await a.allCards();
+    await b.allCards();
+    await progress.allCards();
+    reset();
+    data.clear();
+    held.clear();
+    t.mock.timers.enable({ apis: ["Date"], now: start });
+    for (const [id, correct] of [["acierto", true], ["fallo", false], ["cerrada", true]]) {
+      a.holdReviewAnswer({ id, b: "b1" }, correct);
+    }
+    await b.recoverReviewAnswers();
+    assert.equal((await progress.allCards()).length, withLocks ? 0 : 3);
+    for (const [id, correct, grade] of [["acierto", true, "Easy"], ["fallo", false, "Again"]]) {
+      await a.answer({ id, b: "b1" }, correct, a.Rating[grade], true);
+      a.dropReviewAnswer(id);
+      assert.deepEqual(await state(id), [1, Number(correct), 1, (correct ? 8 : 1) * day], `${withLocks} ${id}`);
+      assert.equal((await card(id)).recovered, undefined);
+    }
+    // A se cierra sin valorar la tercera: cuenta una sola vez al volver.
+    held.clear();
+    await b.recoverReviewAnswers();
+    await b.recoverReviewAnswers();
+    assert.deepEqual(await state("cerrada"), [1, 1, 1, 3 * day], String(withLocks));
+    assert.equal(data.size, 0);
+    // Una respuesta nueva sobre la misma ficha sí cuenta.
+    t.mock.timers.tick(1000);
+    await a.answer({ id: "cerrada", b: "b1" }, true);
+    assert.equal((await card("cerrada")).attempts, 2);
+    t.mock.timers.reset();
+  }
+
+  // Un pendiente anterior, sin pestaña anotada, se recupera igual.
+  useGlobal(t, "navigator", { locks });
+  data.set("opofuente-repaso-pendiente-v1", JSON.stringify({ antigua: { block: "b1", correct: true, date: start } }));
+  await progress.recoverReviewAnswers();
+  assert.equal((await card("antigua")).attempts, 1);
+});
+
 test("Repaso: un acierto no vuelve el mismo día; fichas antiguas en aprendizaje, a los 3 días", async t => {
   await progress.allCards();
   reset();
@@ -660,6 +729,7 @@ test("repaso con apuntes: un día, consulta anotada, duda intacta y pendientes a
     getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, String(value)),
     removeItem: key => data.delete(key) } });
   t.after(() => previous ? Object.defineProperty(globalThis, "localStorage", previous) : delete globalThis.localStorage);
+  useGlobal(t, "navigator", {});
   await progress.allCards();
   reset();
   const start = Date.parse("2026-05-04T10:00:00Z"), day = 86_400_000;

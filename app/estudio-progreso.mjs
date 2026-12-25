@@ -224,6 +224,7 @@ function recordAnswer(card, correct, rating, now, clearDoubt = false, assisted =
   else if (card.last === false || card.missRecovery === 0) card.missRecovery = 1;
   else if (card.missRecovery === 1) delete card.missRecovery;
   card.last = correct;
+  delete card.recovered;
   if (clearDoubt && !assisted && rating >= Rating.Good && correct && card.doubt) {
     card.doubt = false;
     card.doubtAt = Number(now);
@@ -254,7 +255,27 @@ function edit(p, change, studied = false) {
 
 export function answer(p, correct, rating = correct ? Rating.Good : Rating.Again, clearDoubt = false, assisted = false) {
   if (p.keyState === "sin_verificar") throw Error("Clave sin verificar.");
-  return keepAfter(edit(p, card => recordAnswer(card, correct, rating, new Date(), clearDoubt, assisted), true));
+  // Solo valorar un repaso (clearDoubt) cierra la respuesta que se anotó aquí.
+  const date = clearDoubt ? ownReviews.get(p.id) : undefined;
+  return keepAfter(edit(p, card => date && card.recovered?.date === date ?
+    rateRecovered(card, correct, rating, assisted) :
+    recordAnswer(card, correct, rating, new Date(), clearDoubt, assisted), true));
+}
+
+// Sin navigator.locks otra pestaña pudo contar ya esta respuesta: se cambia la
+// nota sobre la ficha de antes, sin sumar otro intento.
+function rateRecovered(card, correct, rating, assisted) {
+  const now = new Date();
+  keepMarkDates(card);
+  card.card = scheduler.next(card.recovered.card ?? createEmptyCard(now), now, rating).card;
+  if (assisted) card.card.due = new Date(Number(now) + 86_400_000);
+  else if (rating >= Rating.Good && correct && card.doubt && !(card.doubtAt > card.recovered.date)) {
+    card.doubt = false;
+    card.doubtAt = Number(now);
+  }
+  delete card.recovered;
+  card.updated = Number(now);
+  return card;
 }
 
 // Respuestas de Repaso aún sin valorar. Van a localStorage porque se escribe al
@@ -275,12 +296,29 @@ function saveReviews(rows) {
   } catch { /* Sin almacenamiento: la respuesta se guarda al valorar, como antes. */ }
 }
 
+// Cada pestaña retiene un bloqueo mientras vive: así otra no recupera (y cuenta
+// dos veces) lo que aquí aún se puede valorar. Al cerrarse, se libera solo.
+const reviewLock = tab => `opofuente-repaso:${tab}`;
+const tabId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+const ownReviews = new Map();
+let tabLocked = false;
+function holdTab() {
+  const locks = globalThis.navigator?.locks;
+  if (tabLocked || !locks) return;
+  tabLocked = true;
+  locks.request(reviewLock(tabId), () => new Promise(() => {})).catch(() => { tabLocked = false; });
+}
+
 export function holdReviewAnswer(p, correct, assisted = false) {
   if (p.keyState === "sin_verificar") return;
-  saveReviews({ ...heldReviews(), [p.id]: { block: p.b, correct, date: Date.now(), ...(assisted && { assisted: true }) } });
+  holdTab();
+  const date = Date.now();
+  ownReviews.set(p.id, date);
+  saveReviews({ ...heldReviews(), [p.id]: { block: p.b, correct, date, tab: tabId, ...(assisted && { assisted: true }) } });
 }
 
 export function dropReviewAnswer(id) {
+  ownReviews.delete(id);
   const rows = heldReviews();
   if (!Object.hasOwn(rows, id)) return;
   delete rows[id];
@@ -289,7 +327,7 @@ export function dropReviewAnswer(id) {
 
 // Cuenta como «Bien» o «Repetir» con su fecha. Si la ficha se estudió desde
 // entonces (incluida esta misma respuesta, ya valorada), no suma otro intento.
-function applyHeldReview(id, { block, correct, date, assisted }) {
+function applyHeldReview(id, { block, correct, date, assisted, tab }) {
   return transaction(["cards", "settings"], "readwrite", tx => {
     const store = tx.objectStore("cards");
     const read = store.get(id);
@@ -297,9 +335,12 @@ function applyHeldReview(id, { block, correct, date, assisted }) {
       try {
         const card = read.result ?? empty(id, block);
         if (card.updated >= date) return;
+        // Si la pestaña puede seguir abierta, se guarda con qué rehacer la nota.
+        const before = tab && !globalThis.navigator?.locks ? { date, card: card.card } : null;
         // Una duda marcada después de responder se respeta.
         recordAnswer(card, correct, correct ? Rating.Good : Rating.Again, new Date(date), !(card.doubtAt > date), assisted === true);
         card.block = block;
+        if (before) card.recovered = before;
         store.put(card);
         putDay(tx, studyDay(date));
       } catch {
@@ -319,8 +360,16 @@ export async function recoverReviewAnswers(check) {
     try {
       const allowed = valid && eligible(id);
       if (allowed === undefined) continue; // Sin cobertura, se reintenta al arrancar.
-      if (allowed) await applyHeldReview(id, row);
-      dropReviewAnswer(id);
+      const apply = async () => {
+        // Mientras se comprobaba, pudo valorarse o anotarse otra respuesta.
+        if (heldReviews()[id]?.date !== row?.date) return;
+        if (allowed) await applyHeldReview(id, row);
+        dropReviewAnswer(id);
+      };
+      const locks = globalThis.navigator?.locks;
+      if (locks && typeof row?.tab === "string") {
+        await locks.request(reviewLock(row.tab), { ifAvailable: true }, lock => lock && apply());
+      } else await apply();
     } catch { /* Se reintenta en el próximo arranque. */ }
   }
 }

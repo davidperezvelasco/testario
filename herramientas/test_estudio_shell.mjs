@@ -151,7 +151,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v58/);
+  assert.match(sw, /opofuente-estudio-shell-v59/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];
@@ -310,10 +310,10 @@ test("U6-G1 Más: inert al abrir, foco contenido y backdrop fuera del tabulador"
 test("U6-G1 simulacro: defecto por programa, Anterior en el pie y reloj 1 s/250 ms", async () => {
   const mjs = await read("estudio.mjs");
   // Defecto por programa (indice.json → programs) y aviso sin dato oficial.
-  assert.match(mjs, /find\(p => scope && p\.scope === scope\) \?\? programEntry\(getProgram\(\)\)\)\?\.exam;/);
-  assert.match(mjs, /\{ questions: exam\.questions, minutes: exam\.minutes, denom: exam\.denom \}/);
+  assert.match(mjs, /find\(p => scope && p\.scope === scope\) \?\? programEntry\(getProgram\(\)\);/);
+  assert.match(mjs, /\{ questions: exam\.questions, minutes, denom: exam\.denom, official: exam\.minutes, timed \}/);
   assert.match(mjs, /countOptions\(\[15, 30, 50, 80, 100\], formato\.questions \?\? 80\)/);
-  assert.match(mjs, /chosen \? formatoExamen\(chosen\) : formatoSimulacro\(program\.value\)/);
+  assert.match(mjs, /chosen \? formatoExamen\(chosen\) : formatoSimulacro\(program\.value, form\.elements\.count\.value\)/);
   assert.match(mjs, /Duración orientativa \(sin dato oficial\)/);
   assert.match(mjs, /Penalización orientativa \(sin dato oficial\)/);
   assert.doesNotMatch(mjs, /chosen\?\.minutes \?\? 60/);

@@ -10,7 +10,7 @@ const breadcrumb = document.querySelector("#breadcrumb");
 const notification = document.querySelector("#notification");
 const url = new URL("./estudio-datos/", import.meta.url);
 const labels = { home: "Inicio", guided: "Temas", study: "Tests", review: "Repaso", exam: "Simulacros", agenda: "Convocatorias",
-  cases: "Supuestos", "open-practice": "Práctica escrita", library: "Temario", priorities: "Qué estudiar", progress: "Mi progreso",
+  cases: "Supuestos", printable: "Vista imprimible", "open-practice": "Práctica escrita", library: "Temario", priorities: "Qué estudiar", progress: "Mi progreso",
   session: "Sesión", results: "Corrección", downloads: "Descargas" };
 const number = new Intl.NumberFormat("es-ES", { useGrouping: "always" });
 const score = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 2 });
@@ -40,7 +40,7 @@ let studyScopePreselect = "";
 let libraryChoice = { program: "tai-2026", blocks: {} };
 // Programas registrados (indice.json → programs; reserva si el índice es viejo).
 const fallbackPrograms = [
-  { id: "tai-2026", short: "TAI", name: "TAI 2026", scope: "tai", exam: { questions: 80, minutes: 120, denom: 3 } },
+  { id: "tai-2026", short: "TAI", name: "TAI 2026", scope: "tai", exam: { questions: 80, minutes: 120, timedQuestions: 100, denom: 3 } },
   { id: "cyl-soporte-2026", short: "Soporte CyL", name: "Soporte informático · Castilla y León", scope: "cyl", exam: { questions: 80, minutes: 97, denom: 4 } },
 ];
 const directoryPrograms = () => directory?.programs?.length ? directory.programs : fallbackPrograms;
@@ -1234,29 +1234,27 @@ function studySetup() {
     };
   });
   ensureLazy(["downloads"]).then(() => { if (form.isConnected) updateFilters(); }).catch(() => {});
-  if (get("study-printable")) get("study-printable").onclick = async () => {
+  if (get("study-printable")) get("study-printable").onclick = event => preparePrintable(event.currentTarget, async current => {
     const data = new FormData(form);
-    try {
-      const chosen = data.get("block");
-      const key = wantedKeyFor(data);
-      const bank = pool && poolKey === key ? pool : await topicPackRows(data) ?? await (async () => {
-        const wanted = wantedFor(data);
-        const seenBlocks = data.get("queue") === "new"
-          ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
-            .filter(block => directory.blocks.some(entry => entry.id === block)))] : [];
-        return questions(wanted ? [...new Set([...wanted, ...seenBlocks])] : undefined);
-      })();
-      const availableRows = filtered(baseRows(bank, data), bank, data);
-      const full = data.get("count") === "continua";
-      const limit = full ? availableRows.length : Number(data.get("count"));
-      const name = pdfTopicFor(data.get("topic"))?.title ?? directory.topics.find(t => t.id === data.get("topic"))?.title ??
-        directory.blocks.find(b => b.id === chosen)?.name;
-      const order = data.get("order");
-      const rows = order === "mix" ? mixTopics(studySample(availableRows, availableRows.length, true), limit) :
-        studySample(availableRows, limit, order === "official" ? "official" : order === "recent");
-      printableView(rows, name || "Test de estudio", () => studySetup());
-    } catch (error) { notify(error.message); }
-  };
+    const chosen = data.get("block");
+    const key = wantedKeyFor(data);
+    const bank = pool && poolKey === key ? pool : await topicPackRows(data) ?? await (async () => {
+      const wanted = wantedFor(data);
+      const seenBlocks = data.get("queue") === "new"
+        ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
+          .filter(block => directory.blocks.some(entry => entry.id === block)))] : [];
+      return questions(wanted ? [...new Set([...wanted, ...seenBlocks])] : undefined);
+    })();
+    const availableRows = filtered(baseRows(bank, data), bank, data);
+    const full = data.get("count") === "continua";
+    const limit = full ? availableRows.length : Number(data.get("count"));
+    const name = pdfTopicFor(data.get("topic"))?.title ?? directory.topics.find(t => t.id === data.get("topic"))?.title ??
+      directory.blocks.find(b => b.id === chosen)?.name;
+    const order = data.get("order");
+    const rows = order === "mix" ? mixTopics(studySample(availableRows, availableRows.length, true), limit) :
+      studySample(availableRows, limit, order === "official" ? "official" : order === "recent");
+    if (current()) printableView(rows, name || "Test de estudio", () => studySetup());
+  });
   form.onsubmit = e => {
     e.preventDefault();
     const data = new FormData(form);
@@ -1300,13 +1298,22 @@ function studySetup() {
   };
 }
 
-/* Defecto por programa (indice.json → programs: TAI 80 en 120 min −1/3;
-   CyL 97 min −1/4; GSI 100 en 100 min −1/3). Manda el programa del formulario;
-   «Todos los programas» (scope vacío) usa la oposición activa. */
-const formatoSimulacro = scope => {
-  const exam = (directoryPrograms().find(p => scope && p.scope === scope) ?? programEntry(getProgram()))?.exam;
-  return exam ? { questions: exam.questions, minutes: exam.minutes, denom: exam.denom } : { questions: 80, minutes: 120, denom: 3 };
+/* Defecto por programa (indice.json → programs: TAI 80 preguntas y 120 min
+   para 100 −1/3; CyL 80 en 97 min −1/4; GSI 100 en 100 min −1/3). Manda el
+   programa del formulario; «Todos los programas» (scope vacío) usa la oposición
+   activa. Los minutos siguen el ritmo del examen para las preguntas pedidas. */
+const timedQuestions = (entry, exam) => exam.timedQuestions ??
+  fallbackPrograms.find(p => p.id === entry?.id)?.exam.timedQuestions ?? exam.questions; // Índice anterior al campo.
+const pacedMinutes = (count, minutes, timed) => Math.min(240, Math.max(1, Math.round(count * minutes / timed)));
+const formatoSimulacro = (scope, count) => {
+  const entry = directoryPrograms().find(p => scope && p.scope === scope) ?? programEntry(getProgram());
+  const exam = entry?.exam ?? fallbackPrograms[0].exam;
+  const timed = timedQuestions(entry ?? fallbackPrograms[0], exam);
+  const minutes = pacedMinutes(Number(count) || exam.questions, exam.minutes, timed);
+  return { questions: exam.questions, minutes, denom: exam.denom, official: exam.minutes, timed };
 };
+const paceNote = (count, { minutes, official, timed }) => Number(count) === timed ? "" :
+  `${minutes} min: ${Number(count) < timed ? "parte proporcional de" : "al ritmo de"} los ${official} oficiales.`;
 
 const examGroup = e => {
   const texto = `${e.id} ${e.title} ${e.organizer ?? ""}`;
@@ -1320,9 +1327,10 @@ const examGroup = e => {
    pertenece (no las de la oposición activa); los de otros organismos, las de TAI. */
 const formatoExamen = paper => {
   const [scope, ref] = { GSI: ["gsi", "GSI"], "Soporte CyL": ["cyl", "Soporte CyL"] }[examGroup(paper)] ?? ["tai", "TAI"];
-  const { questions, minutes, denom } = directoryPrograms().find(p => p.scope === scope)?.exam ?? fallbackPrograms[0].exam;
+  const entry = directoryPrograms().find(p => p.scope === scope) ?? fallbackPrograms[0];
+  const { minutes, denom } = entry.exam;
   return { ref, denom: paper.denom ?? denom,
-    minutes: paper.minutes ?? Math.min(240, Math.max(1, Math.round(paper.count * minutes / questions))) };
+    minutes: paper.minutes ?? pacedMinutes(paper.count, minutes, timedQuestions(entry, entry.exam)) };
 };
 
 function examSetup() {
@@ -1351,7 +1359,7 @@ function examSetup() {
         <label id="exam-orientative"><input type="checkbox" name="orientativas"> Incluir orientativas</label>
       </div>
       <div class="actions"><button class="button primary">Iniciar simulacro</button><button type="button" class="button quiet" id="exam-printable">Vista imprimible</button></div>
-      <p class="muted" id="exam-note" aria-live="polite">Preguntas con clave oficial del banco.</p>
+      <p class="muted" id="exam-note" aria-live="polite">${["Preguntas con clave oficial del banco.", paceNote(formato.questions, formato)].filter(Boolean).join(" ")}</p>
     </form>
     <details class="panel exam-archive" open>
       <summary>Buscar exámenes en el archivo</summary>
@@ -1382,10 +1390,24 @@ function examSetup() {
     form.elements.count.innerHTML = countOptions([15, 30, 50, 80, 100], formato.questions ?? 80);
     form.elements.minutes.value = formato.minutes;
     form.elements.denom.value = String(formato.denom);
+    showBankNote();
   };
   programBlocks();
-  const bankNote = () => form.elements.orientativas.checked ?
-    "Incluye respuestas orientativas, sin plantilla oficial." : "Preguntas con clave oficial del banco.";
+  const bankNote = () => {
+    const formato = formatoSimulacro(program.value, form.elements.count.value);
+    return [form.elements.orientativas.checked ?
+      "Incluye respuestas orientativas, sin plantilla oficial." : "Preguntas con clave oficial del banco.",
+    // Con minutos escritos a mano, la proporción ya no describe el reloj.
+    Number(form.elements.minutes.value) === formato.minutes ? paceNote(form.elements.count.value, formato) : "",
+    ].filter(Boolean).join(" ");
+  };
+  const showBankNote = () => { if (!form.elements.origin.value) get("exam-note").textContent = bankNote(); };
+  // Cambiar la cantidad recalcula el tiempo; cambiar de bloque no.
+  form.elements.count.onchange = () => {
+    form.elements.minutes.value = formatoSimulacro(program.value, form.elements.count.value).minutes;
+    showBankNote();
+  };
+  form.elements.minutes.oninput = showBankNote;
   form.elements.origin.onchange = () => {
     const official = Boolean(form.elements.origin.value);
     get("exam-block").hidden = official;
@@ -1393,7 +1415,7 @@ function examSetup() {
     get("exam-length").hidden = official;
     get("exam-orientative").hidden = official;
     const chosen = (directory.exams ?? []).find(paper => paper.id === form.elements.origin.value);
-    const formato = chosen ? formatoExamen(chosen) : formatoSimulacro(program.value);
+    const formato = chosen ? formatoExamen(chosen) : formatoSimulacro(program.value, form.elements.count.value);
     form.elements.minutes.value = formato.minutes;
     form.elements.denom.value = String(formato.denom);
     get("exam-note").innerHTML = chosen ? [
@@ -1409,7 +1431,7 @@ function examSetup() {
       external(chosen.decisionUrl, "Resolución posterior"),
     ].filter(Boolean).join(" ") : bankNote();
   };
-  if (form.elements.orientativas) form.elements.orientativas.onchange = () => { get("exam-note").textContent = bankNote(); };
+  if (form.elements.orientativas) form.elements.orientativas.onchange = showBankNote;
   const loadExamRows = async data => {
     const origin = (directory.exams ?? []).find(exam => exam.id === data.get("origin"));
     const block = data.get("block");
@@ -1448,16 +1470,14 @@ function examSetup() {
     try { await progress.discardExam(pausedExam); pausedExam = null; examSetup(); notify("Simulacro descartado."); }
     catch (error) { notify(error.message); }
   };
-  if (get("exam-printable")) get("exam-printable").onclick = async () => {
-    try {
-      const data = await loadExamRows(new FormData(form));
-      const { rows, notice, cancelled } = data;
-      if (cancelled) return;
-      // Un examen oficial se imprime entero.
-      printableView(rows, examTitle(data), () => examSetup(), { complete: Boolean(data.origin) });
-      if (notice) notify(notice);
-    } catch (error) { notify(error.message); }
-  };
+  if (get("exam-printable")) get("exam-printable").onclick = event => preparePrintable(event.currentTarget, async current => {
+    const data = await loadExamRows(new FormData(form));
+    const { rows, notice, cancelled } = data;
+    if (cancelled || !current()) return;
+    // Un examen oficial se imprime entero.
+    printableView(rows, examTitle(data), () => examSetup(), { complete: Boolean(data.origin) });
+    if (notice) notify(notice);
+  });
   form.onsubmit = e => {
     e.preventDefault();
     const data = new FormData(form);
@@ -4202,6 +4222,24 @@ function resultQuestion(index) {
   get("copy-incident").onclick = () => incidentDialog(q);
   if (get("previous-result")) get("previous-result").onclick = () => resultQuestion(index - 1);
   if (get("next-result")) get("next-result").onclick = () => resultQuestion(index + 1);
+}
+
+/* Preparar la hoja puede tardar: si entretanto se cambia de pantalla o se pide
+   otra cosa, se descarta sin avisos ni mover el foco. */
+async function preparePrintable(button, build) {
+  if (button.disabled) return;
+  const stamp = ++launchVersion, label = button.textContent;
+  const current = () => stamp === launchVersion && button.isConnected;
+  button.disabled = true;
+  button.textContent = "Preparando…";
+  try {
+    await build(current);
+  } catch (error) {
+    if (current()) notify(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
 }
 
 function printableView(rows, title, onBack, { complete = false } = {}) {

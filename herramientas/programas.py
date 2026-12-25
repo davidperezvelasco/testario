@@ -14,15 +14,17 @@ ROOT = Path(__file__).resolve().parents[1]
 PROGRAMAS_DIR = ROOT / "biblioteca" / "programas"
 
 # id, etiqueta corta para la UI, alcance del filtro de Tests y formato
-# del simulacro oficial (preguntas por defecto, minutos, penalización).
+# del simulacro oficial (preguntas por defecto, minutos, penalización y
+# preguntas que cubren esos minutos: el ritmo del examen). En TAI los 120
+# minutos son para 80 preguntas más el supuesto de 20.
 PROGRAMAS = (
     {"id": "tai-2026", "corto": "TAI", "nombre": "TAI 2026", "alcance": "tai",
-     "examen": {"preguntas": 80, "minutos": 120, "denominador": 3}},
+     "examen": {"preguntas": 80, "minutos": 120, "preguntas_en_tiempo": 100, "denominador": 3}},
     {"id": "cyl-soporte-2026", "corto": "Soporte CyL",
      "nombre": "Soporte informático · Castilla y León", "alcance": "cyl",
-     "examen": {"preguntas": 80, "minutos": 97, "denominador": 4}},
+     "examen": {"preguntas": 80, "minutos": 97, "preguntas_en_tiempo": 80, "denominador": 4}},
     {"id": "gsi-2026", "corto": "GSI", "nombre": "GSI 2026", "alcance": "gsi",
-     "examen": {"preguntas": 100, "minutos": 100, "denominador": 3}},
+     "examen": {"preguntas": 100, "minutos": 100, "preguntas_en_tiempo": 100, "denominador": 3}},
 )
 
 POR_ID = {p["id"]: p for p in PROGRAMAS}
