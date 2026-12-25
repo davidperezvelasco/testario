@@ -1158,21 +1158,26 @@ function studySetup() {
   };
   const wantedKeyFor = data => {
     const wanted = wantedFor(data);
+    const topic = data.get("topic");
+    const pdf = topic && pdfTopicFor(topic);
+    const edition = pdf && topicEdition(pdf);
     const seenBlocks = data.get("queue") === "new"
       ? [...new Set([...cards.values()].filter(card => card.attempts > 0).map(card => card.block)
         .filter(block => directory.blocks.some(entry => entry.id === block)))].sort() : [];
-    return `${(wanted ?? directory.blocks.map(block => block.id)).slice().sort().join(",")}|${seenBlocks.join(",")}|${data.get("topic") ?? ""}`;
+    return [ (wanted ?? directory.blocks.map(block => block.id)).slice().sort().join(","), seenBlocks.join(","),
+      topic, edition?.current?.file, edition?.selected?.file ].join("|");
   };
   const topicPackRows = async data => {
     const topicId = data.get("topic");
     if (!topicId) return null;
     try { await ensureLazy(["downloads"]); } catch { /* Sin red: vale la copia guardada. */ }
     const pdf = pdfTopicFor(topicId);
-    const pack = pdf && (savedDownloads.get(`tema-${pdf.id}`) ??
-      directory.downloads?.find(item => item.id === `tema-${pdf.id}`));
-    if (!pack) return null;
+    if (!pdf) return null;
     // Sin red y sin ese pack guardado, questions() busca en las demás descargas.
-    return json(pack.file).then(packRows, () => null);
+    const result = await loadTopicPack(pdf).catch(() => null);
+    if (!result) return null;
+    const rows = packRows(result.material);
+    return result.previous ? Object.assign(rows.slice(), { previousEdition: true }) : rows;
   };
   const bloquesPreset = count => {
     const opciones = shuffle([...block.options].map(opt => opt.value).filter(Boolean));
@@ -1226,11 +1231,16 @@ function studySetup() {
     if (counter) counter.textContent = "Cargando banco…";
     const load = topicPackRows(data).then(packRowsFound => packRowsFound ?? questions(loadBlocks));
     load.then(rows => {
-      if (!form.isConnected || wantedKeyFor(new FormData(form)) !== key) return;
+      if (!form.isConnected) return;
+      if (wantedKeyFor(new FormData(form)) !== key) {
+        // El catálogo perezoso o un 404 puede haber cambiado la edición.
+        if (wantedKeyFor(data) !== key) cargarBanco();
+        return;
+      }
       pool = rows;
       poolKey = key;
       showActualCount();
-      if (rows.partial) poolKey = ""; // Se vuelve a pedir al empezar.
+      if (rows.partial || rows.previousEdition) poolKey = ""; // Se vuelve a pedir al empezar.
     }).catch(() => { showActualCount(); });
   };
   form.addEventListener("change", event => {
@@ -3150,8 +3160,31 @@ async function refreshCards() {
   cards = new Map((await progress.allCards()).map(c => [c.id, c]));
 }
 
-const guidedPack = topic => savedDownloads.get(`tema-${topic.id}`) ??
-  directory.downloads?.find(item => item.id === `tema-${topic.id}`);
+function topicEdition(topic) {
+  const id = `tema-${topic.id}`;
+  const current = directory.downloads?.find(item => item.id === id);
+  const saved = savedDownloads.get(id);
+  const selected = studyOnline() || nativeLibrary.complete ? current ?? saved : saved ?? current;
+  return { current, saved, selected };
+}
+
+async function loadTopicPack(topic) {
+  const { current, saved, selected } = topicEdition(topic);
+  if (!selected) throw Error("Descarga este tema para estudiarlo sin conexión.");
+  let pack = selected, material;
+  try {
+    material = await json(pack.file);
+  } catch (error) {
+    if (!saved || saved.file === pack.file) throw error;
+    pack = saved;
+    material = await json(pack.file);
+  }
+  const previous = pack === saved && current?.file !== saved.file;
+  if (previous) notify(current ? "Estás usando la descarga de una edición anterior." :
+    "Estás usando la descarga guardada. No se pudo comprobar la edición.");
+  return { material, previous };
+}
+
 let guided = null, guidedPromise = null;
 function loadGuided() {
   if (guided) return Promise.resolve(guided);
@@ -3160,22 +3193,10 @@ function loadGuided() {
   main, directory: () => directory, render: html => setMain("guided", html),
   loadPack: async topic => {
     await prepareSession();
-    const id = `tema-${topic.id}`;
-    const online = studyOnline() || nativeLibrary.complete;
-    const saved = savedDownloads.get(id);
-    const pack = online ? directory.downloads?.find(item => item.id === id) ?? saved : guidedPack(topic);
-    if (!pack) throw Error("Descarga este tema para estudiarlo sin conexión.");
-    try {
-      // json() ya resuelve el pack renombrado por una publicación.
-      return await json(pack.file);
-    } catch (error) {
-      // Con la red caída a medias vale la copia descargada, aunque sea anterior.
-      if (saved && saved.file !== pack.file) return json(saved.file);
-      throw error;
-    }
+    return (await loadTopicPack(topic)).material;
   },
-  packAvailable: topic => Boolean(guidedPack(topic) &&
-    (studyOnline() || nativeLibrary.complete || savedDownloads.has(`tema-${topic.id}`))),
+  packAvailable: topic => Boolean(savedDownloads.has(`tema-${topic.id}`) ||
+    (studyOnline() || nativeLibrary.complete) && topicEdition(topic).current),
   esc, inline: readingInline, reading: readingText, questionPrompt, questionOptions, answerVerdict, proposalNote, usableForStudy, whyNot, questionCode,
   questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf,
   getProgram, setProgram, practiceTopic: topic => startTopicPractice(topic, false, 10), goView: go,
@@ -4540,7 +4561,7 @@ function packRow(pack, saved = false, hasMisses = false) {
         ${topic && pack.withPdfs ? print(["pdf", "Temario PDF"]) : ""}
         ${test && pack.count > 15 ? `<button type="button" class="button ${shortFirst ? "primary" : "quiet"}" data-pack-action="short">${shortState ? `Continuar tanda · ${shortState.index + 1}` : "15 preguntas"}</button>` : ""}
         <button type="button" class="button ${shortFirst ? "" : "primary"}" data-pack-action="open">${label}</button>
-        ${full.missingReader ? `<button type="button" class="button quiet" data-pack-action="download"${studyOnline() ? "" : " disabled"}>Completar descarga</button>` : ""}
+        ${full.missingReader ? `<button type="button" class="button quiet" data-pack-action="repair"${studyOnline() ? "" : " disabled"}>Reparar lector</button>` : ""}
         <details class="download-manage"><summary>Gestionar</summary><div>${management}</div></details>`
       : `<button type="button" class="button primary" data-pack-action="download"${studyOnline() ? "" : " disabled"}>${topic && pack.pdfs.length ? "Descargar tema" : "Descargar"}</button>`}
     </div><p class="pack-feedback muted" role="status" hidden></p>
@@ -4806,7 +4827,11 @@ function downloadsView() {
     if (operation) return;
     operation = true;
     const status = card?.querySelector(".pack-feedback");
-    if (status) { status.hidden = false; status.textContent = type === "packs-save" ? "Preparando descarga…" : "Borrando archivos…"; }
+    if (status) {
+      status.hidden = false;
+      status.textContent = type === "reader-repair" ? "Reparando lector…" :
+        type === "packs-save" ? "Preparando descarga…" : "Borrando archivos…";
+    }
     actionButton.disabled = true;
     try {
       if (type === "packs-save") navigator.storage?.persist?.().catch(() => {});
@@ -4818,7 +4843,8 @@ function downloadsView() {
       render();
       const material = document.querySelector(`[data-pack-card="${pack?.id}"]`);
       material?.querySelector("button")?.focus();
-      notify(type === "packs-save" ? "Descarga lista sin conexión." : "Descarga borrada. El progreso se conserva.");
+      notify(type === "reader-repair" ? "Lector de PDF reparado." :
+        type === "packs-save" ? "Descarga lista sin conexión." : "Descarga borrada. El progreso se conserva.");
     } catch (error) {
       if (status?.isConnected) status.textContent = error.message;
       else notify(error.message);
@@ -4836,6 +4862,7 @@ function downloadsView() {
     if (!pack) return;
     const action = trigger.dataset.packAction;
     if (action === "download") mutate("packs-save", pack, card, trigger);
+    else if (action === "repair") mutate("reader-repair", pack, card, trigger);
     else if (action === "delete") mutate("packs-delete", pack, card, trigger);
     else openDownload(pack, action).catch(error => notify(error.message));
   };

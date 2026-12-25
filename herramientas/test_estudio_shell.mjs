@@ -151,7 +151,7 @@ test("distracciones U5-F3: Repaso, pregunta ⋯, simulacro, Inicio, Temario y ma
 
 test("U6-G1 SW: shell v22 y activate purga opofuente-* salvo vigentes", async () => {
   const sw = await read("estudio-sw.mjs");
-  assert.match(sw, /opofuente-estudio-shell-v64/);
+  assert.match(sw, /opofuente-estudio-shell-v65/);
   assert.doesNotMatch(sw, /opofuente-estudio-shell-v11"/);
   const handlers = {};
   const deleted = [];
@@ -638,11 +638,15 @@ const descargaConPdf = async (marca, lector) => {
   const registro = await tienda("opofuente-descargas-indice-v1")
     .match("https://example.test/app/estudio-datos/.descarga-tema-x");
   return { final: mensajes.at(-1), registro: await registro.json(),
-    runtime: [...tienda("opofuente-estudio-runtime-v1").datos.keys()].sort() };
+    runtime: [...tiendas].filter(([nombre]) => nombre.startsWith("opofuente-pdfjs-"))
+      .flatMap(([, cache]) => [...cache.datos.keys()]).sort() };
 };
 
+const lectorReal = async url => new Response(await read(new URL(url).pathname.slice("/app/".length)),
+  { headers: { "Content-Type": "text/javascript; charset=utf-8" } });
+
 test("SW save(): con PDF guarda el lector antes de dar la descarga por completa", async () => {
-  const { final, registro, runtime } = await descargaConPdf("lector-ok", () => new Response("js"));
+  const { final, registro, runtime } = await descargaConPdf("lector-ok", lectorReal);
   assert.equal(final.ok, true, JSON.stringify(final));
   assert.equal(registro.partial, false);
   assert.deepEqual(runtime, ["https://example.test/app/vendor/pdfjs/pdf.min.mjs",
@@ -651,7 +655,7 @@ test("SW save(): con PDF guarda el lector antes de dar la descarga por completa"
 
 test("SW save(): si el lector falla, la descarga queda parcial", async () => {
   const { final, registro } = await descargaConPdf("lector-ko", url =>
-    url.endsWith("worker.min.mjs") ? new Response("", { status: 503 }) : new Response("js"));
+    url.endsWith("worker.min.mjs") ? new Response("", { status: 503 }) : lectorReal(url));
   assert.equal(final.ok, false);
   assert.match(final.error, /lector de PDF/);
   assert.equal(registro.partial, true);

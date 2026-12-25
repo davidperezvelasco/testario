@@ -316,7 +316,8 @@ class StudyPdf extends HTMLElement {
     this.more.onclick = () => this.changeZoom(0.25);
     this.querySelector("[data-fit]").onclick = () => {
       if (!this.document || this.showText) return;
-      const full = Math.min(1, (this.paper.clientHeight - 24) / ((this.paper.clientWidth - 24) * this.ratio));
+      const ratio = this.ratios[this.page] ?? this.ratios[1];
+      const full = Math.min(1, (this.paper.clientHeight - 24) / ((this.paper.clientWidth - 24) * ratio));
       const alreadyFits = Math.abs(this.zoom - full) < .02;
       const anchor = alreadyFits ? this.anchorAt(0, 0) : { page: this.page, fraction: 0, x: .5 };
       this.resizePages(alreadyFits ? 1 : full, anchor);
@@ -412,7 +413,7 @@ class StudyPdf extends HTMLElement {
     this.observer = new ResizeObserver(() => {
       this.syncRail();
       const width = this.paper.clientWidth;
-      if (this.document && this.ratio && width && Math.abs(width - this.width) > 2) {
+      if (this.document && this.ratios && width && Math.abs(width - this.width) > 2) {
         if (this.stack) this.resizePages(this.zoom, this.anchorAt(0, 0));
         else this.renderText({ spot: this.textSpot });
       }
@@ -554,6 +555,7 @@ class StudyPdf extends HTMLElement {
     if (this.pdfEntry) { releaseEntry(this.pdfEntry); this.pdfEntry = null; }
     this.loading = undefined;
     this.document = undefined;
+    this.ratios = undefined;
   }
 
   async open() {
@@ -571,8 +573,8 @@ class StudyPdf extends HTMLElement {
       this.input.max = this.document.numPages;
       const first = await this.document.getPage(1);
       const view = first.getViewport({ scale: 1 });
-      this.ratio = view.height / view.width;
       if (!this.isConnected) return;
+      this.ratios = entry.ratios ??= { 1: view.height / view.width };
       // La posición guardada puede ser de una edición más larga.
       this.page = Math.min(this.page, this.document.numPages);
       this.switchLayout(this.initialPosition);
@@ -864,7 +866,7 @@ class StudyPdf extends HTMLElement {
     this.offset = position.offset;
     this.zoom = position.zoom;
     this.showText = position.text;
-    if (this.document && this.ratio) this.switchLayout(position);
+    if (this.document && this.ratios) this.switchLayout(position);
     else this.initialPosition = position;
   }
 
@@ -872,7 +874,8 @@ class StudyPdf extends HTMLElement {
     if (!this.document) return;
     const zoom = Math.min(3, Math.max(.3, this.zoom + delta));
     if (this.stack) {
-      this.resizePages(zoom, this.anchorAt(this.paper.clientWidth / 2, this.paper.clientHeight / 2), undefined, 0, false);
+      const y = this.paper.clientHeight / 2;
+      this.resizePages(zoom, this.anchorAt(this.paper.clientWidth / 2, y), undefined, y, false);
       clearTimeout(this.zoomTimer);
       this.zoomTimer = setTimeout(() => { if (this.stack && this.isConnected) this.visiblePages(true); }, 120);
     } else {
@@ -1058,23 +1061,34 @@ class StudyPdf extends HTMLElement {
     if (this.showText) { this.renderText(position); return; }
     this.stack = document.createElement("div");
     this.stack.className = "pdf-stack";
+    this.stack.style.setProperty("--pdf-ratio", this.ratios[1]);
     for (let number = 1; number <= this.document.numPages; number++) {
       const holder = document.createElement("figure");
       holder.dataset.pdfPage = number;
+      if (this.ratios[number]) holder.style.setProperty("--pdf-ratio", this.ratios[number]);
       this.stack.append(holder);
     }
     this.paper.replaceChildren(this.stack);
     const anchor = position?.anchor ?? { page: position?.page ?? this.page, fraction: position?.offset ?? this.offset, x: .5 };
+    anchor.page = Math.min(anchor.page, this.document.numPages);
     this.resizePages(this.zoom, anchor);
   }
 
   anchorAt(x, y) {
     if (!this.stack) return null;
-    const top = this.paper.scrollTop + y - this.stack.offsetTop;
-    const page = Math.max(1, Math.min(this.document.numPages, Math.floor(top / this.stride) + 1));
+    const top = this.paper.scrollTop + y;
+    // La cuadrícula acumula alturas y separaciones, incluso tras el zoom.
+    const pages = this.stack.children;
+    let low = 0, high = pages.length;
+    while (low + 1 < high) {
+      const mid = Math.floor((low + high) / 2);
+      if (pages[mid].offsetTop <= top) low = mid;
+      else high = mid;
+    }
+    const holder = pages[low];
     const first = this.stack.firstElementChild;
     const centered = x === 0;
-    return { page, fraction: Math.min(1, Math.max(0, (top - (page - 1) * this.stride) / this.pageHeight)),
+    return { page: low + 1, fraction: Math.min(1, Math.max(0, (top - holder.offsetTop) / holder.clientHeight)),
       x: centered ? (this.paper.scrollLeft + this.paper.clientWidth / 2 - this.stack.offsetLeft) / first.clientWidth :
         (this.paper.scrollLeft + x - this.stack.offsetLeft) / first.clientWidth };
   }
@@ -1083,17 +1097,15 @@ class StudyPdf extends HTMLElement {
     this.zoom = zoom;
     this.width = this.paper.clientWidth;
     const width = Math.max(100, (this.width - 24) * this.zoom);
-    this.pageHeight = width * this.ratio;
-    this.stride = this.pageHeight + 12;
     this.stack.style.setProperty("--pdf-page-width", `${width}px`);
-    this.stack.style.setProperty("--pdf-page-height", `${this.pageHeight}px`);
-    this.paper.scrollTop = this.stack.offsetTop + (anchor.page - 1) * this.stride + anchor.fraction * this.pageHeight - y;
+    this.jump(anchor.page, anchor.fraction, y);
     this.paper.scrollLeft = this.stack.offsetLeft + anchor.x * width - x;
     if (render) this.visiblePages(true);
   }
 
-  jump(page, fraction) {
-    this.paper.scrollTop = this.stack.offsetTop + (page - 1) * this.stride + fraction * this.pageHeight;
+  jump(page, fraction, y = 0) {
+    const holder = this.stack.children[page - 1];
+    this.paper.scrollTop = holder.offsetTop + fraction * holder.clientHeight - y;
   }
 
   pinch(event) {
@@ -1162,7 +1174,18 @@ class StudyPdf extends HTMLElement {
       const page = await this.document.getPage(number);
       if (this.inFlight.get(number) !== state) return;
       const original = page.getViewport({ scale: 1 });
-      const view = page.getViewport({ scale: Math.min(width / original.width, this.pageHeight / original.height) });
+      // Solo pedimos las páginas cercanas. Al medir una por primera vez,
+      // conservamos el punto de lectura aunque cambie la página anterior.
+      const ratio = original.height / original.width;
+      if ((this.ratios[number] ?? this.ratios[1]) !== ratio) {
+        const anchor = this.anchorAt(0, 0);
+        this.ratios[number] = ratio;
+        holder.style.setProperty("--pdf-ratio", ratio);
+        this.jump(anchor.page, anchor.fraction);
+        this.visiblePages();
+        if (this.inFlight.get(number) !== state) return;
+      }
+      const view = page.getViewport({ scale: width / original.width });
       const scale = Math.min(devicePixelRatio || 1, 2, Math.sqrt(4200000 / (view.width * view.height)));
       const canvas = document.createElement("canvas");
       canvas.width = Math.ceil(view.width * scale);

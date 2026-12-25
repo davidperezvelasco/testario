@@ -1,4 +1,4 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v64";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v65";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
@@ -12,7 +12,13 @@ const SHELL = [
 const MANIFEST = "estudio-datos/indice.json";
 // El lector de PDF no entra en la instalación: se guarda al usarlo o al
 // descargar material con PDF.
-const PDF_LIBRARY = ["vendor/pdfjs/pdf.min.mjs", "vendor/pdfjs/pdf.worker.min.mjs"];
+// Las huellas de los dos módulos distribuidos versionan también su caché.
+const PDF_HASHES = {
+  "vendor/pdfjs/pdf.min.mjs": "522ad2c83bc8a0010e7f0cc60d0892b77c8d2bf2c9702dc12288311d94270f42",
+  "vendor/pdfjs/pdf.worker.min.mjs": "b4c8353ded0d88d2e2009574a29eb4e0c3ff7e942ecdf51ef5f71566a9667f31",
+};
+const PDF_LIBRARY = Object.keys(PDF_HASHES);
+const PDF_CACHE = "opofuente-pdfjs-" + Object.values(PDF_HASHES).map(hash => hash.slice(0, 12)).join("-");
 const CHUNK = /^estudio-datos\/(?:descarga|haddouche)-[a-z0-9-]+-[a-f0-9]{16}\.json$/;
 const PDFTEXT = /^estudio-datos\/pdf-texto-(?:v\d+-)?[a-f0-9]{16}\.json$/;
 const FIGURE = /^estudio-datos\/figuras\/[\w.-]+\.(?:png|jpe?g|webp|gif|svg)$/;
@@ -43,7 +49,7 @@ self.addEventListener("install", event => {
     }));
 });
 
-const CURRENT_CACHES = [SHELL_CACHE, RUNTIME_CACHE, CONTENT_CACHE, RECORD_CACHE];
+const CURRENT_CACHES = [SHELL_CACHE, RUNTIME_CACHE, CONTENT_CACHE, RECORD_CACHE, PDF_CACHE];
 const LAZY_JSON = /^estudio-datos\/(?:pdf-catalogo|glosario|descargas|examenes|descarga-examenes-temario)-[a-f0-9]{16}\.json$/;
 
 const PREVIOUS = new URL("estudio-datos/.catalogos-anteriores", BASE).href;
@@ -239,7 +245,7 @@ async function shell(request) {
   return response;
 }
 
-// Recursos pesados que no deben frenar la instalación (PDF.js, legal, iconos
+// Recursos pesados que no deben frenar la instalación (legal, iconos
 // grandes): se guardan la primera vez que se usan y luego salen de caché.
 async function runtime(request, event, path) {
   const cache = await caches.open(RUNTIME_CACHE);
@@ -302,6 +308,10 @@ self.addEventListener("fetch", event => {
     event.respondWith(shell(request));
     return;
   }
+  if (PDF_LIBRARY.includes(relative)) {
+    event.respondWith(readerModule(relative, true));
+    return;
+  }
   if (relative.startsWith("vendor/pdfjs/") || relative.startsWith("estudio-icon/") || relative.startsWith("estudio-icon-")
       || PDFTEXT.test(relative)
       || LAZY_JSON.test(relative)) {
@@ -340,13 +350,11 @@ async function prune(content, downloads) {
 
 // "ready": todo guardado; "reader": está el material pero falta PDF.js;
 // "missing": faltan archivos del material.
-async function readiness(pack, content) {
+async function readiness(pack, content, reader = readerCheck()) {
   const files = await Promise.all(pack.assets.map(({ url }) => content.match(url)));
   if (!files.every(Boolean)) return "missing";
   if (!pack.withPdfs) return "ready";
-  const runtime = await caches.open(RUNTIME_CACHE);
-  const reader = await Promise.all(PDF_LIBRARY.map(path => runtime.match(new URL(path, BASE).href)));
-  return reader.every(Boolean) ? "ready" : "reader";
+  return await reader() ? "ready" : "reader";
 }
 
 // Con `tidy` en falso solo lee: hay una descarga en curso y no se toca nada.
@@ -354,16 +362,17 @@ async function overview(tidy = true) {
   const content = await caches.open(CONTENT_CACHE);
   const index = await caches.open(RECORD_CACHE);
   const existing = [];
+  const reader = readerCheck();
   for (const record of await records()) {
     const { previous, ...pack } = record;
-    const state = await readiness(pack, content);
+    const state = await readiness(pack, content, reader);
     if (state === "ready") {
       // Actualización completada: se suelta la edición anterior.
       if (tidy && (record.partial || previous)) await putRecord(index, { ...pack, partial: false });
       existing.push({ ...pack, partial: false });
       continue;
     }
-    const oldState = previous ? await readiness(previous, content) : "missing";
+    const oldState = previous ? await readiness(previous, content, reader) : "missing";
     // Se ofrece la anterior si está completa; si no, la que solo carezca del
     // lector, marcada como incompleta (sus preguntas sí se pueden usar).
     if (oldState === "ready") existing.push({ ...previous, partial: false });
@@ -403,8 +412,48 @@ function packAssets(pack, manifest, withPdfs) {
   return assets;
 }
 
-const savePdfLibrary = () => saveRuntime(PDF_LIBRARY,
-  "No se pudo guardar el lector de PDF. Vuelve a intentarlo con conexión.");
+async function validReader(path, response) {
+  const mime = response.headers.get("Content-Type")?.split(";")[0].trim();
+  if (response.status !== 200 || !/^(application|text)\/(java|ecma)script$/i.test(mime)) return false;
+  const digest = await crypto.subtle.digest("SHA-256", await response.clone().arrayBuffer());
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("") === PDF_HASHES[path];
+}
+
+async function readerModule(path, download) {
+  const url = new URL(path, BASE).href;
+  const cache = await caches.open(PDF_CACHE);
+  // Hasta v64 el lector compartía caché con los catálogos. Se aprovecha
+  // también sin red si coincide con la versión instalada.
+  for (const source of [cache, await caches.open(RUNTIME_CACHE)]) {
+    const saved = await source.match(url);
+    if (!saved) continue;
+    if (await validReader(path, saved)) {
+      if (source !== cache) {
+        await cache.put(url, saved.clone());
+        await source.delete(url);
+      }
+      return saved;
+    }
+    await source.delete(url);
+  }
+  if (!download) return;
+  const response = await fetchData(uncached(path));
+  if (!await validReader(path, response)) throw Error("No se pudo guardar el lector de PDF. Vuelve a intentarlo con conexión.");
+  await cache.put(url, response.clone());
+  return response;
+}
+
+// Una sola comprobación por inventario, aunque haya muchos temas con PDF.
+function readerCheck() {
+  let pending;
+  return () => pending ??= Promise.all(PDF_LIBRARY.map(path => readerModule(path, false))).then(files => files.every(Boolean));
+}
+
+async function savePdfLibrary() {
+  const results = await Promise.allSettled(PDF_LIBRARY.map(path => readerModule(path, true)));
+  const failed = results.find(result => result.status === "rejected");
+  if (failed) throw failed.reason;
+}
 
 async function save(id, withPdfs, reply) {
   const manifestUrl = new URL(MANIFEST, BASE);
@@ -476,7 +525,7 @@ self.addEventListener("message", event => {
   // hasta que pide actualizar (o se cierran todas las pestañas).
   if (type === "skip-waiting") return event.waitUntil(self.skipWaiting());
   const reply = event.ports[0];
-  if (!reply || !["packs-list", "packs-save", "packs-delete"].includes(type)) return;
+  if (!reply || !["packs-list", "packs-save", "packs-delete", "reader-repair"].includes(type)) return;
   if (id !== undefined && !/^[a-z0-9-]{1,140}$/.test(id)) return;
   // Con una descarga en marcha, listar o borrar otra no espera en la cola
   // ni limpia archivos: lo hará la descarga al terminar o la siguiente lista.
@@ -487,6 +536,7 @@ self.addEventListener("message", event => {
     else saving.delete(id);
   };
   const run = async () => {
+    if (type === "reader-repair") await savePdfLibrary();
     if (type === "packs-save") await save(id, withPdfs, reply).finally(finished);
     if (type === "packs-delete") await (await caches.open(RECORD_CACHE)).delete(RECORD(id));
     reply.postMessage({ ok: true, packs: await overview(!direct) });
