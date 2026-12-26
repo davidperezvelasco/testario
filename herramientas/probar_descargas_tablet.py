@@ -407,6 +407,89 @@ def failed_update(browser, url):
     context.close()
 
 
+def bulk_update(browser, url):
+    """«Actualizar todas» se corta en el segundo tema, se reanuda y ambos abren sin red."""
+    context = browser.new_context(viewport={"width": 1024, "height": 768})
+    page = context.new_page()
+    page.goto(url)
+    open_downloads(page)
+    ids = ("tema-b1-t01", "tema-b1-t02")
+    save(page, ids[0], "tema", "constitución")
+    save(page, ids[1], "tema")
+    manifest = context.request.get(urljoin(url, "estudio-datos/indice.json")).json()
+    catalog = download_catalog(context, url, manifest)
+    pdfs = []
+    for identifier in ids:
+        pack = next(item for item in catalog if item["id"] == identifier)
+        pdf = next(item for item in pack["pdfs"] if item["path"].startswith("pdf/lecturas/"))
+        pdf["version"] = "0" * len(pdf["version"])
+        pdfs.append(pdf)
+    name = "descargas-" + "e" * 16 + ".json"
+    manifest.pop("downloads", None)
+    manifest["downloadsFile"] = name
+    TestServer.replaced.update({
+        "/estudio-datos/indice.json": json.dumps(manifest).encode("utf-8"),
+        "/estudio-datos/" + name: json.dumps(catalog).encode("utf-8"),
+    })
+    TestServer.unavailable.add("/biblioteca/" + pdfs[1]["path"])
+
+    def device():
+        open_downloads(page)
+        tab(page, "tema")
+        page.locator("#show-saved").click()
+
+    def update_all(expected):
+        button = page.locator("#download-update-all")
+        expect(button).to_contain_text(f"Actualizar todas ({expected} · ")
+        button.focus()
+        page.keyboard.press("Enter")
+
+    try:
+        page.reload()
+        wait_ready(page)
+        page.wait_for_function("""async name => {
+            for (const key of await caches.keys()) {
+                if (!key.startsWith('opofuente-estudio-shell-')) continue;
+                const saved = await (await caches.open(key)).match(new URL('estudio-datos/indice.json', location.href));
+                if (saved && (await saved.json()).downloadsFile === name) return true;
+            }
+            return false;
+        }""", arg=name)
+        page.reload()
+        device()
+        expect(page.locator("#download-saved").get_by_text("Hay una edición nueva")).to_have_count(2)
+        update_all(2)
+        status = page.locator("#download-update-status")
+        expect(status).to_contain_text("1 de 2 actualizadas", timeout=30000)
+        expect(status).to_have_attribute("role", "status")
+        assert page.evaluate("document.activeElement.id") == "download-update-status"
+        expect(page.locator("#download-saved").get_by_text("Hay una edición nueva")).to_have_count(1)
+        context.set_offline(True)
+        page.reload()
+        device()
+        for identifier in ids:
+            page.locator(f'#download-saved [data-pack-card="{identifier}"] [data-pack-action="read"]').click()
+            expect(page.locator("dialog study-pdf canvas").first).to_be_visible(timeout=20000)
+            page.locator("dialog [data-close]").click()
+        context.set_offline(False)
+        TestServer.unavailable.clear()
+        page.reload()
+        device()
+        update_all(1)
+        expect(status).to_contain_text("1 descarga actualizada", timeout=30000)
+        expect(page.locator("#download-saved").get_by_text("Hay una edición nueva")).to_have_count(0)
+        expect(page.locator("#download-update-all")).to_be_hidden()
+        context.set_offline(True)
+        page.reload()
+        device()
+        page.locator(f'#download-saved [data-pack-card="{ids[1]}"] [data-pack-action="read"]').click()
+        expect(page.locator("dialog study-pdf canvas").first).to_be_visible(timeout=20000)
+    finally:
+        TestServer.unavailable.clear()
+        TestServer.replaced.clear()
+    context.close()
+
+
 def topic_documents(browser, url):
     """Un botón por documento disponible, también en GSI sin lectura."""
     context = browser.new_context(viewport={"width": 1100, "height": 680})
@@ -1251,6 +1334,7 @@ def main():
             run(browser, args.url or local, args.capturas)
             interrupted(browser, local)
             failed_update(browser, local)
+            bulk_update(browser, local)
             old_download(browser, local)
             old_download(browser, local, summary=True)
             topic_documents(browser, local)

@@ -392,15 +392,16 @@ async function downloadedQuestions(wanted, topicIds) {
   }
   const current = new Set(packs.filter(currentDownload));
   packs.sort((a, b) => Number(current.has(b)) - Number(current.has(a)) || a.id.localeCompare(b.id));
-  const materials = await Promise.all(packs.map(pack => json(pack.file)));
   const rows = new Map(), verified = new Set(), conflicts = new Set(), topics = new Set();
-  packs.forEach((pack, i) => {
+  // De uno en uno: con decenas de temas, leerlos a la vez agota la tablet.
+  for (const pack of packs) {
+    const material = await json(pack.file);
     const valid = current.has(pack);
     if (valid && pack.kind === "tema") {
       topics.add(pack.id.slice("tema-".length));
-      if (materials[i].topic?.studyTopic) topics.add(materials[i].topic.studyTopic);
+      if (material.topic?.studyTopic) topics.add(material.topic.studyTopic);
     }
-    for (const q of packRows(materials[i])) {
+    for (const q of packRows(material)) {
       // Los temas solo aportan a bloques sin cubrir. También respetamos las
       // bajas de un tema vigente, que ya no incluye las claves retiradas.
       if (!wanted.includes(q.b) || (pack.kind === "tema" && !missing.has(q.b))) continue;
@@ -410,7 +411,7 @@ async function downloadedQuestions(wanted, topicIds) {
       else if (questionSignature(previous) !== questionSignature(q)) conflicts.add(q.id);
       if (valid) verified.add(q.id);
     }
-  });
+  }
   for (const id of conflicts) rows.delete(id);
   const result = [...rows.values()];
   if (conflicts.size) {
@@ -422,12 +423,24 @@ async function downloadedQuestions(wanted, topicIds) {
 
 const questionSignature = q => JSON.stringify([q.e, q.o, q.c, q.keyState, q.outsideProgram]);
 
+// Temas que aportan estas filas, con el criterio de descargas_estudio.py. Un ID
+// de pregunta no se repite entre temas: no hace falta leer los demás.
+function packRowTopics(pack, rows) {
+  const ids = new Set(pack.kind === "tema" ? [pack.id.slice("tema-".length)] : []);
+  for (const q of rows) {
+    const keys = [q.pdfTopic, q.t, q.theory].filter(Boolean);
+    const owner = keys.map(pdfTopicFor).find(Boolean);
+    for (const id of owner ? [owner.id, owner.studyTopic] : keys) if (id) ids.add(id);
+  }
+  return [...ids];
+}
+
 // Al abrir una descarga anterior directamente, conservar su orden sin
 // recuperar claves retiradas ni aplicar respuestas a opciones reordenadas.
 async function checkedPackRows(pack, rows, saved) {
   if (savedDownloads.size < 2 || currentDownload(pack)) return rows;
   const blocks = [...new Set(rows.map(q => q.b))];
-  const bank = await downloadedQuestions(blocks);
+  const bank = await downloadedQuestions(blocks, packRowTopics(pack, rows));
   const byId = new Map(bank.map(q => [q.id, q]));
   const pending = new Set(saved?.questionIds);
   return rows.map(q => {
@@ -4632,7 +4645,7 @@ function packNeedsUpdate(savedPack, catalogPack) {
   // Archivos nuevos del pack (índice de texto, exámenes…) aunque el principal
   // no cambie; save() solo descarga los que faltan.
   if (Object.keys(catalogPack.files ?? {}).some(path => !oldAssets.has(new URL(path, import.meta.url).pathname))) return true;
-  return (catalogPack.pdfs ?? []).some(pdf => {
+  return Boolean(directory.pdfBase) && (catalogPack.pdfs ?? []).some(pdf => {
     const target = new URL(pdf.path, new URL(directory.pdfBase, import.meta.url)).pathname;
     const old = oldAssets.get(target);
     return !old || old.searchParams.get("v") !== pdf.version || (pdf.bytes && Number(assetBytes(savedPack, old.href)) !== pdf.bytes);
@@ -4645,6 +4658,61 @@ function assetBytes(pack, url) {
   return (pack.assets ?? []).find(asset => asset.url === url)?.bytes ?? 0;
 }
 
+// Descargas con edición nueva y bytes que faltan: los archivos ya guardados
+// (propios o compartidos) no se vuelven a bajar.
+function pendingUpdates(catalog) {
+  const stale = catalog.filter(pack => savedDownloads.has(pack.id) && packNeedsUpdate(savedDownloads.get(pack.id), pack));
+  const stored = downloadAssets([...savedDownloads.values()]);
+  const missing = new Map();
+  const add = (url, bytes) => { if (!stored.has(url.href)) missing.set(url.href, bytes); };
+  for (const pack of stale) {
+    for (const [path, bytes] of Object.entries(pack.files)) add(new URL(path, import.meta.url), bytes);
+    for (const pdf of directory.pdfBase ? pack.pdfs : []) {
+      const target = new URL(pdf.path, new URL(directory.pdfBase, import.meta.url));
+      target.searchParams.set("v", pdf.version);
+      add(target, pdf.bytes);
+    }
+  }
+  return { stale, bytes: [...missing.values()].reduce((sum, size) => sum + size, 0) };
+}
+
+// «Actualizar todas» sigue aunque se cambie de vista.
+let bulkUpdate = null, paintBulkUpdate = () => {};
+
+// En serie: cada descarga terminada queda al día y las demás conservan su
+// edición anterior. Cancelar detiene tras la que está en curso.
+async function updateAllDownloads(ids) {
+  if (bulkUpdate?.running) return;
+  const run = bulkUpdate = { running: true, cancelled: false, total: ids.length, done: 0, failed: 0, current: "" };
+  navigator.storage?.persist?.().catch(() => {});
+  let streak = 0, reason = "";
+  for (const id of ids) {
+    // Dos fallos seguidos: sin red o sin espacio, no se insiste con el resto.
+    if (run.cancelled || streak >= 2 || (streak && !navigator.onLine)) break;
+    const pack = savedDownloads.get(id);
+    if (!pack) continue;
+    run.current = pack.title;
+    paintBulkUpdate();
+    try {
+      updateDownloads(await downloadCommand("packs-save", { id, withPdfs: true }));
+      run.done++;
+      streak = 0;
+    } catch (error) {
+      run.failed++;
+      streak++;
+      reason = error.message;
+    }
+  }
+  run.running = false;
+  const count = `${run.done} de ${run.total} actualizadas`;
+  run.message = run.cancelled && run.done < run.total ? `Actualización cancelada: ${count}. Las demás conservan su edición anterior.` :
+    run.failed ? `${count}. ${reason} Las demás conservan su edición anterior.` :
+    run.done === 1 ? "1 descarga actualizada." : `${run.done} descargas actualizadas.`;
+  paintBulkUpdate();
+  notify(run.message);
+}
+// fin de updateAllDownloads()
+
 function packRow(pack, saved = false, hasMisses = false) {
   const full = saved ? savedDownloads.get(pack.id) : pack;
   const state = full && packPractice(full);
@@ -4653,18 +4721,20 @@ function packRow(pack, saved = false, hasMisses = false) {
   const pending = directory.downloads?.find(item => item.id === pack.id);
   const print = label => `<button type="button" class="button quiet" data-pack-action="${label[0]}">${label[1]}</button>`;
   const topic = pack.kind === "tema";
+  const outdated = Boolean(saved && pending && packNeedsUpdate(full, pending));
   const source = saved && topic && pack.withPdfs && pdfTopicFor(pack.id.slice("tema-".length));
   const documentButton = (action, label) => topicDocument(source, action) ? print([action, label]) : "";
   const test = topic || pack.kind === "bloque";
   const shortFirst = test && pack.count > 15 && !state;
   const label = test ? (state ? `Continuar · ${state.index + 1}` : "Test completo") : "Abrir supuesto";
   const management = `${pack.kind !== "escrito" && hasMisses ? print(["missed", "Repasar falladas"]) : ""}
-    ${pending && packNeedsUpdate(pack, pending) && studyOnline() ? print(["download", "Actualizar"]) : ""}
     ${print(["delete", "Borrar descarga"])}`;
   return `<article class="download-row${saved ? " is-saved" : ""}" data-pack-card="${esc(pack.id)}">
     <div><h3>${esc(pack.title)}</h3><p class="muted">${pack.count} ${pack.kind === "escrito" ? "ejercicios" : "preguntas"}
-      · ${megabytes(bytes)}${!saved ? "" : full.missingReader ? " · <strong>Falta el lector de PDF</strong>" : ' · <strong class="ready-pack">Listo sin conexión</strong>'}</p></div>
+      · ${megabytes(bytes)}${!saved ? "" : full.missingReader ? " · <strong>Falta el lector de PDF</strong>" : ' · <strong class="ready-pack">Listo sin conexión</strong>'}</p>
+      ${outdated ? `<p class="pack-outdated"><strong>Hay una edición nueva</strong></p>` : ""}</div>
     <div class="actions">
+      ${outdated ? `<button type="button" class="button quiet" data-pack-action="download"${studyOnline() ? "" : " disabled"}>Actualizar</button>` : ""}
       ${saved ? `${documentButton("summary", "Resumen breve")}
         ${documentButton("read", "Lectura de estudio")}
         ${documentButton("pdf", "Temario PDF")}
@@ -4798,6 +4868,8 @@ function downloadsView() {
   let query = "";
   let limit = 12;
   let operation = false;
+  let folded;
+  if (!bulkUpdate?.running) bulkUpdate = null;
   setMain("downloads", heading("Descargas") + `<div class="of-extras">
     <section class="panel download-panel">
       <nav class="download-tabs" id="download-tabs" aria-label="Tipo de material">
@@ -4815,8 +4887,17 @@ function downloadsView() {
       </div>
       <div class="download-filters" id="download-filters">
         <label class="field" id="download-kind-label">Modalidad<select id="download-kind">${option("caso", "Tipo test")}${option("escrito", "Escritos")}</select></label>
-        <label class="field" id="download-group-label"><span id="download-group-name">Programa</span><select id="download-group"></select></label>
-        <label class="field" id="download-block-label">Bloque<select id="download-block"></select></label>
+        <details class="download-refine" id="download-refine"><summary id="download-refine-summary">Más filtros</summary>
+          <div class="download-filters">
+            <label class="field" id="download-group-label"><span id="download-group-name">Programa</span><select id="download-group"></select></label>
+            <label class="field" id="download-block-label">Bloque<select id="download-block"></select></label>
+          </div>
+        </details>
+        ${button("Limpiar filtros", "download-clear", "quiet")}
+      </div>
+      <div class="download-updates">
+        <div class="actions">${button("Actualizar todas", "download-update-all", "primary")}${button("Cancelar actualización", "download-update-cancel", "quiet")}</div>
+        <p id="download-update-status" class="muted" role="status" tabindex="-1"></p>
       </div>
       <section id="download-catalog" aria-label="Catálogo"><div id="download-results"></div></section>
       <section id="download-device" aria-label="En este dispositivo">
@@ -4830,6 +4911,8 @@ function downloadsView() {
   const catalogPanel = get("download-catalog"), devicePanel = get("download-device");
   const showCatalog = get("show-catalog"), showSaved = get("show-saved");
   const storage = get("download-storage"), status = get("download-connection");
+  const refine = get("download-refine"), refineSummary = get("download-refine-summary"), clear = get("download-clear");
+  const updateAll = get("download-update-all"), cancelUpdate = get("download-update-cancel"), updateStatus = get("download-update-status");
   const scopeFor = () => scope ?? (studyOnline() ? "catalog" : "saved");
   const groupOf = pack => pack.group ?? (pack.kind === "caso" || pack.kind === "escrito" ? "other-cases" : "");
   const sortNames = new Intl.Collator("es", { numeric: true });
@@ -4864,8 +4947,15 @@ function downloadsView() {
     updateFilters(items);
     catalogPanel.hidden = saved;
     devicePanel.hidden = !saved;
-    const filtros = get("download-filters");
-    if (filtros) filtros.hidden = saved && savedDownloads.size >= 6;
+    // Modalidad siempre a la vista; programa y bloque se pliegan con muchas
+    // descargas y el resumen nombra lo que sigue aplicado.
+    const fold = saved && savedDownloads.size >= 6;
+    if (fold !== folded) refine.open = !(folded = fold);
+    refine.hidden = get("download-group-label").hidden && get("download-block-label").hidden;
+    const active = [group.value && downloadGroupName(group.value), block.value].filter(Boolean);
+    refineSummary.textContent = active.length ? `Filtros activos: ${active.join(" · ")}` : "Más filtros";
+    clear.hidden = !active.length && !query.trim();
+    renderUpdates();
     status.textContent = navigator.onLine ? "" : "Sin conexión";
     showCatalog.setAttribute("aria-pressed", String(!saved));
     showSaved.setAttribute("aria-pressed", String(saved));
@@ -4921,7 +5011,63 @@ function downloadsView() {
     };
   }
 
+  function renderUpdates() {
+    const run = bulkUpdate?.running ? bulkUpdate : null;
+    const { stale, bytes } = pendingUpdates(catalog);
+    const focused = document.activeElement;
+    updateAll.hidden = Boolean(run) || !stale.length;
+    updateAll.disabled = !studyOnline();
+    updateAll.textContent = `Actualizar todas (${stale.length} · ${megabytes(bytes)})`;
+    cancelUpdate.hidden = !run;
+    cancelUpdate.disabled = Boolean(run?.cancelled);
+    const text = run?.cancelled ? `Se detendrá al terminar «${run.current}».` :
+      run ? `Actualizando ${run.done + run.failed + 1} de ${run.total}: ${run.current}` :
+      bulkUpdate?.message ?? (!stale.length ? "" : stale.length === 1 ? "1 descarga tiene una edición nueva." :
+        `${stale.length} descargas tienen una edición nueva.`);
+    // Reescribir lo mismo lo volvería a anunciar.
+    if (updateStatus.textContent !== text) updateStatus.textContent = text;
+    // El botón con el foco desaparece: el foco pasa a su relevo.
+    if (focused === updateAll && updateAll.hidden) (run ? cancelUpdate : updateStatus).focus();
+    else if (focused === cancelUpdate && (cancelUpdate.hidden || cancelUpdate.disabled)) updateStatus.focus();
+  }
+
+  // Repinta el listado sin perder el foco ni los menús abiertos.
+  function repaint() {
+    if (!area.isConnected) return;
+    const focused = document.activeElement;
+    const id = focused?.closest?.("[data-pack-card]")?.dataset.packCard, action = focused?.dataset?.packAction;
+    const more = focused?.id === "download-more";
+    const open = [...document.querySelectorAll("[data-pack-card] details[open]")]
+      .map(details => details.closest("[data-pack-card]").dataset.packCard);
+    render();
+    const cardFor = key => document.querySelector(`[data-pack-card="${key}"]`);
+    for (const key of open) {
+      const details = cardFor(key)?.querySelector("details");
+      if (details) details.open = true;
+    }
+    if (!focused || focused.isConnected) return;
+    const card = id && cardFor(id);
+    (card?.querySelector(action ? `[data-pack-action="${action}"]` : "summary") ?? card?.querySelector("button") ??
+      (more ? get("download-more") : null))?.focus();
+  }
+
   function reset() { packSelection = ""; limit = 12; render(); }
+  clear.onclick = () => {
+    if (operation) return;
+    preference.groups[kind] = preference.blocks[kind] = "";
+    search.value = query = "";
+    reset();
+    (refine.hidden ? search : refineSummary).focus();
+  };
+  updateAll.onclick = () => {
+    if (operation || !studyOnline()) return;
+    updateAllDownloads(pendingUpdates(catalog).stale.map(pack => pack.id));
+  };
+  cancelUpdate.onclick = () => {
+    if (!bulkUpdate?.running) return;
+    bulkUpdate.cancelled = true;
+    renderUpdates();
+  };
   get("download-tabs").onclick = event => {
     const target = event.target.closest("[data-download-tab]");
     if (!target || operation) return;
@@ -4936,7 +5082,8 @@ function downloadsView() {
   group.onchange = () => { preference.groups[kind] = group.value; preference.blocks[kind] = ""; reset(); };
   block.onchange = () => { preference.blocks[kind] = block.value; reset(); };
   search.oninput = () => { query = search.value; reset(); };
-  refreshDownloadConnection = () => { if (!operation) render(); };
+  refreshDownloadConnection = () => { if (!operation) repaint(); };
+  paintBulkUpdate = repaint;
   render();
 
   async function mutate(type, pack, card, actionButton) {
@@ -4977,7 +5124,9 @@ function downloadsView() {
     const pack = savedDownloads.get(card.dataset.packCard) ?? byId.get(card.dataset.packCard);
     if (!pack) return;
     const action = trigger.dataset.packAction;
-    if (action === "download") mutate("packs-save", pack, card, trigger);
+    if (bulkUpdate?.running && ["download", "repair", "delete"].includes(action)) {
+      notify("Espera a que termine la actualización o cancélala.");
+    } else if (action === "download") mutate("packs-save", pack, card, trigger);
     else if (action === "repair") mutate("reader-repair", pack, card, trigger);
     else if (action === "delete") mutate("packs-delete", pack, card, trigger);
     else openDownload(pack, action).catch(error => notify(error.message));

@@ -225,7 +225,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v68");
+  const shell = sw.store("opofuente-estudio-shell-v69");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -670,7 +670,7 @@ test("descargas: la edición vigente manda en ambos órdenes, incluso si retira 
     const data = { "b1.json": [retired], "tema.json": { rows: [a, { ...a, id: "eliminada" }, { ...a, id: "otra", b: "b2" }] } };
     const { load, checkedPackRows } = run(code, {
       directory, savedDownloads: new Map(packs.map(p => [p.id, p])), studyOnline: () => false, nativeLibrary: {},
-      packRows: value => value.rows ?? value, notify: msg => notices.push(msg),
+      packRows: value => value.rows ?? value, notify: msg => notices.push(msg), pdfTopicFor: () => undefined,
       json: async file => { calls.push(file); return data[file]; },
     }, "return { load: questions, checkedPackRows };");
     assert.deepEqual(await load(["b1"]), [retired]);
@@ -697,6 +697,149 @@ test("descargas: la edición vigente manda en ambos órdenes, incluso si retira 
     assert.equal(disputed.length, 0);
     assert.equal(disputed.partial, true);
     assert.match(notices.at(-1), /contradictorias/);
+  }
+});
+
+test("abrir una descarga anterior solo lee los temas que aportan sus preguntas", async () => {
+  const code = await pageBlock("// Con conexión, con la biblioteca completa", "function shuffle");
+  const tema = id => ({ id: `tema-${id}`, kind: "tema", file: `${id}.json` });
+  const topics = ["b1-t01", "b1-t02", "b2-t01", "b3-t01"];
+  const block = { id: "bloque-b1", kind: "bloque", file: "b1.json" };
+  const rows = [{ id: "a", b: "b1", t: "cyl-t13", theory: "b1-t01", o: ["uno"], c: 0 },
+    { id: "b", b: "b1", t: "b1-t01", o: ["uno"], c: 0 }];
+  const open = async ({ pack = tema("b1-t01"), saved = [], file = "b1.json", broken = [] } = {}) => {
+    const calls = [];
+    const directory = bankDirectory();
+    directory.blocks[0].file = file;
+    directory.downloads = [];
+    const { checkedPackRows } = run(code, {
+      directory, studyOnline: () => false, nativeLibrary: {}, notify() {}, packRows: value => value.rows ?? value,
+      savedDownloads: new Map([...topics.map(tema), ...saved].map(item => [item.id, item])),
+      pdfTopicFor: id => topics.includes(id) ? { id, studyTopic: id } : undefined,
+      json: async name => {
+        calls.push(name);
+        if (broken.includes(name)) throw Error("ilegible");
+        return name.startsWith("b1.") ? rows : { rows: name === "b1-t01.json" ? rows : [] };
+      },
+    }, "return { checkedPackRows };");
+    assert.deepEqual((await checkedPackRows(pack, rows)).map(q => q.id), ["a", "b"]);
+    return calls;
+  };
+  const broken = ["b1-t02.json", "b2-t01.json", "b3-t01.json"];
+  assert.deepEqual(await open({ broken }), ["b1-t01.json"], "124 temas anticuados: se lee uno");
+  assert.deepEqual(await open({ saved: [block], broken }), ["b1.json"], "con bloque vigente basta el bloque");
+  assert.deepEqual((await open({ saved: [block], file: "nuevo.json", broken })).sort(), ["b1-t01.json", "b1.json"]);
+  assert.deepEqual((await open({ pack: block, saved: [block], file: "nuevo.json", broken })).sort(),
+    ["b1-t01.json", "b1.json"], "el bloque anterior solo lee los temas que le aportan");
+});
+
+// Bloque de actualización de descargas, con la URL de la página simulada.
+const updatesCode = async () => (await pageBlock("function updateDownloads", "// Continúa una tanda"))
+  .replaceAll("import.meta.url", "pageUrl");
+const exams = `estudio-datos/descarga-examenes-temario-${A}.json`;
+const catalogPack = (id, hash, extra = {}) => ({ ...edition(hash, "aaa"), id, title: id, pdfs: [], ...extra });
+const savedPack = pack => ({ id: pack.id, file: pack.file, title: pack.title, kind: pack.kind, count: pack.count,
+  assets: [...Object.entries(pack.files).map(([path, bytes]) => ({ url: BASE + path, bytes })),
+    ...pack.pdfs.map(pdf => ({ url: `${BASE}${pdf.path}?v=${pdf.version}`, bytes: pdf.bytes }))] });
+
+test("actualizar todas: cuenta las anticuadas y solo los bytes que faltan", async () => {
+  const { downloadAssets } = await import("../app/estudio-descargas.mjs");
+  const current = catalogPack("tema-a", A), changed = catalogPack("tema-b", B, { files: { [`estudio-datos/b-${B}.json`]: 500, [exams]: 7 } });
+  const added = catalogPack("tema-c", A, { pdfs: [{ path: "pdf/lecturas/c.pdf", version: "bbb", bytes: 2000 }] });
+  const saved = [savedPack(current), savedPack(catalogPack("tema-b", A, { files: { [`estudio-datos/b-${A}.json`]: 400, [exams]: 7 } })),
+    savedPack({ ...added, pdfs: [] })];
+  const { pendingUpdates } = run(await updatesCode(), {
+    savedDownloads: new Map(saved.map(pack => [pack.id, pack])), directory: { pdfBase: "./" }, pageUrl: BASE + "estudio.mjs", downloadAssets,
+  }, "return { pendingUpdates };");
+  const { stale, bytes } = pendingUpdates([current, changed, added, catalogPack("tema-sin-guardar", B)]);
+  assert.deepEqual(stale.map(pack => pack.id), ["tema-b", "tema-c"]);
+  assert.equal(bytes, 2500);
+});
+
+test("actualizar todas: en serie, se detiene sin red o al cancelar y conserva lo demás", async () => {
+  const code = await updatesCode();
+  const ids = ["tema-a", "tema-b", "tema-c", "tema-d"];
+  const load = (command, online = true) => {
+    const notices = [], calls = [];
+    const api = run(code, {
+      savedDownloads: new Map(ids.map(id => [id, { id, title: id, file: "viejo" }])), loadedPacks: false,
+      navigator: { onLine: online }, notify: message => notices.push(message),
+      downloadCommand: async (type, { id }) => { calls.push(id); return command(id, api); },
+    }, "return { updateAllDownloads, saved: () => savedDownloads, run: () => bulkUpdate, cancel: () => { bulkUpdate.cancelled = true; } };");
+    return { api, calls, notices };
+  };
+  const done = new Set();
+  const packs = () => ({ packs: ids.map(id => ({ id, title: id, file: done.has(id) ? "nuevo" : "viejo" })) });
+  const files = api => [...api.saved().values()].map(pack => pack.file);
+
+  const cut = load(id => { if (id !== "tema-a") throw Error("Sin red."); done.add(id); return packs(); }, false);
+  await cut.api.updateAllDownloads(ids);
+  assert.deepEqual(cut.calls, ["tema-a", "tema-b"]);
+  assert.deepEqual(files(cut.api), ["nuevo", "viejo", "viejo", "viejo"]);
+  assert.match(cut.notices[0], /^1 de 4 actualizadas\. Sin red\. .*conservan/);
+
+  done.clear();
+  const wifi = load(() => { throw Error("Sin red."); });
+  await wifi.api.updateAllDownloads(ids);
+  assert.equal(wifi.calls.length, 2, "dos fallos seguidos bastan");
+
+  const stop = load((id, api) => { api.cancel(); done.add(id); return packs(); });
+  await stop.api.updateAllDownloads(ids);
+  assert.deepEqual(stop.calls, ["tema-a"]);
+  assert.match(stop.notices[0], /cancelada: 1 de 4/);
+  assert.equal(stop.api.run().running, false);
+});
+
+test("Descargas: con muchas guardadas la modalidad sigue a la vista y los filtros se indican y limpian", async () => {
+  const code = await updatesCode() + await pageBlock("const downloadPreferences", "function renderLibraryStatus");
+  const { downloadAssets, downloadSize, megabytes } = await import("../app/estudio-descargas.mjs");
+  for (const count of [5, 6, 200]) {
+    const catalog = Array.from({ length: count }, (_, i) =>
+      catalogPack(`escrito-${i}`, A, { kind: "escrito", group: "III" }));
+    // La primera tiene una edición nueva.
+    catalog[0] = { ...catalog[0], files: { [`estudio-datos/nuevo-${B}.json`]: 9 } };
+    const saved = catalog.map((pack, i) => savedPack(i ? pack : catalogPack("escrito-0", A, { kind: "escrito", group: "III" })));
+    const nodes = new Map(), document = { activeElement: null, querySelectorAll: () => [], querySelector: () => null };
+    const get = id => {
+      if (!nodes.has(id)) {
+        nodes.set(id, { hidden: false, disabled: false, open: false, value: "", textContent: "", innerHTML: "", isConnected: true,
+          setAttribute() {}, querySelectorAll: () => [], replaceChildren() { this.innerHTML = ""; },
+          insertAdjacentHTML(_, html) { this.innerHTML += html; }, focus() { document.activeElement = this; } });
+      }
+      return nodes.get(id);
+    };
+    const view = run(code, {
+      android: false, directory: { downloads: catalog, pdfBase: "./" }, pageUrl: BASE + "estudio.mjs",
+      savedDownloads: new Map(saved.map(pack => [pack.id, pack])), loadedPacks: true, packSelection: "", cached: new Map(),
+      setMain() {}, heading: () => "", option: () => "", button: () => "", get, document, navigator: { onLine: true },
+      studyOnline: () => true, esc: String, searchKey: text => text.toLowerCase(), cards: new Map(), progress: { needsRetry: () => false },
+      packPractice: () => undefined, pdfTopicFor: () => undefined, topicDocument: () => null, notify() {},
+      enableDownloads: () => true, downloadCommand: async () => ({ packs: saved }), downloadAssets, downloadSize, megabytes,
+    }, "return downloadsView;");
+    view();
+    await new Promise(setImmediate);
+    get("download-tabs").onclick({ target: { closest: () => ({ dataset: { downloadTab: "caso" } }) } });
+    get("show-saved").onclick();
+    get("download-kind").value = "escrito";
+    get("download-kind").onchange();
+    assert.equal(get("download-filters").hidden, false);
+    assert.equal(get("download-kind-label").hidden, false);
+    assert.equal(get("download-refine").open, count < 6, `${count} descargas`);
+    assert.match(get("download-saved").innerHTML, /data-pack-card="escrito-0"/);
+    assert.match(get("download-saved").innerHTML, /Hay una edición nueva[\s\S]*?data-pack-action="download">Actualizar<[\s\S]*?<details/);
+    assert.equal(get("download-update-all").textContent, "Actualizar todas (1 · 1 kB)");
+    assert.equal(get("download-clear").hidden, true);
+    get("download-group").value = "III";
+    get("download-group").onchange();
+    assert.match(get("download-refine-summary").textContent, /^Filtros activos: Bloque III/);
+    assert.equal(get("download-clear").hidden, false);
+    get("download-query").value = "nada";
+    get("download-query").oninput();
+    assert.match(get("download-saved").innerHTML, /No hay materiales con estos filtros/);
+    get("download-clear").onclick();
+    assert.equal(get("download-query").value, "");
+    assert.equal(get("download-clear").hidden, true);
+    assert.match(get("download-saved").innerHTML, /data-pack-card="escrito-0"/);
   }
 });
 
@@ -736,7 +879,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v68");
+    const shell = sw.store("opofuente-estudio-shell-v69");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1480,7 +1623,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v68");
+  const shell = sw.store("opofuente-estudio-shell-v69");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1600,7 +1743,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v68");
+  const shell = sw.store("opofuente-estudio-shell-v69");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -2017,7 +2160,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v68");
+  const shell = sw.store("opofuente-estudio-shell-v69");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;

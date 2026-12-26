@@ -548,6 +548,15 @@ body[data-sesion="examen"] .insight { position: relative; z-index: 1; }
 .of .of-extras .download-connection:empty { display: none; }
 .of .of-extras .download-filters { display: flex; flex-wrap: wrap; gap: var(--of-s3); align-items: end; }
 .of .of-extras .download-filters .field { flex: 1 1 11.5rem; max-width: 22rem; min-width: 0; }
+.of .of-extras .download-refine { flex: 1 1 16rem; min-width: 0; }
+.of .of-extras .download-refine > summary { display: flex; align-items: center; gap: 6px; min-height: 48px; padding-inline: 4px; color: var(--of-sub); font-weight: 700; overflow-wrap: anywhere; }
+.of .of-extras .download-refine > summary::after { content: "▾"; font-size: .85rem; }
+.of .of-extras .download-refine[open] > summary::after { transform: rotate(180deg); }
+/* Sin nada que actualizar no ocupa hueco; sigue en el árbol para anunciar. */
+.of .of-extras .download-updates:not(:has(button:not([hidden]), p:not(:empty))) { position: absolute; }
+.of .of-extras .download-refine[hidden], .of .of-extras #download-clear[hidden], .of .of-extras .download-updates [hidden] { display: none; }
+.of .of-extras .download-updates p { margin: 0; }
+.of .of-extras .download-row .pack-outdated { color: var(--of-brand); }
 .of .of-extras .download-group + .download-group { margin-top: var(--of-s5); }
 .of .of-extras .download-group > h3 {
   font: 700 .82rem/1.5 var(--of-ui); text-transform: uppercase; letter-spacing: .09em;
