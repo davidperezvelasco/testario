@@ -81,6 +81,28 @@ def test_apartado_pdf_identico_en_tema_y_bloque(tmp_path, monkeypatch):
         assert {q["id"]: q.get("pdfSection") for q in copy} == {"a": "Redes", "b": "Manual", "c": None}
 
 
+def test_descargas_incluyen_todas_las_variantes_del_catalogo(tmp_path, monkeypatch):
+    datos = ROOT / "app" / "estudio-datos"
+    if not (datos / "indice.json").is_file():
+        pytest.skip("Sin catálogo local")
+    index = json.loads((datos / "indice.json").read_bytes())
+    topics = json.loads((datos / index["pdfTopicsFile"]).read_bytes())
+    monkeypatch.setattr("descargas_estudio.build_routes", lambda *args: {})
+    directory = {"pdfTopics": topics, "figureFiles": [], "blocks": []}
+    packs = build_downloads(ROOT, _chunk_fake(tmp_path), directory, {}, [], [], {}, out_dir=tmp_path)
+    by_id = {pack["id"]: pack["pdfs"] for pack in packs}
+    assert len(by_id) == len(topics) >= 124
+    for topic in topics:
+        docs = [topic, topic["summary"]]
+        if topic.get("reading"):
+            docs.append(topic["reading"])
+        expected = {doc["pdf"]: (doc["version"], (ROOT / "biblioteca" / doc["pdf"]).stat().st_size)
+                    for doc in docs}
+        pdfs = by_id["tema-" + topic["id"]]
+        assert len(pdfs) == len(expected)
+        assert {pdf["path"]: (pdf["version"], pdf["bytes"]) for pdf in pdfs} == expected
+
+
 def test_strip_agente_js_respeta_literales_y_division():
     entrada = (
         '// U8 (deepseek 1): fuera\n'

@@ -407,24 +407,68 @@ def failed_update(browser, url):
     context.close()
 
 
-def old_download(browser, url):
+def topic_documents(browser, url):
+    """Un botón por documento disponible, también en GSI sin lectura."""
+    context = browser.new_context(viewport={"width": 1100, "height": 680})
+    page = context.new_page()
+    page.goto(url)
+    open_downloads(page)
+    manifest = context.request.get(urljoin(url, "estudio-datos/indice.json")).json()
+    topics = {"b1-t01": "tai-2026", "cyl-c01": "cyl-soporte-2026", "g1-t01": "gsi-2026"}
+    for topic, program in topics.items():
+        page.locator("#show-catalog").click()
+        page.locator("#download-group").select_option(program)
+        save(page, "tema-" + topic, "tema", "constitución")
+    save(page, "bloque-b1", "bloque")
+    context.set_offline(True)
+    page.reload()
+    open_downloads(page)
+    for topic, program in topics.items():
+        row = page.locator(f'#download-saved [data-pack-card="tema-{topic}"]')
+        documents = {"summary": "resumenes", "pdf": program}
+        if topic == "g1-t01":
+            expect(row.locator('[data-pack-action="read"]')).to_have_count(0)
+        else:
+            documents["read"] = "lecturas"
+        for action, folder in documents.items():
+            row.locator(f'[data-pack-action="{action}"]').click()
+            viewer = page.locator("dialog study-pdf")
+            expect(viewer.locator("canvas").first).to_be_visible(timeout=20000)
+            assert f"/pdf/{folder}/{topic}.pdf?" in viewer.get_attribute("data-pdf")
+            viewer.locator("[data-close]").click()
+
+    # Un bloque completo no necesita volver a leer los JSON de tema.
+    block = next(b["file"] for b in manifest["blocks"] if b["id"] == "b1")
+    files = []
+    page.on("request", lambda request: files.append(request.url.split("/")[-1]))
+    open_view(page, "study")
+    page.locator("details.study-more summary").click()
+    page.locator('#study-form [name="block"]').select_option("b1")
+    page.locator("#study-start").click()
+    expect(page.locator(".session-position")).to_have_text("1 / 15")
+    assert block in files and not any(name.startswith("descarga-tema-") for name in files), files
+    context.close()
+
+
+def old_download(browser, url, summary=False):
     """Una descarga a la que le falta un archivo ofrece «Actualizar» y sirve sin red."""
     context = browser.new_context(viewport={"width": 1100, "height": 680})
     page = context.new_page()
     page.goto(url)
     open_downloads(page)
     save(page, "tema-b1-t01", "tema", "constitución")
-    missing = page.evaluate('''async () => {
+    missing = page.evaluate('''async summary => {
         const index = await caches.open("opofuente-descargas-indice-v1");
         const [key] = await index.keys();
         const record = await (await index.match(key)).json();
-        const asset = record.assets.find(item => item.url.includes("/pdf-texto-"))
+        const asset = summary ? record.assets.find(item => item.url.includes("/pdf/resumenes/"))
+            : record.assets.find(item => item.url.includes("/pdf-texto-"))
             ?? record.assets.find(item => item.url.includes("examenes"));
         record.assets = record.assets.filter(item => item !== asset);
         await index.put(key, new Response(JSON.stringify(record)));
         await (await caches.open("opofuente-descargas-v1")).delete(asset.url);
         return asset.url;
-    }''')
+    }''', summary)
     row = '#download-saved [data-pack-card="tema-b1-t01"]'
 
     def manage():
@@ -433,6 +477,13 @@ def old_download(browser, url):
         page.locator("#show-saved").click()
         page.locator(row).get_by_text("Gestionar", exact=True).click()
 
+    if summary:
+        context.set_offline(True)
+        page.reload()
+        open_downloads(page)
+        expect(page.locator(row)).to_be_visible()
+        expect(page.locator(row + ' [data-pack-action="summary"]')).to_have_count(0)
+        context.set_offline(False)
     page.reload()
     manage()
     page.locator(row).get_by_role("button", name="Actualizar").click()
@@ -442,6 +493,12 @@ def old_download(browser, url):
     expect(page.locator(row).get_by_role("button", name="Actualizar")).to_have_count(0)
     context.set_offline(True)
     assert page.evaluate("async url => (await fetch(url)).ok", missing), missing
+    if summary:
+        page.reload()
+        open_downloads(page)
+        page.locator(row + ' [data-pack-action="summary"]').click()
+        expect(page.locator("dialog study-pdf canvas").first).to_be_visible(timeout=20000)
+        assert page.locator("dialog study-pdf").get_attribute("data-pdf").split("#")[0] == missing
     context.close()
 
 
@@ -1195,6 +1252,8 @@ def main():
             interrupted(browser, local)
             failed_update(browser, local)
             old_download(browser, local)
+            old_download(browser, local, summary=True)
+            topic_documents(browser, local)
             reading_position(browser, local)
             retired_pack(browser, local)
             offline_practice(browser, local)

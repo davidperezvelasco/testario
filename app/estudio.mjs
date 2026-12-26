@@ -337,8 +337,15 @@ function blocksForTopics(topicIds) {
 // banco entero; si no, solo lo que cubren las descargas.
 const fullBank = () => Boolean(studyOnline() || nativeLibrary.complete || !savedDownloads.size);
 
-// Bloques pedidos que no están descargados enteros.
-const missingBlocks = wanted => wanted.filter(id => !savedDownloads.has(`bloque-${id}`));
+// Solo el fichero del índice acredita que el bloque sigue completo.
+function currentDownload(pack) {
+  if (!pack?.file) return false;
+  const entry = pack.kind === "bloque"
+    ? directory.blocks.find(block => block.id === pack.id.slice("bloque-".length))
+    : directory.downloads?.find(item => item.id === pack.id);
+  return entry?.file === pack.file;
+}
+const missingBlocks = wanted => wanted.filter(id => !currentDownload(savedDownloads.get(`bloque-${id}`)));
 function partialRows(rows, wanted) {
   rows.partial = true;
   rows.missingBlocks = missingBlocks(wanted);
@@ -360,25 +367,76 @@ async function questions(blocks = undefined, topicIds = undefined) {
   } catch (error) {
     // navigator.onLine sigue en true en una wifi sin salida.
     const rows = await downloadedQuestions(wanted, topicIds).catch(() => []);
-    if (!rows.length) throw error;
-    notify("No se pudo cargar el banco completo: solo se usan las preguntas de tus descargas.");
+    if (!rows.length && !rows.conflicts) throw error;
+    if (!rows.conflicts) notify("No se pudo cargar el banco completo: solo se usan las preguntas de tus descargas.");
     return partialRows(rows, wanted);
   }
 }
 
 async function downloadedQuestions(wanted, topicIds) {
-  const packs = await Promise.all([...savedDownloads.values()]
-    .filter(item => {
-      if (item.kind === "bloque") return wanted.includes(item.id.slice("bloque-".length));
-      if (item.kind !== "tema") return false;
-      if (!topicIds?.length) return true;
-      const pdfTopic = pdfTopicFor(item.id.slice("tema-".length));
-      return topicIds.includes(item.id.slice("tema-".length)) ||
-        topicIds.includes(pdfTopic?.id) || topicIds.includes(pdfTopic?.studyTopic);
-    })
-    .map(item => json(item.file)));
-  const rows = new Map(packs.flatMap(item => packRows(item).map(q => [q.id, q])));
-  return [...rows.values()].filter(q => wanted.includes(q.b));
+  const missing = new Set(missingBlocks(wanted));
+  if (!missing.size) {
+    const blocks = await Promise.all(wanted.map(id => json(savedDownloads.get(`bloque-${id}`).file)));
+    return blocks.flatMap(packRows);
+  }
+  const packs = [...savedDownloads.values()].filter(item => {
+    if (item.kind === "bloque") return wanted.includes(item.id.slice("bloque-".length));
+    // Un tema puede aportar preguntas de varios bloques.
+    if (item.kind !== "tema") return false;
+    if (!topicIds?.length) return true;
+    const id = item.id.slice("tema-".length), topic = pdfTopicFor(id);
+    return topicIds.includes(id) || topicIds.includes(topic?.id) || topicIds.includes(topic?.studyTopic);
+  });
+  if (!directory.downloads && directory.downloadsFile && packs.some(p => p.kind === "tema")) {
+    try { await loadDownloads(); } catch { /* Se contrastan las copias disponibles. */ }
+  }
+  const current = new Set(packs.filter(currentDownload));
+  packs.sort((a, b) => Number(current.has(b)) - Number(current.has(a)) || a.id.localeCompare(b.id));
+  const materials = await Promise.all(packs.map(pack => json(pack.file)));
+  const rows = new Map(), verified = new Set(), conflicts = new Set(), topics = new Set();
+  packs.forEach((pack, i) => {
+    const valid = current.has(pack);
+    if (valid && pack.kind === "tema") {
+      topics.add(pack.id.slice("tema-".length));
+      if (materials[i].topic?.studyTopic) topics.add(materials[i].topic.studyTopic);
+    }
+    for (const q of packRows(materials[i])) {
+      // Los temas solo aportan a bloques sin cubrir. También respetamos las
+      // bajas de un tema vigente, que ya no incluye las claves retiradas.
+      if (!wanted.includes(q.b) || (pack.kind === "tema" && !missing.has(q.b))) continue;
+      if (!valid && (verified.has(q.id) || topics.has(q.pdfTopic || q.t || q.theory))) continue;
+      const previous = rows.get(q.id);
+      if (!previous) rows.set(q.id, q);
+      else if (questionSignature(previous) !== questionSignature(q)) conflicts.add(q.id);
+      if (valid) verified.add(q.id);
+    }
+  });
+  for (const id of conflicts) rows.delete(id);
+  const result = [...rows.values()];
+  if (conflicts.size) {
+    result.conflicts = conflicts.size;
+    notify("Se han excluido preguntas con versiones contradictorias. Actualiza tus descargas.");
+  }
+  return result;
+}
+
+const questionSignature = q => JSON.stringify([q.e, q.o, q.c, q.keyState, q.outsideProgram]);
+
+// Al abrir una descarga anterior directamente, conservar su orden sin
+// recuperar claves retiradas ni aplicar respuestas a opciones reordenadas.
+async function checkedPackRows(pack, rows, saved) {
+  if (savedDownloads.size < 2 || currentDownload(pack)) return rows;
+  const blocks = [...new Set(rows.map(q => q.b))];
+  const bank = await downloadedQuestions(blocks);
+  const byId = new Map(bank.map(q => [q.id, q]));
+  const pending = new Set(saved?.questionIds);
+  return rows.map(q => {
+    const match = byId.get(q.id);
+    if (pending.has(q.id) && (!match || questionSignature(q) !== questionSignature(match))) {
+      throw Error("Hay preguntas que han cambiado. Tu avance se conserva. Actualiza la descarga para continuar.");
+    }
+    return match;
+  }).filter(Boolean);
 }
 
 function shuffle(items) {
@@ -593,7 +651,7 @@ function savedPractice() {
 const practiceStarted = state => Boolean(state?.completed) || Object.keys(state?.answers ?? {}).length > 0;
 
 function savePractice(state) {
-  if ((!state.packId && !state.caseId && state.mode !== "study") || state.correctionReplay || state.packRetry) return;
+  if ((!state.packId && !state.caseId && state.mode !== "study") || state.correctionReplay || state.packRetry) return "skipped";
   try {
     const { id, mode, title, questions, index, answers, continuous, completed, compact, recall, recallShown, mix, denom, context, guide, packId, packFile,
       newOnly, rememberIds, topicPractice, consulted, pdfZoom, pdfPinned, pdfClosed } = state;
@@ -606,23 +664,25 @@ function savePractice(state) {
       ratings: {}, savedAt: Date.now(), packShort: Boolean(state.packShort), sheetFilter: state.sheetFilter, caseReturn: state.caseReturn };
     if (state.caseId) {
       localStorage.setItem(casePracticeKey(state.caseId), JSON.stringify({ ...saved, caseId: state.caseId, questionIds: questions.map(q => q.id) }));
-      return;
+      return "saved";
     }
     if (packId) {
       const packStates = packPractices();
       packStates[packStateKey(packId, state.packShort)] = { ...saved, packId, packFile, questionIds: questions.map(q => q.id) };
       localStorage.setItem(packPracticeKey, JSON.stringify(packStates));
-      return;
+      return "saved";
     }
     // La tanda a medias no se sustituye hasta que la nueva tenga una respuesta.
     const previous = savedPractice();
-    if (previous && previous.id !== state.id && practiceStarted(previous) && !practiceStarted(state)) return;
+    if (previous && previous.id !== state.id && practiceStarted(previous) && !practiceStarted(state)) return "skipped";
     saved.questionIds = questions.map(q => q.id);
     localStorage.setItem(practiceKey, JSON.stringify({ state: saved }));
-  } catch { /* El progreso de respuestas se guarda por separado. */ }
+    return "saved";
+  } catch { return "failed"; }
 }
 
 function clearSavedPractice(state) {
+  if (state.packRetry || state.correctionReplay) return;
   if (state.caseId) {
     try { localStorage.removeItem(casePracticeKey(state.caseId)); } catch { /* Almacenamiento bloqueado. */ }
     return;
@@ -1191,7 +1251,9 @@ function studySetup() {
     try { await ensureLazy(["downloads"]); } catch { /* Sin red: vale la copia guardada. */ }
     const pdf = pdfTopicFor(topicId);
     if (!pdf) return null;
-    // Sin red y sin ese pack guardado, questions() busca en las demás descargas.
+    // Con el bloque completo evitamos leer una segunda copia del tema.
+    const wanted = wantedFor(data);
+    if (!fullBank() && wanted?.length && !missingBlocks(wanted).length) return null;
     const result = await loadTopicPack(pdf).catch(() => null);
     if (!result) return null;
     const rows = packRows(result.material);
@@ -2440,16 +2502,21 @@ function pdfTopicFor(id) {
   return (directory.pdfTopics ?? []).find(topic => topic.id === id || topic.studyTopic === id);
 }
 
-// Resumen breve (PDF corto por tema); null si el tema aún no lo tiene o si
-// esta edición no sirve PDFs (pdfBase null: el botón no debe pintarse).
 function pdfVariant(topic, variante, titulo) {
   return { ...topic, ...variante, title: `${topic.title} · ${titulo}`, textFile: variante?.textFile };
 }
 
+// Una descarga antigua puede tener solo una parte de los PDF del tema.
+function topicDocument(topic, action) {
+  if (!topic) return null;
+  const doc = action === "summary" ? topic.summary?.pdf && pdfVariant(topic, topic.summary, "Resumen breve")
+    : action === "read" ? topic.reading?.pdf && pdfVariant(topic, topic.reading, "Lectura de estudio")
+    : topic;
+  return pdfAvailable(doc) ? doc : null;
+}
+
 function summaryOf(topic) {
-  if (!directory.pdfBase) return null;
-  const source = pdfTopicFor(topic?.id);
-  return source?.summary ? pdfVariant(source, source.summary, "Resumen breve") : null;
+  return topicDocument(pdfTopicFor(topic?.id) ?? topic, "summary");
 }
 
 function pdfAvailable(topic) {
@@ -2854,13 +2921,13 @@ function bindPdfShelf() {
           <h3>${esc(t.title)}</h3>
           <div class="topic-actions">
             ${t.guided ? `<button class="button primary" type="button" data-guided-topic="${esc(t.id)}">Estudiar</button>` : ""}
-            ${t.summary ? `<button class="button ${t.guided ? "" : "primary"}" type="button" data-pdf="${esc(t.id)}" data-summary="true" title="${t.summary.pages} páginas">Resumen · ${t.summary.pages} pág.</button>` : ""}
-            <button class="button ${t.guided || t.summary ? "" : "primary"}" type="button" data-pdf="${esc(t.id)}" title="${t.pages} páginas">${t.summary ? `Completo · ${t.pages} pág.` : "Temario PDF"}</button>
+            ${topicDocument(t, "summary") ? `<button class="button ${t.guided ? "" : "primary"}" type="button" data-pdf="${esc(t.id)}" data-summary="true" title="${t.summary.pages} páginas">Resumen · ${t.summary.pages} pág.</button>` : ""}
+            ${pdfAvailable(t) ? `<button class="button ${t.guided || t.summary ? "" : "primary"}" type="button" data-pdf="${esc(t.id)}" title="${t.pages} páginas">${t.summary ? `Completo · ${t.pages} pág.` : "Temario PDF"}</button>` : ""}
           </div>
           <details class="topic-more"><summary>Más</summary>
             <div class="topic-actions">
               <button class="button quiet" type="button" data-practice="${esc(t.id)}">Practicar tema</button>
-              ${t.reading ? `<button class="button quiet" type="button" data-pdf="${esc(t.id)}" data-reading="true" title="${t.reading.pages} páginas">Resumen y esquema</button>` : ""}
+              ${topicDocument(t, "read") ? `<button class="button quiet" type="button" data-pdf="${esc(t.id)}" data-reading="true" title="${t.reading.pages} páginas">Lectura de estudio</button>` : ""}
               ${android ? "" : `<button class="button quiet" type="button" data-pack-go="tema-${esc(t.id)}">Descargar tema</button>`}
             </div>
           </details>
@@ -2885,11 +2952,11 @@ function bindPdfShelf() {
     if (btn.dataset.guidedTopic) return abrirGuiado(btn.dataset.guidedTopic);
     const topic = pdfTopicFor(btn.dataset.pdf || btn.dataset.practice);
     if (!topic) return;
-    if (btn.dataset.summary && topic.summary) openPdf(pdfVariant(topic, topic.summary, "Resumen breve"), 1, { resume: true });
-    else if (btn.dataset.reading && topic.reading) openPdf(pdfVariant(topic, topic.reading, "Lectura de estudio"), 1, { resume: true });
-    else if (btn.dataset.pdf) openPdf(topic, (btn.dataset.quick ? topic.quickPage || topic.overviewPage : topic.overviewPage || topic.quickPage) || 1,
-      { resume: !btn.dataset.quick });
-    else chooseTopicPractice(topic).catch(error => notify(error.message));
+    if (!btn.dataset.pdf) return chooseTopicPractice(topic).catch(error => notify(error.message));
+    const doc = topicDocument(topic, btn.dataset.summary ? "summary" : btn.dataset.reading ? "read" : "pdf");
+    if (!doc) return notify("Este PDF no está disponible sin conexión.");
+    const page = btn.dataset.quick ? topic.quickPage || topic.overviewPage : topic.overviewPage || topic.quickPage;
+    openPdf(doc, doc === topic ? page || 1 : 1, { resume: !btn.dataset.quick });
   };
   render();
 }
@@ -3190,8 +3257,9 @@ function caseProgress(previous, questions, loaded) {
 }
 
 async function loadTopicPack(topic) {
-  const { material, notice, previous } = await loadEdition(topicEdition(topic));
+  const { material, notice, previous, pack } = await loadEdition(topicEdition(topic));
   if (notice) notify(notice);
+  if (previous) return { material: { ...material, rows: await checkedPackRows(pack, material.rows) }, previous };
   return { material, previous };
 }
 
@@ -3252,8 +3320,22 @@ async function go(view) {
     await rateLeftAnswer();
     if (version !== launchVersion) return;
   }
-  // El menú y Atrás no pasan por «Salir»: se anota el tiempo que queda.
-  if (session?.timed) savePractice(session);
+  // Salir, el menú y Atrás deben proteger el mismo avance.
+  if (session && session.mode !== "review") {
+    const s = session;
+    const status = savePractice(s);
+    if (status === "failed") {
+      const leave = await askConfirm({ title: "No se pudo guardar el avance",
+        message: "Comprueba el espacio y los permisos de almacenamiento. Pulsa Salir de nuevo para reintentar. Si sales ahora, perderás los últimos cambios.",
+        confirmLabel: "Salir sin guardar", cancelLabel: "Seguir aquí" });
+      if (!leave || version !== launchVersion || s !== session) return;
+    } else if (s.packRetry || s.correctionReplay) {
+      notify("El repaso de falladas no se puede reanudar.");
+    } else if (status === "saved" && s.caseId) {
+      notify("Supuesto guardado. Puedes continuar donde lo dejaste.");
+    }
+    if (s.timed) clearInterval(countdown);
+  }
   session = null;
   result = null;
   setSesion(null);
@@ -3282,8 +3364,7 @@ async function go(view) {
 function exitSession() {
   const s = session;
   if (!s || busy) return;
-  savePractice(s);
-  go("home");
+  return go(s.mode === "cases" ? s.caseReturn || (s.packId ? "downloads" : "cases") : "home");
 }
 
 async function leaveExam(view) {
@@ -3692,7 +3773,9 @@ const closeConfirms = () => document.querySelectorAll("dialog.confirm-dialog[ope
 function renderSession(focus = true, afterAnswer = false) {
   const s = session;
   setSesion(s.mode === "exam" ? "examen" : "practica");
-  savePractice(s);
+  const failed = savePractice(s) === "failed";
+  if (failed && !s.saveFailed) notify("No se pudo guardar el avance. Comprueba el espacio y los permisos de almacenamiento.");
+  s.saveFailed = failed;
   const q = s.questions[s.index];
   const chosen = s.answers[s.index];
   const answered = Number.isInteger(chosen);
@@ -3838,12 +3921,7 @@ function renderSession(focus = true, afterAnswer = false) {
       attachTheory(q);
       revealCorrectionDetails();
     }
-    if (get("exit-case")) get("exit-case").onclick = () => {
-      if (busy) return;
-      savePractice(s);
-      go(s.caseReturn || (s.packId ? "downloads" : "cases"));
-      notify("Supuesto guardado. Puedes continuar donde lo dejaste.");
-    };
+    if (get("exit-case")) get("exit-case").onclick = exitSession;
     bindQuestionPdf(aidQuestion, (s.pdfPinned && (reveal || s.consulted?.[s.index])) ||
       afterAnswer && !s.newOnly && !s.compact && !s.pdfClosed && (!s.packId || chosen !== q.c));
   }
@@ -3894,6 +3972,7 @@ function renderSession(focus = true, afterAnswer = false) {
     const visited = s.index + Number(answered);
     if (!visited) {
       clearSavedPractice(s);
+      session = null;
       go("study");
       return;
     }
@@ -4574,6 +4653,8 @@ function packRow(pack, saved = false, hasMisses = false) {
   const pending = directory.downloads?.find(item => item.id === pack.id);
   const print = label => `<button type="button" class="button quiet" data-pack-action="${label[0]}">${label[1]}</button>`;
   const topic = pack.kind === "tema";
+  const source = saved && topic && pack.withPdfs && pdfTopicFor(pack.id.slice("tema-".length));
+  const documentButton = (action, label) => topicDocument(source, action) ? print([action, label]) : "";
   const test = topic || pack.kind === "bloque";
   const shortFirst = test && pack.count > 15 && !state;
   const label = test ? (state ? `Continuar · ${state.index + 1}` : "Test completo") : "Abrir supuesto";
@@ -4584,8 +4665,9 @@ function packRow(pack, saved = false, hasMisses = false) {
     <div><h3>${esc(pack.title)}</h3><p class="muted">${pack.count} ${pack.kind === "escrito" ? "ejercicios" : "preguntas"}
       · ${megabytes(bytes)}${!saved ? "" : full.missingReader ? " · <strong>Falta el lector de PDF</strong>" : ' · <strong class="ready-pack">Listo sin conexión</strong>'}</p></div>
     <div class="actions">
-      ${saved ? `${topic && pack.withPdfs ? print(["read", "Resumen y esquema"]) : ""}
-        ${topic && pack.withPdfs ? print(["pdf", "Temario PDF"]) : ""}
+      ${saved ? `${documentButton("summary", "Resumen breve")}
+        ${documentButton("read", "Lectura de estudio")}
+        ${documentButton("pdf", "Temario PDF")}
         ${test && pack.count > 15 ? `<button type="button" class="button ${shortFirst ? "primary" : "quiet"}" data-pack-action="short">${shortState ? `Continuar tanda · ${shortState.index + 1}` : "15 preguntas"}</button>` : ""}
         <button type="button" class="button ${shortFirst ? "" : "primary"}" data-pack-action="open">${label}</button>
         ${full.missingReader ? `<button type="button" class="button quiet" data-pack-action="repair"${studyOnline() ? "" : " disabled"}>Reparar lector</button>` : ""}
@@ -4614,7 +4696,7 @@ const historicLast = (pack, rows) => pack.kind !== "bloque" ? rows :
 async function startDownloadTest(pack, short = false, previous = packPractice(pack, short)) {
   if (!previous) return loadSession("study", async () => {
     const data = await json(pack.file);
-    const rows = packTestRows(pack, packRows(data));
+    const rows = packTestRows(pack, await checkedPackRows(pack, packRows(data)));
     return { title: pack.title, pack, material: data, short,
       rows: historicLast(pack, short ? studySample(rows, 15, true) : rows) };
   }, { ownStore: true });
@@ -4637,7 +4719,8 @@ async function startDownloadTest(pack, short = false, previous = packPractice(pa
     }
     const [material] = await Promise.all([json(pack.file), prepareSession()]);
     if (launchVersion !== stamp) return;
-    const source = packTestRows(pack, packSourceRows(material));
+    const source = packTestRows(pack, await checkedPackRows(pack, packSourceRows(material), previous));
+    if (launchVersion !== stamp) return;
     const byId = new Map(source.map(q => [q.id, q]));
     const questions = previous.questionIds.map(id => byId.get(id)).filter(Boolean);
     if (!questions.length) {
@@ -4658,10 +4741,14 @@ async function openDownload(pack, action) {
     const version = launchVersion;
     const material = await json(pack.file);
     if (version !== launchVersion) return;
-    const rows = packTestRows(pack, packSourceRows(material)).filter(q => progress.needsRetry(cards.get(q.id)));
+    const source = packSourceRows(material);
+    const checked = material.case ? source : await checkedPackRows(pack, source);
+    if (version !== launchVersion) return;
+    const rows = packTestRows(pack, checked).filter(q => progress.needsRetry(cards.get(q.id)));
     if (!rows.length) return notify("No hay preguntas falladas pendientes en esta descarga.");
     return loadSession(material.case ? "cases" : "study", async () => ({
       title: `Falladas · ${pack.title}`, rows, pack, material, retry: true,
+      notice: "Este repaso de falladas no se puede reanudar.",
       context: material.case?.context, guide: material.case?.guide,
     }), { ownStore: true });
   }
@@ -4673,14 +4760,10 @@ async function openDownload(pack, action) {
     activeView = "cases";
     return openPractice(pack.id.slice(8), pack);
   }
-  if (action === "read" || action === "pdf") {
-    const data = await json(pack.file);
-    const raw = data.topic;
-    const catalogTopic = raw ? pdfTopicFor(raw.id) : null;
-    const topic = catalogTopic ? { ...raw, ...catalogTopic, textFile: catalogTopic.textFile } : raw;
-    if (topic) openPdf(action === "read" && topic.reading
-      ? pdfVariant(topic, topic.reading, "Lectura de estudio") : topic, 1, { resume: true });
-    return;
+  if (action === "summary" || action === "read" || action === "pdf") {
+    const doc = topicDocument(pdfTopicFor(pack.id.slice("tema-".length)), action);
+    if (!doc) return notify("Este PDF no está disponible sin conexión.");
+    return openPdf(doc, 1, { resume: true });
   }
   return startDownloadTest(pack, action === "short");
 }

@@ -82,9 +82,7 @@ def build_downloads(root, chunk, directory, questions, cases, open_cases, theory
             q.get("proof") != "practica", not bool(q.get("pdfSection")), q.get("proof") != "oficial",
             -(q.get("year") or 0), q["id"]))
         snapshot = {k: v for k, v in item.items() if k != "priority"}
-        docs = [snapshot]
-        if item.get("reading"):
-            docs.append(snapshot["reading"])
+        docs = [snapshot, *(snapshot[key] for key in ("reading", "summary") if snapshot.get(key))]
         collection = directory.get("repositoryCollection", {}).get("topics", {}).get(item["id"])
         add(f'tema-{item["id"]}', "tema", f'{item["label"]} · {item["title"]}',
             {"rows": rows, "topic": snapshot, **({"collection": collection} if collection else {}),

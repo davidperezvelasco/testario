@@ -225,7 +225,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v67");
+  const shell = sw.store("opofuente-estudio-shell-v68");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -296,7 +296,7 @@ test("un índice ilegible o incompatible tampoco sustituye al guardado", async (
 async function pageJson(directory, server) {
   const source = await readFile(new URL("../app/estudio.mjs", import.meta.url), "utf8");
   const block = source.slice(source.indexOf("const hashedName"), source.indexOf("// Vistas que necesitan")) +
-    await pageBlock("function pdfTopicFor(", "// Resumen breve") +
+    await pageBlock("function pdfTopicFor(", "function pdfVariant(") +
     await pageBlock("const acceptsProposals", "const civilDate") +
     await pageBlock("function answerProof", "function answerBody");
   const calls = [];
@@ -497,7 +497,8 @@ test("Tests y Temas: cambia el hash, se retira una pregunta y la copia anterior 
   const directory = { ...bankDirectory(), downloads: [saved] };
   const messages = [], calls = [];
   let online = true, broken = false;
-  const block = await pageBlock("function topicEdition(", "let guided =") +
+  const block = await pageBlock("// Con conexión, con la biblioteca completa", "function shuffle") +
+    await pageBlock("function topicEdition(", "let guided =") +
     await pageBlock("  const wantedKeyFor =", "  const bloquesPreset =");
   const { wantedKeyFor, topicPackRows, loadTopicPack } = run(block, {
     directory, savedDownloads: new Map([[saved.id, saved]]), nativeLibrary: {}, studyOnline: () => online,
@@ -656,6 +657,49 @@ test("wifi sin salida: questions() usa las descargas, marca el resultado y avisa
   assert.deepEqual(normal.calls, ["b1.json"], "sin peticiones añadidas");
 });
 
+test("descargas: la edición vigente manda en ambos órdenes, incluso si retira una clave o una pregunta", async () => {
+  const code = await pageBlock("// Con conexión, con la biblioteca completa", "function shuffle");
+  const block = { id: "bloque-b1", kind: "bloque", file: "b1.json" };
+  const topic = { id: "tema-b1-t01", kind: "tema", file: "tema.json" };
+  const a = { id: "x", b: "b1", o: ["uno", "dos"], c: 0 };
+  const b = { ...a, o: ["dos", "uno"], c: 1 };
+  const retired = { ...a, keyState: "sin_verificar" };
+  for (const packs of [[block, topic], [topic, block]]) {
+    const calls = [], notices = [];
+    const directory = bankDirectory();
+    const data = { "b1.json": [retired], "tema.json": { rows: [a, { ...a, id: "eliminada" }, { ...a, id: "otra", b: "b2" }] } };
+    const { load, checkedPackRows } = run(code, {
+      directory, savedDownloads: new Map(packs.map(p => [p.id, p])), studyOnline: () => false, nativeLibrary: {},
+      packRows: value => value.rows ?? value, notify: msg => notices.push(msg),
+      json: async file => { calls.push(file); return data[file]; },
+    }, "return { load: questions, checkedPackRows };");
+    assert.deepEqual(await load(["b1"]), [retired]);
+    assert.deepEqual(calls, ["b1.json"]);
+    assert.deepEqual(await checkedPackRows(topic, [a]), [retired]);
+    await assert.rejects(checkedPackRows(topic, [a], { questionIds: ["x"] }), /avance se conserva/);
+    assert.deepEqual((await load(["b1", "b2"])).map(q => q.id), ["x", "otra"]);
+    data["b1.json"] = [b];
+    data["tema.json"].rows = [retired];
+    assert.deepEqual(await load(["b1"]), [b]);
+    directory.blocks[0].file = "nuevo.json";
+    directory.downloads = [topic];
+    assert.deepEqual((await load(["b1"])).slice(), [retired]);
+    data["tema.json"].rows = [a];
+    assert.deepEqual((await load(["b1"])).slice(), [a]);
+    assert.deepEqual(await checkedPackRows(block, [b]), [a]);
+    await assert.rejects(checkedPackRows(block, [b], { questionIds: ["x"] }), /avance se conserva/);
+    data["b1.json"] = [{ ...b, t: "b1-t01" }];
+    data["tema.json"].rows = [];
+    assert.equal((await load(["b1"])).length, 0, "una clave retirada ya no aparece en el tema vigente");
+    data["tema.json"].rows = [a];
+    directory.downloads = [];
+    const disputed = await load(["b1"]);
+    assert.equal(disputed.length, 0);
+    assert.equal(disputed.partial, true);
+    assert.match(notices.at(-1), /contradictorias/);
+  }
+});
+
 test("Continuar: una pregunta que solo falta en las descargas no borra la tanda", async () => {
   const block = await pageBlock("const gradable =", "const button =") + await pageBlock("async function continuePractice", "const option = ");
   const resume = async (partial, ids = ["a", "x"]) => {
@@ -692,7 +736,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v67");
+    const shell = sw.store("opofuente-estudio-shell-v68");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -778,7 +822,7 @@ async function resumePage(material) {
   const api = run(block, {
     prepareSession: async () => {}, realign, renderSession: () => {}, startClock() {}, notify: message => out.notices.push(message),
     clearSavedPractice: state => out.cleared.push(state), json: async () => material,
-    packSourceRows: data => data.rows, loadSession() {}, packPractice() {}, studySample() {}, packRows() {},
+    packSourceRows: data => data.rows, checkedPackRows: (_, rows) => rows, loadSession() {}, packPractice() {}, studySample() {}, packRows() {},
   }, "let session, launchVersion = 0;\nreturn { resumeSaved, startDownloadTest, session: () => session };");
   return { ...api, ...out };
 }
@@ -877,6 +921,23 @@ test("PDF: con la red caída o muda se abre la copia descargada de otra edición
   assert.deepEqual(await result(hung, ""), { entry: current, url: current }, "sin copia no se consulta la red");
   const broken = async url => { if (url === current) throw Error("dañado"); return url; };
   assert.equal((await currentOrSaved(broken, current, saved, 5, async () => new Response("a"))).url, saved);
+});
+
+test("ficha y descargas: el resumen requiere su propio PDF sin conexión y no sustituye la lectura", async () => {
+  const topic = { id: "g1-t01", pdf: "pdf/gsi-2026/g1-t01.pdf", version: A,
+    summary: { pdf: "pdf/resumenes/g1-t01.pdf", version: B } };
+  const assets = [{ url: new URL(topic.pdf + "?v=" + A, BASE).href }];
+  const code = (await pageBlock("function savedPdfAsset", "function collectionPdf")).replaceAll("import.meta.url", JSON.stringify(BASE))
+    + await pageBlock("function pdfTopicFor(", "const questionPdfTopic");
+  const { topicDocument, summaryOf } = run(code, {
+    directory: { pdfBase: "./", pdfTopics: [topic] }, savedDownloads: new Map([["tema-g1-t01", { assets }]]),
+    nativeLibrary: {}, studyOnline: () => false,
+  }, "return { topicDocument, summaryOf };");
+  assert.equal(topicDocument(topic, "pdf"), topic);
+  assert.equal(summaryOf(topic), null);
+  assets.push({ url: new URL(topic.summary.pdf + "?v=" + B, BASE).href });
+  assert.equal(summaryOf(topic).pdf, topic.summary.pdf);
+  assert.equal(topicDocument(topic, "read"), null);
 });
 
 test("PDF lateral y ampliado: en avión y sin salida a Internet se busca en A, nunca en el índice B", async () => {
@@ -1124,12 +1185,52 @@ async function practicePage(initial = {}, answer = false) {
     localStorage, practiceKey: "practica", packPracticeKey: "packs", casePracticeKey: id => `caso:${id}`,
     askConfirm: async options => { asked.push(options); return answer; },
   }, "return { packPractice, savedCase, savePractice, clearSavedPractice, migrateCasePractices, resumeClock, timeLeft };");
-  return { ...api, data, asked };
+  return { ...api, data, asked, localStorage };
 }
 const casePack = { id: "caso-x", kind: "caso", file: "pack.json" };
 const caseSession = (extra = {}) => ({ id: "s", mode: "cases", title: "Supuesto", caseId: "x", index: 6,
   answers: { 0: 1 }, questions: Array.from({ length: 12 }, (_, i) => ({ id: `q${i}` })), ...extra });
 const download = { packId: "caso-x", packFile: "pack.json" };
+
+test("Salir y menú: fallo de almacenamiento, reintento, recarga y salida consciente", async t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_000_000 });
+  const code = await pageBlock("async function go(view)", "async function leaveExam");
+  for (const failure of ["QuotaExceededError", "SecurityError", "descartar", "repaso"]) {
+    const page = await practicePage(), notices = [], opened = [], asked = [];
+    const retry = failure === "repaso";
+    const s = caseSession({ ...download, packRetry: retry, timed: true, deadline: Date.now() + 60_000 });
+    const api = run(code, {
+      session: s, busy: false, launchVersion: 0, savePractice: page.savePractice, notify: msg => notices.push(msg),
+      askConfirm: async options => { asked.push(options); return failure === "descartar"; },
+      setSesion() {}, result: null, lazyForView: {}, activeView: "cases", getProgram() {}, studyScopePreselect: "",
+      countdown: null, pages: { downloads: () => opened.push("downloads"), home: () => opened.push("home") },
+    }, "return { exitSession, go, current: () => session };");
+    const write = page.localStorage.setItem;
+    page.localStorage.setItem = () => { throw new DOMException("bloqueado", failure); };
+    if (failure === "SecurityError") await api.go("home");
+    else await api.exitSession();
+    assert.equal(page.data.size, 0);
+    assert.ok(!notices.some(msg => msg.includes("guardado")));
+    if (retry || failure === "descartar") {
+      assert.deepEqual(opened, ["downloads"]);
+      if (retry) assert.match(notices[0], /no se puede reanudar/);
+      else assert.equal(asked[0].confirmLabel, "Salir sin guardar");
+      continue;
+    }
+    assert.equal(api.current(), s);
+    assert.equal(asked.length, 1);
+    assert.deepEqual(opened, []);
+    page.localStorage.setItem = write;
+    t.mock.timers.tick(5000);
+    await api.exitSession();
+    assert.deepEqual(opened, ["downloads"]);
+    assert.match(notices.at(-1), /Supuesto guardado/);
+    t.mock.timers.tick(90_000);
+    const reload = await practicePage(Object.fromEntries(page.data));
+    const saved = reload.savedCase("x");
+    assert.deepEqual([saved.index, saved.answers, reload.timeLeft(saved)], [s.index, s.answers, 55_000]);
+  }
+});
 
 test("supuesto: empezar en línea, descargar, avanzar y borrar la descarga conserva el avance", async () => {
   const page = await practicePage();
@@ -1271,7 +1372,7 @@ test("Continuar un supuesto desde Inicio: el reloj no llega vencido a la sesión
   const rows = [{ id: "a", c: 0 }];
   await run(block, {
     prepareSession: async () => {}, realign: () => ({}), renderSession() {}, startClock() {}, notify() {}, clearSavedPractice() {},
-    json: async () => ({ rows }), packSourceRows: data => data.rows, packPractice() {}, caseMinutes: () => 10,
+    json: async () => ({ rows }), packSourceRows: data => data.rows, checkedPackRows: (_, rows) => rows, packPractice() {}, caseMinutes: () => 10,
     resumeClock: async () => ({ timed: true, deadline: 42 }), read: value => { session = value; },
   }, `let session, launchVersion = 0;
     return startDownloadTest({ file: "x" }, false, { questionIds: ["a"], index: 0, answers: {}, timed: true })
@@ -1379,7 +1480,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v67");
+  const shell = sw.store("opofuente-estudio-shell-v68");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1414,7 +1515,7 @@ async function packPage(rows, cards = new Map()) {
   const out = { loaded: [], notices: [] };
   const api = run(filters + block + open, {
     prepareSession: async () => {}, realign, renderSession() {}, startClock() {}, notify: message => out.notices.push(message), clearSavedPractice() {},
-    json: async () => ({ rows }), packRows: data => data.rows, packSourceRows: data => data.rows, packPractice() {},
+    json: async () => ({ rows }), packRows: data => data.rows, packSourceRows: data => data.rows, checkedPackRows: (_, rows) => rows, packPractice() {},
     studySample: (list, count) => list.slice(0, count), loadSession: async (mode, load) => out.loaded.push(await load()),
     cards, progress: { needsRetry: card => Boolean(card) },
   }, "let session, launchVersion = 0;\nreturn { startDownloadTest, openDownload, session: () => session };");
@@ -1499,7 +1600,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v67");
+  const shell = sw.store("opofuente-estudio-shell-v68");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1799,7 +1900,8 @@ async function examPage({ saved = [], choice = true, online = false, broken = fa
   const q = (id, b, t) => ({ id, b, t, c: 0, proof: "oficial", exam: "pa", examOrder: 1 });
   const bank = { b1: [q("uno", "b1", "b1-t01")], b2: [q("dos", "b2", "b2-t01")], cyl: [q("tres", "cyl", "cyl-soporte-2026-t01")] };
   const packs = saved.map(id => id === "tema" ? { id: "tema-b1-t01", kind: "tema", file: "tema" } :
-    { id: `bloque-${id}`, kind: "bloque", file: `copia-${id}` });
+    { id: `bloque-${id}`, kind: "bloque", file: id });
+  const failed = new Set();
   const asked = [];
   const loadExamRows = run(loader + scopes + select, {
     studyOnline: () => online, nativeLibrary: {}, savedDownloads: new Map(packs.map(pack => [pack.id, pack])),
@@ -1807,8 +1909,9 @@ async function examPage({ saved = [], choice = true, online = false, broken = fa
       { id: "cyl", name: "Castilla y León", file: "cyl" }], studyIndex: Object.values(bank).flat().map(p => [p.b, p.t]),
       exams: [{ id: "pa", count: 3, blocks: ["b1", "b2", "cyl"] }] },
     json: async file => {
-      if (broken && bank[file]) throw Error("caída");
-      return file === "tema" ? { rows: bank.b1 } : bank[file.replace("copia-", "")];
+      // El pack vigente usa la misma ruta que el bloque. Falla la primera carga.
+      if (broken && bank[file] && !failed.has(file)) { failed.add(file); throw Error("caída"); }
+      return file === "tema" ? { rows: bank.b1 } : bank[file];
     },
     blocksForTopics: () => undefined, pdfTopicFor: () => undefined, packRows: data => data.rows ?? data, notify() {},
     askConfirm: async options => { asked.push(options); return choice; }, studySample: (rows, count) => rows.slice(0, count),
@@ -1914,7 +2017,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v67");
+  const shell = sw.store("opofuente-estudio-shell-v68");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
