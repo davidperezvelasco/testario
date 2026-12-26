@@ -525,6 +525,8 @@ const isObject = value => value !== null && typeof value === "object" && !Array.
 const isText = value => typeof value === "string" && value.length > 0 && value.length <= 500;
 const isCount = value => Number.isInteger(value) && value >= 0;
 const isFlag = value => typeof value === "boolean";
+// Holgado sobre el banco entero (26.540 preguntas): «Todas las disponibles» cabe.
+const MAX_PRACTICE_IDS = 50000;
 const byPosition = (map, total, valid) => isObject(map) && Object.entries(map).every(([index, value]) =>
   /^(0|[1-9]\d*)$/.test(index) && Number(index) < total && valid(value));
 const validMarks = marks => Array.isArray(marks) && marks.length <= 1000 && marks.every(isCount);
@@ -535,7 +537,7 @@ const requiredFields = {
   id: isText,
   mode: value => value === "study" || value === "cases",
   title: value => typeof value === "string" && value.length <= 500,
-  questionIds: value => Array.isArray(value) && value.length > 0 && value.length <= 20000 && value.every(isText),
+  questionIds: value => Array.isArray(value) && value.length > 0 && value.length <= MAX_PRACTICE_IDS && value.every(isText),
   index: (value, state) => isCount(value) && value < state.questionIds.length,
   answers: (value, state) => byPosition(value, state.questionIds.length, choice => isCount(choice) && choice < 10),
   savedAt: value => Number.isFinite(value) && value >= 0,
@@ -592,16 +594,33 @@ function storedKeys() {
   catch { return []; }
 }
 
-function localPractices() {
-  const standard = portable(readStored(practiceKey)?.state);
-  const packs = Object.entries(readStored(packPracticeKey) ?? {})
-    .map(([key, state]) => [key, portable(state)]).filter(([key, state]) => state && validPackKey(key, state));
+// `omitted` recoge las tandas guardadas que no caben en la copia (dañadas o
+// fuera de límite), para avisar en lugar de perderlas en silencio.
+function localPractices(omitted) {
+  const exists = key => {
+    try { return localStorage.getItem(key) !== null; }
+    catch { return false; }
+  };
+  const omit = (state, fallback) => omitted.push(isText(state?.title) ? `«${state.title}»` : fallback);
+  const general = readStored(practiceKey)?.state;
+  const standard = portable(general);
+  if (exists(practiceKey) && standard?.mode !== "study") omit(general, "la tanda de Tests");
+  const stored = readStored(packPracticeKey);
+  if (exists(packPracticeKey) && !isObject(stored)) omit(null, "las tandas de las descargas");
+  const packs = [];
+  for (const [key, raw] of Object.entries(isObject(stored) ? stored : {})) {
+    const state = portable(raw);
+    if (state && validPackKey(key, state)) packs.push([key, state]);
+    else omit(raw, `la tanda de la descarga «${key}»`);
+  }
   const cases = [], rubrics = [];
   for (const key of storedKeys()) {
     const caseId = /^opofuente-caso-(.+)-v1$/.exec(key)?.[1];
     if (caseId && validCaseId(caseId)) {
-      const state = portable(readStored(key));
+      const raw = readStored(key);
+      const state = portable(raw);
       if (state?.mode === "cases") cases.push([caseId, state]);
+      else omit(raw, `el supuesto «${caseId}»`);
     }
     const rubricId = /^opofuente-rubrica-(.+)$/.exec(key)?.[1];
     if (rubricId && validCaseId(rubricId)) {
@@ -665,10 +684,10 @@ function restorePractices({ standard, packs, cases, rubrics }, completions) {
   }
 }
 
-export async function exportProgress() {
+export async function exportProgress(omitted = []) {
   const [cards, exams, cases, guided, drafts, days] = await Promise.all(
     [allCards(), allExams(), allCaseCompletions(), allGuidedStudies(), allCaseDrafts(), allStudyDays()]);
-  const practices = localPractices();
+  const practices = localPractices(omitted);
   return { format: "opofuente", version: 1, cards, exams, cases, guided, drafts, days, ...(practices && { practices }) };
 }
 

@@ -942,3 +942,127 @@ test("respuestas guardadas: siguen a su texto entre ediciones; si cambia, quedan
   assert.deepEqual(resume(rotated, undefined), { answers: { 0: 2, 1: 0 }, changed: 0 });
   assert.deepEqual(reconcileAnswers({ questions: rotated, answers: { 0: 1 } }), { answers: { 0: 1 }, changed: 0 }, "sin huella");
 });
+
+// resumeSaved() y waitingRuns() viven en la página.
+const pageSource = await readFile(new URL("../app/estudio.mjs", import.meta.url), "utf8");
+const pageBetween = (from, to) => {
+  const start = pageSource.indexOf(from), end = pageSource.indexOf(to, start);
+  assert.ok(start >= 0 && end > start, from);
+  return pageSource.slice(start, end);
+};
+
+// Como renderSession(): lee la valoración de la pregunta actual.
+async function resumePage(broken = false) {
+  const { realign, reconcileAnswers } = await import("../app/estudio-recorrido.mjs");
+  const out = { painted: [], notices: [], sesion: [], homes: 0 };
+  const deps = { realign, reconcileAnswers, startClock() {}, console: { error() {} },
+    setSesion: value => out.sesion.push(value), home: () => { out.homes++; }, notify: message => out.notices.push(message) };
+  const api = new Function(...Object.keys(deps), "broken", `let session;
+    const renderSession = () => {
+      if (broken) throw Error("pintado");
+      painted.push({ index: session.index, rated: session.ratings[session.index], answers: session.answers });
+    };
+    const painted = [];
+    ${pageBetween("// Continúa una tanda guardada", "// fin de resumeSaved()")}
+    return { resumeSaved, painted, session: () => session };`)(...Object.values(deps), broken);
+  return { ...out, ...api, out };
+}
+
+test("copia: la tanda de Tests y la de descarga importadas continúan a la primera", async context => {
+  await progress.allCards();
+  reset();
+  seed(fakeStorage(context));
+  const data = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  const storage = fakeStorage(context);
+  await progress.importProgress(data);
+  const rows = ["a", "b", "c"].map(id => ({ id, e: id, o: ["x", "y", "z"], c: 0 }));
+  for (const saved of [read(storage, keys.standard).state, read(storage, keys.packs)["tema-x"]]) {
+    assert.equal("ratings" in saved, false, "la copia no la lleva: se repone al continuar");
+    const page = await resumePage();
+    page.resumeSaved(saved, rows, 0);
+    assert.deepEqual(page.painted, [{ index: 1, rated: undefined, answers: { 0: 2 } }]);
+    assert.deepEqual(page.session().ratings, {});
+  }
+});
+
+test("continuar: si falla el primer pintado no queda sesión y el avance se conserva", async context => {
+  const storage = fakeStorage(context);
+  seed(storage);
+  const before = [...storage.data];
+  const page = await resumePage(true);
+  page.resumeSaved(run(), [{ id: "a" }, { id: "b" }, { id: "c" }], 0);
+  assert.equal(page.session(), null);
+  assert.deepEqual([page.out.sesion, page.out.homes], [[null], 1]);
+  assert.match(page.out.notices[0], /avance sigue guardado/);
+  assert.deepEqual([...storage.data], before);
+});
+
+const many = length => Array.from({ length }, (_, i) => `pregunta-${i}`);
+
+test("copia: el banco entero viaja; por encima del límite se avisa y se rechaza", async context => {
+  await progress.allCards();
+  reset();
+  for (const length of [20_001, 26_540, 50_000]) {
+    fakeStorage(context).setItem(keys.standard, JSON.stringify({ state: run({ questionIds: many(length) }) }));
+    const omitted = [];
+    const data = JSON.parse(JSON.stringify(await progress.exportProgress(omitted)));
+    assert.deepEqual(omitted, [], String(length));
+    const storage = fakeStorage(context);
+    await progress.importProgress(data);
+    assert.equal(read(storage, keys.standard).state.questionIds.length, length);
+  }
+  const storage = fakeStorage(context);
+  assert.throws(() => progress.importProgress({ ...backup({ nuevo: "no entra" }),
+    practices: { standard: run({ questionIds: many(50_001) }) } }), /tanda a medias inválida/);
+  assert.equal(storage.data.size, 0);
+  assert.equal(await progress.caseDraft("nuevo"), undefined);
+});
+
+test("copia: lo dañado o fuera de límite se nombra al exportar", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  seed(storage, { standard: run({ title: "Todo", questionIds: many(50_001) }), pack: packRun({ index: 9 }) });
+  storage.setItem(keys.case, "{no es json");
+  const omitted = [];
+  const data = await progress.exportProgress(omitted);
+  assert.deepEqual(omitted, ["«Todo»", "«Tanda»", "el supuesto «sup-1»"]);
+  assert.equal("practices" in data, false);
+  assert.equal("omitted" in data, false, "el aviso no viaja en el archivo");
+
+  storage.setItem(keys.standard, "{no es json");
+  storage.setItem(keys.packs, "[1]");
+  storage.removeItem(keys.case);
+  const broken = [];
+  await progress.exportProgress(broken);
+  assert.deepEqual(broken, ["la tanda de Tests", "las tandas de las descargas"]);
+
+  const clean = [];
+  fakeStorage(context).setItem(keys.packs, "{}");
+  await progress.exportProgress(clean);
+  assert.deepEqual(clean, []);
+});
+
+test("importar: avisa del material sin descargar o retirado y no borra nada", () => {
+  const stored = {
+    "tema-x": packRun({ title: "Tema X" }),
+    "tema-x:15": packRun({ title: "Tema X", packShort: true, index: 2 }),
+    "tema-ya": packRun({ packId: "tema-ya" }),
+    "tema-ido": packRun({ packId: "tema-ido", title: "Tema ido" }),
+    "tema-local": packRun({ packId: "tema-local" }),
+  };
+  const before = structuredClone(stored);
+  const { waitingRuns, waitingText } = new Function("packPractices",
+    pageBetween("// Tandas importadas cuyo material", "// fin de waitingText()") + "\nreturn { waitingRuns, waitingText };")(() => stored);
+  const copies = { "tema-x": 1, "tema-x:15": 1, "tema-ya": 1, "tema-ido": 1, "tema-sin-guardar": 1 };
+  const saved = new Set(["tema-ya"]);
+  const waiting = waitingRuns(copies, saved, [{ id: "tema-x", title: "Tema X al día" }, { id: "tema-ya" }]);
+  assert.deepEqual(waiting.map(item => [item.id, item.index, item.short, item.retired]),
+    [["tema-x", 1, false, false], ["tema-x", 2, true, false], ["tema-ido", 1, false, true]]);
+  const text = waitingText(waiting);
+  assert.match(text, /^2 tandas a medias necesitan descargar su material para continuar: «Tema X al día»\./);
+  assert.match(text, /Ya no está en el catálogo de descargas: «Tema ido»\. El avance se conserva\./);
+  assert.ok(waitingRuns(copies, saved, undefined).every(item => !item.retired), "sin catálogo no se da por retirada");
+  assert.match(waitingText(waiting.slice(0, 1)), /^1 tanda a medias necesita /);
+  assert.deepEqual(stored, before);
+});

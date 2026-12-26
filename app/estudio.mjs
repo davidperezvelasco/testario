@@ -3115,7 +3115,11 @@ async function progressView() {
     if (hasDetail) countProgramProgress(programScope(programa), fallidas);
     const exportarCopia = async () => {
       try {
-        const data = await progress.exportProgress();
+        const omitted = [];
+        const data = await progress.exportProgress(omitted);
+        if (omitted.length && !await askConfirm({ title: "La copia no estará completa",
+          message: `Quedará fuera, por estar dañado o superar el límite: ${omitted.join(", ")}. Seguirá guardado en este dispositivo.`,
+          confirmLabel: "Exportar sin ello" })) return;
         const text = JSON.stringify(data);
         const name = `testario-progreso-${madridDay.format(new Date())}.json`;
         // En móvil, compartir el fichero (Drive, correo…) en vez de descargar;
@@ -3166,13 +3170,58 @@ async function progressView() {
         const outcome = await progress.importProgress(data);
         await refreshCards();
         if (activeView === "progress") await progressView();
-        notify(outcome?.practicesFailed ?
+        const message = outcome?.practicesFailed ?
           "Progreso importado, pero faltan tandas a medias: libera espacio y vuelve a importar el archivo." :
-          "Progreso importado.");
+          "Progreso importado.";
+        let waiting = [];
+        if (data.practices?.packs) {
+          await initialDownloads;
+          await ensureLazy(["downloads"]).catch(() => {});
+          waiting = waitingRuns(data.practices.packs, savedDownloads, directory.downloads);
+        }
+        if (waiting.length) showWaitingRuns(waiting, message);
+        else notify(message);
       } catch (error) { notify(error.message); }
       finally { e.target.value = ""; }
     };
   } catch (error) { notify(error.message); }
+}
+
+// Tandas importadas cuyo material no está en este dispositivo. No se borra
+// nada: esperan a la descarga. Sin catálogo no se da ninguna por retirada.
+function waitingRuns(copies, saved, catalog) {
+  const stored = packPractices();
+  return Object.keys(copies).map(key => stored[key])
+    .filter(run => run?.questionIds?.[run.index] && !saved.has(run.packId) && !run.packId.startsWith("caso-"))
+    .map(run => {
+      const pack = catalog?.find(item => item.id === run.packId);
+      return { id: run.packId, title: pack?.title ?? run.title, index: run.index, short: Boolean(run.packShort),
+        retired: Boolean(catalog) && !pack };
+    });
+}
+
+function waitingText(waiting) {
+  const names = list => [...new Set(list.map(run => `«${run.title}»`))].join(", ");
+  const missing = waiting.filter(run => !run.retired), gone = waiting.filter(run => run.retired);
+  return [
+    missing.length && `${missing.length === 1 ? "1 tanda a medias necesita" : `${missing.length} tandas a medias necesitan`} descargar su material para continuar: ${names(missing)}.`,
+    gone.length && `Ya no está en el catálogo de descargas: ${names(gone)}. El avance se conserva.`,
+  ].filter(Boolean).join(" ");
+}
+// fin de waitingText()
+
+// El aviso queda fijo en Mi progreso, con un acceso a cada material.
+function showWaitingRuns(waiting, message) {
+  const text = `${message} ${waitingText(waiting)}`;
+  const view = activeView === "progress" && main.querySelector(".of-extras");
+  if (!view) return notify(text);
+  get("import-pending")?.remove();
+  view.insertAdjacentHTML("afterbegin", `<section class="panel pad" id="import-pending"><p role="status" tabindex="-1"></p>
+    <div class="actions">${waiting.filter(run => !run.retired).map(run =>
+      `<button type="button" class="button quiet" data-pack-go="${esc(run.id)}">Descargar «${esc(run.title)}» · ${run.short ? "tanda corta, " : ""}pregunta ${run.index + 1}</button>`).join("")}</div></section>`);
+  const panel = get("import-pending");
+  panel.querySelector("p").textContent = text;
+  (panel.querySelector("button") ?? panel.querySelector("p")).focus();
 }
 
 async function countProgramProgress(scope, failed) {
@@ -4735,12 +4784,15 @@ function packRow(pack, saved = false, hasMisses = false) {
   const test = topic || pack.kind === "bloque";
   const shortFirst = test && pack.count > 15 && !state;
   const label = test ? (state ? `Continuar · ${state.index + 1}` : "Test completo") : "Abrir supuesto";
+  // Sin descargar (tanda importada o descarga borrada) también se anuncia.
+  const halfway = saved ? [] : [state, shortState].filter(run => run && (pack.kind !== "caso" || practiceStarted(run)));
   const management = `${pack.kind !== "escrito" && hasMisses ? print(["missed", "Repasar falladas"]) : ""}
     ${print(["delete", "Borrar descarga"])}`;
   return `<article class="download-row${saved ? " is-saved" : ""}" data-pack-card="${esc(pack.id)}">
     <div><h3>${esc(pack.title)}</h3><p class="muted">${pack.count} ${pack.kind === "escrito" ? "ejercicios" : "preguntas"}
       · ${megabytes(bytes)}${!saved ? "" : full.missingReader ? " · <strong>Falta el lector de PDF</strong>" : ' · <strong class="ready-pack">Listo sin conexión</strong>'}</p>
-      ${outdated ? `<p class="pack-outdated"><strong>Hay una edición nueva</strong></p>` : ""}</div>
+      ${outdated ? `<p class="pack-outdated"><strong>Hay una edición nueva</strong></p>` : ""}
+      ${halfway.map(run => `<p><strong>Tanda a medias · pregunta ${run.index + 1}</strong></p>`).join("")}</div>
     <div class="actions">
       ${outdated ? `<button type="button" class="button quiet" data-pack-action="download"${studyOnline() ? "" : " disabled"}>Actualizar</button>` : ""}
       ${saved ? `${documentButton("summary", "Resumen breve")}
@@ -4757,11 +4809,21 @@ function packRow(pack, saved = false, hasMisses = false) {
 
 // Continúa una tanda guardada con las preguntas que sigan en la edición actual.
 function resumeSaved(saved, rows, retired) {
-  session = { ...saved, questions: rows,
+  // `ratings` no viaja en la copia de seguridad.
+  session = { ratings: {}, ...saved, questions: rows,
     ...(retired && realign({ ...saved, ids: saved.questionIds ?? saved.questions.map(q => q?.id) }, rows)) };
   const checked = saved.prints && reconcileAnswers(session);
   if (checked) session.answers = checked.answers;
-  renderSession(true, Number.isInteger(session.answers[session.index]));
+  try {
+    renderSession(true, Number.isInteger(session.answers[session.index]));
+  } catch (error) {
+    // Sin esto quedaría una sesión a medio pintar y sin menú.
+    console.error(error);
+    session = null;
+    setSesion(null);
+    home();
+    return notify("No se pudo abrir la tanda. Tu avance sigue guardado.");
+  }
   if (session.timed) startClock();
   const notices = [];
   if (retired) notices.push(`${retired === 1 ? "Se ha retirado 1 pregunta" : `Se han retirado ${retired} preguntas`} por cambios en el banco o en la verificación de la clave. Continúas con ${rows.length}.`);
@@ -5164,7 +5226,7 @@ function downloadsView() {
   }
   downloadCommand("packs-list").then(data => {
     updateDownloads(data);
-    render();
+    repaint();
   }).catch(error => {
     if (area.isConnected) area.textContent = error.message;
   });
@@ -5240,8 +5302,8 @@ async function init() {
     const packButton = event.target.closest("[data-pack-go]");
     if (packButton?.dataset.packGo) {
       packSelection = packButton.dataset.packGo;
-      go("downloads");
-      document.querySelector(`[data-pack-card="${packSelection}"]`)?.querySelector("button")?.focus();
+      go("downloads").then(() =>
+        document.querySelector(`[data-pack-card="${packSelection}"]`)?.querySelector("button")?.focus());
       return;
     }
     const target = event.target.closest("[data-collection-pdf]");

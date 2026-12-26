@@ -769,6 +769,74 @@ def flaky_practice(browser, url):
     context.close()
 
 
+def imported_practice(browser, url):
+    """En otro dispositivo las tandas importadas continúan; la de una descarga, al bajarla."""
+    viewport = {"width": 1100, "height": 680}
+    # Sin compartir ficheros, exportar descarga el archivo.
+    no_share = "Object.defineProperty(Navigator.prototype, 'canShare', { value: undefined })"
+    origin = browser.new_context(viewport=viewport, accept_downloads=True)
+    origin.add_init_script(no_share)
+    page = origin.new_page()
+    page.goto(url)
+    open_view(page, "library")
+    page.locator('[data-pdf-block="2"]').click()
+    page.locator('.pdf-topic:has([data-practice="b3-t03"]) details.topic-more summary').click()
+    page.locator('[data-practice="b3-t03"]').click()
+    page.get_by_role("button", name="15 nuevas", exact=True).click()
+    page.locator('[data-choice="0"]').click()
+    page.locator("#next").click()
+    expect(page.locator(".session-position")).to_have_text("2 / 15")
+    open_downloads(page)
+    card = save(page, "tema-b1-t01", "tema", "constitución")
+    card.locator('[data-pack-action="open"]').click()
+    page.locator('[data-choice="0"]').click()
+    page.locator("#next").click()
+    expect(page.locator(".session-position")).to_have_text(re.compile(r"^2 / "))
+    open_view(page, "progress")
+    with page.expect_download() as exported:
+        page.locator("#export").click()
+    copy = Path(exported.value.path()).read_bytes()
+    origin.close()
+
+    target = browser.new_context(viewport=viewport)
+    page = target.new_page()
+    page.goto(url)
+    wait_ready(page)
+    open_view(page, "progress")
+    page.locator("#import-file").set_input_files(
+        {"name": "copia.json", "mimeType": "application/json", "buffer": copy})
+    notice = page.locator("#import-pending")
+    expect(notice.get_by_role("status")).to_contain_text("1 tanda a medias necesita")
+    expect(notice.locator("button")).to_be_focused()
+    # La de Tests continúa a la primera, sin recargar.
+    open_view(page, "home")
+    page.locator("#resume-practice").click()
+    expect(page.locator(".session-position")).to_have_text("2 / 15")
+    page.locator('[data-choice="0"]').click()
+    page.locator("#next").click()
+    expect(page.locator(".session-position")).to_have_text("3 / 15")
+    open_view(page, "progress")
+    page.locator("#import-file").set_input_files(
+        {"name": "copia.json", "mimeType": "application/json", "buffer": copy})
+    page.locator("#import-pending button").press("Enter")
+    card = page.locator('[data-pack-card="tema-b1-t01"]')
+    expect(card).to_contain_text("Tanda a medias · pregunta 2")
+    expect(card.locator('[data-pack-action="download"]')).to_be_focused()
+    card.locator('[data-pack-action="download"]').click()
+    expect(card.get_by_text("Listo sin conexión")).to_be_visible(timeout=30000)
+    target.set_offline(True)
+    page.reload()
+    wait_ready(page)
+    open_downloads(page)
+    page.locator("#show-saved").click()
+    card.locator('[data-pack-action="open"]').click()
+    expect(page.locator(".session-position")).to_have_text(re.compile(r"^2 / "))
+    page.locator("#previous").click()
+    expect(page.locator(".session-position")).to_have_text(re.compile(r"^1 / "))
+    expect(page.locator('[data-choice="0"]')).to_be_disabled()
+    target.close()
+
+
 def hung_network(browser, url):
     """Red muda: se practica el tema descargado y se abre su PDF de otra edición."""
     context = browser.new_context(viewport={"width": 1100, "height": 680})
@@ -1341,6 +1409,7 @@ def main():
             reading_position(browser, local)
             retired_pack(browser, local)
             offline_practice(browser, local)
+            imported_practice(browser, local)
             flaky_practice(browser, local)
             hung_network(browser, local)
             leave_exam(browser, local)
