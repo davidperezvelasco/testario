@@ -1066,3 +1066,55 @@ test("importar: avisa del material sin descargar o retirado y no borra nada", ()
   assert.match(waitingText(waiting.slice(0, 1)), /^1 tanda a medias necesita /);
   assert.deepEqual(stored, before);
 });
+
+const finishedKey = "opofuente-tandas-terminadas-v1";
+
+test("copia: una tanda terminada no reaparece al importar una copia anterior", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  seed(storage);
+  const old = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  assert.equal("finished" in old.practices, false);
+  storage.data.clear();
+  storage.setItem(finishedKey, JSON.stringify({ t1: 200, p1: 200 }));
+  await progress.importProgress(old);
+  assert.equal(storage.getItem(keys.standard), null);
+  assert.equal(storage.getItem(keys.packs), null);
+  assert.equal(read(storage, keys.case).id, "s1", "la que no se terminó se recupera");
+
+  // La lista viaja: otro dispositivo tampoco la recupera de la copia antigua.
+  const data = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  assert.deepEqual(data.practices.finished, { t1: 200, p1: 200 });
+  const other = fakeStorage(context);
+  await progress.importProgress(data);
+  await progress.importProgress(old);
+  assert.equal(other.getItem(keys.standard), null);
+  assert.equal(other.getItem(keys.packs), null);
+  assert.deepEqual(read(other, finishedKey), { t1: 200, p1: 200 });
+
+  // Guardada después de terminarse (siguió en otro dispositivo): entra.
+  seed(other, { standard: run({ savedAt: 300 }) });
+  const later = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  other.data.delete(keys.standard);
+  await progress.importProgress(later);
+  assert.equal(read(other, keys.standard).state.id, "t1");
+});
+
+test("copia: la lista de terminadas se limita a 50 y una dañada no cambia nada", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  storage.setItem(finishedKey, JSON.stringify(Object.fromEntries(many(40).map((id, i) => [id, i]))));
+  const finished = Object.fromEntries(many(40).map((_, i) => [`copia-${i}`, 1000 + i]));
+  await progress.importProgress({ ...backup({}), practices: { finished } });
+  const merged = read(storage, finishedKey);
+  assert.equal(Object.keys(merged).length, 50);
+  assert.equal(Object.keys(merged).filter(id => id.startsWith("copia-")).length, 40);
+  const before = [...storage.data];
+  for (const bad of [["t1"], "t1", null, { t1: "ayer" }, { t1: -1 }, { "": 1 }]) {
+    assert.throws(() => progress.importProgress({ ...backup({}), practices: { standard: run(), finished: bad } }),
+      /tanda a medias inválida/, JSON.stringify(bad));
+  }
+  assert.deepEqual([...storage.data], before);
+});

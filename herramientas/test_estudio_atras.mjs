@@ -210,3 +210,12 @@ test("la sesión, la corrección y el supuesto marcan su destino de Atrás", asy
   assert.match(app, /<button type="button" data-atras data-result-summary hidden><\/button>/);
   assert.match(app, /id="back-case-top" data-atras/);
 });
+
+test("escritos, vista imprimible y corrección guardada marcan su destino de Atrás", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const app = await readFile(new URL("../app/estudio.mjs", import.meta.url), "utf8");
+  for (const id of ["open-practice-back", "print-back", "archived-back"]) {
+    assert.match(app, new RegExp(`id="${id}" data-atras`), id);
+  }
+  assert.match(app, /get\("archived-back"\)\.onclick = \(\) => go\("progress"\)/);
+});

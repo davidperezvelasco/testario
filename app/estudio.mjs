@@ -677,6 +677,14 @@ function newerPractice(state) {
   return stored && (stored.revision ?? 0) > (state.revision ?? 0) ? stored : null;
 }
 
+// La tanda ya estaba guardada y su copia ha desaparecido o es de otra: se
+// terminó o se sustituyó en otra pestaña.
+function practiceReplaced(state) {
+  if (!state.stored || state.packRetry || state.correctionReplay || storedPractice(state)) return false;
+  // Con el almacenamiento bloqueado no se sabe: no es un conflicto.
+  try { localStorage.getItem(practiceKey); return true; } catch { return false; }
+}
+
 // La revisión solo sube al cambiar esto: abrir o recorrer la tanda no la mueve.
 const progressMark = saved => JSON.stringify([saved?.completed ?? 0, saved?.answers ?? {}, saved?.questionIds ?? []]);
 
@@ -694,8 +702,9 @@ function savePractice(state) {
       ratings: {}, savedAt: Date.now(), packShort: Boolean(state.packShort), sheetFilter: state.sheetFilter, caseReturn: state.caseReturn,
       prints: answerPrints(questions, answers) };
     saved.questionIds = questions.map(q => q.id);
-    // Una pestaña atrasada no escribe sobre un avance más reciente.
-    if (newerPractice(state)) return "stale";
+    // Una pestaña atrasada no escribe sobre un avance más reciente ni recrea
+    // una tanda terminada o sustituida.
+    if (practiceReplaced(state) || newerPractice(state)) return "stale";
     saved.revision = (state.revision ?? 0) + Number(progressMark(storedPractice(state)) !== progressMark(saved));
     if (state.caseId) {
       localStorage.setItem(casePracticeKey(state.caseId), JSON.stringify({ ...saved, caseId: state.caseId }));
@@ -710,13 +719,28 @@ function savePractice(state) {
       localStorage.setItem(practiceKey, JSON.stringify({ state: saved }));
     }
     state.revision = saved.revision;
+    // Solo en memoria: desde ahora su copia tiene que seguir existiendo.
+    state.stored = true;
     return "saved";
   } catch { return "failed"; }
 }
 
-function clearSavedPractice(state) {
+// Últimas tandas terminadas, con su fecha: importar una copia anterior no las
+// vuelve a dejar a medias.
+const finishedKey = "opofuente-tandas-terminadas-v1";
+
+function noteFinished(id) {
+  let previous;
+  try { previous = JSON.parse(localStorage.getItem(finishedKey)); } catch { /* Lista ilegible: se rehace. */ }
+  const rows = Object.entries({ ...previous, [id]: Date.now() }).sort((a, b) => b[1] - a[1]).slice(0, 50);
+  try { localStorage.setItem(finishedKey, JSON.stringify(Object.fromEntries(rows))); }
+  catch { /* Almacenamiento bloqueado o lleno. */ }
+}
+
+function clearSavedPractice(state, finished = false) {
   // Terminar en una pestaña atrasada no borra lo que sigue en otra.
-  if (state.packRetry || state.correctionReplay || newerPractice(state)) return;
+  if (state.packRetry || state.correctionReplay || practiceReplaced(state) || newerPractice(state)) return;
+  if (finished && (state.caseId || state.packId || state.mode === "study")) noteFinished(state.id);
   if (state.caseId) {
     try { localStorage.removeItem(casePracticeKey(state.caseId)); } catch { /* Almacenamiento bloqueado. */ }
     return;
@@ -2141,7 +2165,7 @@ async function openPractice(id, fromDownload = undefined) {
   const desarrollo = found.tipo === "desarrollo";
   setQuestionMain("open-practice", heading(esc(displayCase(found))) + `<div class="of-extras">
     <section class="panel">
-      <div class="actions written-actions">${button("Salir del supuesto", "open-practice-back", "quiet")}
+      <div class="actions written-actions"><button type="button" class="button quiet" id="open-practice-back" data-atras>Salir del supuesto</button>
       <button type="button" class="button" id="written-complete" aria-pressed="false">Marcar resuelto</button>
       ${pdfAvailable(topic) ? questionPdfAction({ t: topic.id, e: "" }) : ""}</div>
       ${desarrollo ? `<p class="case-dev-meta"><strong>Supuesto de desarrollo</strong> · ${esc(String(found.minutos ?? 180))} min · ${found.questions.length} preguntas · ${totalRubric} puntos${totalRubric ? " · rúbrica orientativa de 10 puntos por pregunta" : ""}</p>` : ""}
@@ -4087,7 +4111,7 @@ function renderSession(focus = true, afterAnswer = false) {
     if (busy) return;
     const visited = s.index + Number(answered);
     if (!visited) {
-      clearSavedPractice(s);
+      clearSavedPractice(s, true);
       session = null;
       go("study");
       return;
@@ -4302,6 +4326,7 @@ async function choose(choice, keyboardControl) {
   if (exam && Date.now() >= s.deadline) return finishSession();
   if (!exam && Number.isInteger(s.answers[s.index])) return;
   // Antes de contar el intento: esta pestaña puede ir por detrás de otra.
+  if (!exam && practiceReplaced(s)) return offerReplacedPractice(s);
   if (!exam && newerPractice(s)) return offerNewerPractice(s);
   busy = true;
   try {
@@ -4351,6 +4376,17 @@ async function offerNewerPractice(s) {
   if (!load || session !== s || !latest) return;
   clearQuestionPdf(s);
   await continuePractice(latest);
+}
+
+async function offerReplacedPractice(s) {
+  busy = true;
+  let leave;
+  try {
+    leave = await askConfirm({ title: "Tanda terminada o sustituida",
+      message: "Esta tanda se terminó o se sustituyó en otra pestaña. La respuesta que acabas de marcar no se ha contado.",
+      confirmLabel: "Ir a Inicio", cancelLabel: "Ahora no" });
+  } finally { busy = false; }
+  if (leave && session === s) await go("home");
 }
 
 // «Revisar luego» solo vive en el simulacro en curso: no cambia respuestas,
@@ -4482,7 +4518,7 @@ async function finishSession() {
     result = { ...s, summary };
     if (s.caseId && !s.packRetry && blank) {
       savePractice({ ...s, index: s.questions.findIndex((q, i) => gradable(q) && !Number.isInteger(s.answers[i])) });
-    } else clearSavedPractice(s);
+    } else clearSavedPractice(s, true);
     session = null;
     showResult();
     window.scrollTo(0, 0);
@@ -4547,6 +4583,7 @@ function showResult() {
     missed.length || blanks.length || more || mode === "cases" ? button("Volver al inicio", "home-result") : "",
   ].filter(Boolean).slice(0, 2);
   setMain("results", heading(exam ? "Resultado del simulacro" : "Sesión terminada", esc(title)) + `
+    ${result.archived ? '<button type="button" id="archived-back" data-atras hidden></button>' : ""}
     <section class="panel result-panel ${mode === "study" || mode === "review" ? "pr-result" : ""}">
       ${archivedNotes(result)}
       ${proposalNote(result.questions)}
@@ -4574,6 +4611,7 @@ function showResult() {
     </section>`);
   if (get("review-result")) get("review-result").onclick = () => resultQuestion(0);
   if (get("home-result")) get("home-result").onclick = () => go("home");
+  if (get("archived-back")) get("archived-back").onclick = () => go("progress");
   if (rest.length && get("more-review")) {
     const { title: reviewTitle } = result;
     get("more-review").onclick = () => startReview(rest, reviewTitle);
@@ -4681,7 +4719,7 @@ function printableView(rows, title, onBack, { complete = false } = {}) {
   const keys = usable.map((q, i) => `<span>${i + 1}. ${gradable(q) ? "ABCD"[q.c] + (q.keyState === "propuesta" ? " (propuesta)" : "") : "—"}</span>`).join(" ");
   setMain("printable", heading(title, `Vista imprimible: ${usable.length} preguntas${recortado ? ` (de ${todos.length}; límite ${MAX_PRINT} por hoja)` : ""}, hoja de respuestas y claves en páginas separadas.`) + `<div class="of-extras"><div class="printable">
     <div class="actions print-actions">${android ? "" : `<button type="button" class="button primary" id="print-now">Imprimir</button>`}
-      <button type="button" class="button quiet" id="print-back">Volver</button></div>
+      <button type="button" class="button quiet" id="print-back" data-atras>Volver</button></div>
     ${recortado ? `<p class="muted">La selección tiene ${todos.length} preguntas; se imprimen las primeras ${MAX_PRINT}. Acota el tema o el bloque para una hoja más corta.</p>` : ""}
     <ol class="print-questions">${questions}</ol>
     <section class="print-sheet"><h2>Hoja de respuestas</h2>
@@ -4873,7 +4911,7 @@ function packRow(pack, saved = false, hasMisses = false) {
 // Continúa una tanda guardada con las preguntas que sigan en la edición actual.
 function resumeSaved(saved, rows, retired) {
   // `ratings` no viaja en la copia de seguridad.
-  session = { ratings: {}, ...saved, questions: rows,
+  session = { ratings: {}, ...saved, stored: true, questions: rows,
     ...(retired && realign({ ...saved, ids: saved.questionIds ?? saved.questions.map(q => q?.id) }, rows)) };
   const checked = saved.prints && reconcileAnswers(session);
   if (checked) session.answers = checked.answers;

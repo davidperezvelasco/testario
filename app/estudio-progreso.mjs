@@ -520,6 +520,8 @@ const practiceKey = "opofuente-practica-v1";
 const packPracticeKey = "opofuente-practicas-descargables-v1";
 const casePracticeKey = id => `opofuente-caso-${id}-v1`;
 const rubricKey = id => `opofuente-rubrica-${id}`;
+const finishedKey = "opofuente-tandas-terminadas-v1";
+const MAX_FINISHED = 50;
 
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const isText = value => typeof value === "string" && value.length > 0 && value.length <= 500;
@@ -589,6 +591,14 @@ function readStored(key) {
   catch { return null; }
 }
 
+// Tandas terminadas («id»: fecha), solo las más recientes.
+const validFinished = ([id, date]) => isText(id) && Number.isFinite(date) && date >= 0;
+const latestFinished = rows => Object.fromEntries(rows.sort((a, b) => b[1] - a[1]).slice(0, MAX_FINISHED));
+const storedFinished = () => {
+  const stored = readStored(finishedKey);
+  return latestFinished(isObject(stored) ? Object.entries(stored).filter(validFinished) : []);
+};
+
 function storedKeys() {
   try { return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).sort(); }
   catch { return []; }
@@ -633,6 +643,8 @@ function localPractices(omitted) {
   for (const [name, rows] of Object.entries({ packs, cases, rubrics })) {
     if (rows.length) practices[name] = Object.fromEntries(rows);
   }
+  const finished = storedFinished();
+  if (Object.keys(finished).length) practices.finished = finished;
   return Object.keys(practices).length ? practices : undefined;
 }
 
@@ -654,6 +666,7 @@ function checkedPractices(data = {}) {
     cases: entries(data.cases).map(([id, raw]) =>
       validCaseId(id) ? [id, { ...check(raw, "cases"), caseId: id }] : fail()),
     rubrics: entries(data.rubrics).map(([id, marks]) => validCaseId(id) && validMarks(marks) ? [id, marks] : fail()),
+    finished: entries(data.finished).map(row => validFinished(row) ? row : fail()),
   };
 }
 
@@ -665,17 +678,25 @@ function replaces(copy, local) {
   return (started(copy) - started(local) || copy.savedAt - (local.savedAt ?? 0)) > 0;
 }
 
-function restorePractices({ standard, packs, cases, rubrics }, completions) {
+function restorePractices({ standard, packs, cases, rubrics, finished }, completions) {
   const put = (key, value) => localStorage.setItem(key, JSON.stringify(value));
-  if (standard && replaces(standard, readStored(practiceKey)?.state)) put(practiceKey, { state: standard });
+  // Se unen las terminadas de aquí y de la copia: por cada una, la última fecha.
+  const done = new Map(Object.entries(storedFinished()));
+  for (const [id, date] of finished) done.set(id, Math.max(date, done.get(id) ?? 0));
+  if (finished.length) put(finishedKey, latestFinished([...done]));
+  // Una tanda terminada después de guardarse esa copia no vuelve a quedar a medias.
+  const ended = copy => done.get(copy.id) >= copy.savedAt;
+  if (standard && !ended(standard) && replaces(standard, readStored(practiceKey)?.state)) {
+    put(practiceKey, { state: standard });
+  }
   if (packs.length) {
     const stored = readStored(packPracticeKey) ?? {};
-    const newer = packs.filter(([key, copy]) => replaces(copy, stored[key]));
+    const newer = packs.filter(([key, copy]) => !ended(copy) && replaces(copy, stored[key]));
     if (newer.length) put(packPracticeKey, { ...stored, ...Object.fromEntries(newer) });
   }
   for (const [id, copy] of cases) {
     // Un supuesto resuelto después de esa copia no vuelve a quedar a medias.
-    if (completions[id] > 0 && completions[id] >= copy.savedAt) continue;
+    if (ended(copy) || (completions[id] > 0 && completions[id] >= copy.savedAt)) continue;
     if (replaces(copy, readStored(casePracticeKey(id)))) put(casePracticeKey(id), copy);
   }
   // Las rúbricas no llevan fecha: como los borradores, solo se añaden.
