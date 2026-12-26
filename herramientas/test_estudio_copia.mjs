@@ -807,3 +807,138 @@ test("en blanco a Repaso: marca como duda una sola vez, sin intentos, viaja en l
   await progress.answer(rows[1], true, progress.Rating.Good, true);
   assert.equal(stores.get("cards").data.get("nueva").doubt, false);
 });
+
+// Almacenamiento del navegador simulado, con la enumeración que usa la copia.
+function fakeStorage(context, data = new Map()) {
+  const storage = { data, full: false, get length() { return data.size; }, key: i => [...data.keys()][i] ?? null,
+    getItem: key => data.get(key) ?? null, removeItem: key => data.delete(key),
+    setItem: (key, value) => {
+      if (storage.full) throw new DOMException("lleno", "QuotaExceededError");
+      data.set(key, String(value));
+    } };
+  useGlobal(context, "localStorage", storage);
+  return storage;
+}
+
+const run = (extra = {}) => ({ id: "t1", mode: "study", title: "Tanda", index: 1, answers: { 0: 2 },
+  questionIds: ["a", "b", "c"], savedAt: 100, ...extra });
+const caseRun = (extra = {}) => run({ id: "s1", mode: "cases", title: "Supuesto", caseId: "sup-1",
+  timed: true, remaining: 90_000, caseReturn: "cases", ...extra });
+const packRun = (extra = {}) => run({ id: "p1", packId: "tema-x", packFile: "x.json", ...extra });
+const keys = { standard: "opofuente-practica-v1", packs: "opofuente-practicas-descargables-v1",
+  case: "opofuente-caso-sup-1-v1", rubric: "opofuente-rubrica-escrito-1" };
+const read = (storage, key) => JSON.parse(storage.getItem(key));
+const seed = (storage, { standard = run(), pack = packRun(), supuesto = caseRun() } = {}) => {
+  storage.setItem(keys.standard, JSON.stringify({ state: standard }));
+  storage.setItem(keys.packs, JSON.stringify({ "tema-x": pack }));
+  storage.setItem(keys.case, JSON.stringify(supuesto));
+};
+
+test("copia: tanda, supuesto, descarga y rúbrica a medias viajan sin textos de preguntas", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  seed(storage, { standard: run({ context: "Enunciado privado", guide: { task: "x" }, prints: { a: ["1", "2"] } }),
+    supuesto: caseRun({ context: "Enunciado privado" }) });
+  storage.setItem(keys.rubric, "[0,2]");
+  storage.setItem("opofuente-caso-roto-v1", "{no es json");
+  const data = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  assert.doesNotMatch(JSON.stringify(data), /Enunciado privado|"guide":\{"task"/);
+  assert.deepEqual(Object.keys(data.practices.cases), ["sup-1"]);
+
+  const other = fakeStorage(context);
+  assert.deepEqual(await progress.importProgress(data), {});
+  const standard = read(other, keys.standard).state, supuesto = read(other, keys.case);
+  assert.deepEqual([standard.index, standard.answers, standard.prints], [1, { 0: 2 }, { a: ["1", "2"] }]);
+  assert.deepEqual([supuesto.index, supuesto.answers, supuesto.remaining, supuesto.caseId], [1, { 0: 2 }, 90_000, "sup-1"]);
+  assert.equal(read(other, keys.packs)["tema-x"].packFile, "x.json");
+  assert.deepEqual(read(other, keys.rubric), [0, 2]);
+});
+
+test("copia: el avance local más reciente o empezado no se sustituye", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  const copy = async states => {
+    fakeStorage(context);
+    seed(globalThis.localStorage, states);
+    return JSON.parse(JSON.stringify(await progress.exportProgress()));
+  };
+  const older = await copy({});
+  const newer = await copy({ standard: run({ index: 2, savedAt: 300 }), pack: packRun({ index: 2, savedAt: 300 }),
+    supuesto: caseRun({ index: 2, savedAt: 300 }) });
+  const untouched = await copy({ standard: run({ id: "intacta", answers: {}, savedAt: 900 }) });
+  const indexes = () => [read(storage, keys.standard).state.index, read(storage, keys.packs)["tema-x"].index,
+    read(storage, keys.case).index];
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: storage });
+  await progress.importProgress(newer);
+  await progress.importProgress(older);
+  assert.deepEqual(indexes(), [2, 2, 2], "lo antiguo no pisa lo reciente");
+  await progress.importProgress(untouched);
+  assert.equal(read(storage, keys.standard).state.id, "t1", "una tanda sin respuestas no pisa la empezada");
+  seed(storage);
+  await progress.importProgress(newer);
+  assert.deepEqual(indexes(), [2, 2, 2], "lo reciente sí entra");
+});
+
+test("copia: un supuesto resuelto después no vuelve a quedar a medias", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  seed(storage);
+  const data = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  storage.data.clear();
+  await progress.completeCase("sup-1");
+  await progress.importProgress(data);
+  assert.equal(storage.getItem(keys.case), null);
+});
+
+test("copia: una tanda inválida no cambia nada y las copias antiguas siguen valiendo", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  const bad = [
+    { standard: run({ index: 3 }) }, { standard: run({ answers: { 3: 0 } }) }, { standard: run({ answers: { 0: -1 } }) },
+    { standard: run({ mode: "cases" }) }, { standard: run({ caseReturn: "otra" }) }, { standard: { ...run(), questionIds: [] } },
+    { cases: { "sup-1": run() } }, { cases: { "con espacio": caseRun() } }, { packs: { "tema-y": packRun() } },
+    { rubrics: { x: ["0"] } }, "texto", null,
+  ];
+  for (const practices of bad) {
+    assert.throws(() => progress.importProgress({ ...backup({ nuevo: "no entra" }), practices }),
+      /tanda a medias inválida/, JSON.stringify(practices));
+  }
+  assert.equal(storage.data.size, 0);
+  assert.equal(await progress.caseDraft("nuevo"), undefined);
+  await progress.importProgress(backup({ nuevo: "entra" }));
+  assert.equal(await progress.caseDraft("nuevo"), "entra");
+  assert.equal("practices" in await progress.exportProgress(), false);
+});
+
+test("copia: con el almacenamiento lleno se importa el resto y se avisa", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  seed(storage);
+  const data = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  storage.data.clear();
+  storage.full = true;
+  assert.deepEqual(await progress.importProgress({ ...data, drafts: { nuevo: "sí" } }), { practicesFailed: true });
+  assert.equal(await progress.caseDraft("nuevo"), "sí");
+  assert.equal(storage.data.size, 0);
+});
+
+test("respuestas guardadas: siguen a su texto entre ediciones; si cambia, quedan en blanco", async () => {
+  const { answerPrints, reconcileAnswers } = await import("../app/estudio-recorrido.mjs");
+  const before = [{ id: "a", e: "Enunciado A", o: ["uno", "dos", "tres"], c: 0 },
+    { id: "b", e: "Enunciado B", o: ["sí", "no"], c: 1 }];
+  const prints = answerPrints(before, { 0: 1, 1: 0 });
+  const resume = (questions, marks = prints) => reconcileAnswers({ questions, answers: { 0: 1, 1: 0 }, prints: marks });
+  assert.deepEqual(resume(before), { answers: { 0: 1, 1: 0 }, changed: 0 });
+  const rotated = [{ ...before[0], o: ["tres", "uno", "dos"], c: 1 }, before[1]];
+  assert.deepEqual(resume(rotated), { answers: { 0: 2, 1: 0 }, changed: 0 });
+  assert.deepEqual(resume([{ ...before[0], e: "Otro enunciado" }, before[1]]), { answers: { 1: 0 }, changed: 1 });
+  assert.deepEqual(resume([{ ...before[0], o: ["uno", "otro", "tres"] }, before[1]]), { answers: { 1: 0 }, changed: 1 });
+  assert.deepEqual(resume([{ ...before[0], c: 2 }, before[1]]), { answers: { 0: 1, 1: 0 }, changed: 0 }, "solo cambia la clave");
+  assert.deepEqual(resume(rotated, undefined), { answers: { 0: 2, 1: 0 }, changed: 0 });
+  assert.deepEqual(reconcileAnswers({ questions: rotated, answers: { 0: 1 } }), { answers: { 0: 1 }, changed: 0 }, "sin huella");
+});

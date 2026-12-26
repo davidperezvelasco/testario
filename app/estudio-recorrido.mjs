@@ -129,6 +129,46 @@ export function realignCase(saved, questions) {
     questionIds: questions.map(q => q.id) };
 }
 
+// El número de opción solo vale para la edición en que se respondió: junto a
+// cada respuesta se guarda una huella (FNV-1a) del enunciado y del texto elegido.
+function fingerprint(text) {
+  let hash = 0x811c9dc5;
+  for (const char of String(text ?? "").replace(/\s+/g, " ").trim()) {
+    hash = Math.imul(hash ^ char.codePointAt(0), 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+export function answerPrints(questions, answers) {
+  const prints = {};
+  questions.forEach((question, i) => {
+    const option = question?.o?.[answers?.[i]];
+    if (typeof option === "string") prints[question.id] = [fingerprint(question.e), fingerprint(option)];
+  });
+  return prints;
+}
+
+// Si las opciones solo cambian de orden, la respuesta sigue a su texto; si
+// cambia el enunciado o el texto elegido, queda en blanco. Sin huella, como estaba.
+export function reconcileAnswers({ questions, answers, prints }) {
+  const next = { ...answers };
+  let changed = 0;
+  questions.forEach((question, i) => {
+    const mark = prints?.[question.id];
+    if (!mark || !Number.isInteger(next[i])) return;
+    const chosen = option => fingerprint(option) === mark[1];
+    const same = fingerprint(question.e) === mark[0];
+    if (same && chosen(question.o?.[next[i]])) return;
+    const moved = same ? (question.o ?? []).findIndex(chosen) : -1;
+    if (moved >= 0) next[i] = moved;
+    else {
+      delete next[i];
+      changed++;
+    }
+  });
+  return { answers: next, changed };
+}
+
 // De un simulacro entregado solo se guardan IDs, respuestas y bloques: los
 // textos salen del banco al abrir la corrección.
 export function examSheet({ questions, answers }) {

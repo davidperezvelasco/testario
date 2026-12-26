@@ -514,10 +514,162 @@ async function allCaseDrafts() {
   return Object.fromEntries(rows.filter(([id, text]) => validCaseId(id) && validDraft(text) && text.trim()));
 }
 
+// Tandas, supuestos a medias y rúbricas viven en localStorage, con las claves
+// de estudio.mjs. El simulacro activo no viaja: su reloj sigue corriendo.
+const practiceKey = "opofuente-practica-v1";
+const packPracticeKey = "opofuente-practicas-descargables-v1";
+const casePracticeKey = id => `opofuente-caso-${id}-v1`;
+const rubricKey = id => `opofuente-rubrica-${id}`;
+
+const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const isText = value => typeof value === "string" && value.length > 0 && value.length <= 500;
+const isCount = value => Number.isInteger(value) && value >= 0;
+const isFlag = value => typeof value === "boolean";
+const byPosition = (map, total, valid) => isObject(map) && Object.entries(map).every(([index, value]) =>
+  /^(0|[1-9]\d*)$/.test(index) && Number(index) < total && valid(value));
+const validMarks = marks => Array.isArray(marks) && marks.length <= 1000 && marks.every(isCount);
+
+// Solo viajan estos campos (IDs, posición, respuestas y ajustes), nunca textos
+// de preguntas. Los primeros son obligatorios; `questionIds` va antes de usarse.
+const requiredFields = {
+  id: isText,
+  mode: value => value === "study" || value === "cases",
+  title: value => typeof value === "string" && value.length <= 500,
+  questionIds: value => Array.isArray(value) && value.length > 0 && value.length <= 20000 && value.every(isText),
+  index: (value, state) => isCount(value) && value < state.questionIds.length,
+  answers: (value, state) => byPosition(value, state.questionIds.length, choice => isCount(choice) && choice < 10),
+  savedAt: value => Number.isFinite(value) && value >= 0,
+};
+const optionalFields = {
+  timed: isFlag, continuous: isFlag, compact: isFlag, recall: isFlag, recallShown: isFlag, mix: isFlag,
+  newOnly: isFlag, rememberIds: isFlag, packShort: isFlag,
+  completed: isCount,
+  denom: value => [0, 2, 3, 4].includes(value),
+  remaining: value => Number.isFinite(value) && value >= 0,
+  consulted: (value, state) => byPosition(value, state.questionIds.length, isFlag),
+  blocks: value => Array.isArray(value) && value.every(isText),
+  prints: value => isObject(value) && Object.values(value).every(mark =>
+    Array.isArray(mark) && mark.length === 2 && mark.every(isText)),
+  sheetFilter: value => typeof value === "string" && /^[a-z-]{1,30}$/i.test(value),
+  caseReturn: value => value === "cases" || value === "downloads",
+  packId: isText, packFile: isText, caseId: isText,
+  topicPractice: value => isObject(value) && isText(value.id) && isCount(value.size),
+};
+
+// Al exportar se omite un campo opcional dañado; al importar (strict) se rechaza.
+function cleanPractice(state, strict = false) {
+  if (!isObject(state)) return null;
+  const clean = {};
+  for (const [field, valid] of Object.entries(requiredFields)) {
+    if (!valid(state[field], state)) return null;
+    clean[field] = state[field];
+  }
+  for (const [field, valid] of Object.entries(optionalFields)) {
+    const value = state[field];
+    if (value == null) continue;
+    if (valid(value, state)) clean[field] = value;
+    else if (strict) return null;
+  }
+  return clean;
+}
+
+// Las tandas antiguas traen las preguntas enteras y la hora límite.
+const portable = state => isObject(state) ? cleanPractice({ ...state,
+  questionIds: state.questionIds ?? state.questions?.map?.(question => question?.id),
+  savedAt: state.savedAt ?? 0,
+  remaining: state.timed ? state.remaining ?? Math.max(0, state.deadline - state.savedAt || 0) : undefined }) : null;
+
+const validPackKey = (key, state) => isText(state.packId) && /^[a-z0-9._-]+$/i.test(state.packId) &&
+  state.packId !== "__proto__" && key === (state.packShort ? `${state.packId}:15` : state.packId);
+
+function readStored(key) {
+  try { return JSON.parse(localStorage.getItem(key)); }
+  catch { return null; }
+}
+
+function storedKeys() {
+  try { return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).sort(); }
+  catch { return []; }
+}
+
+function localPractices() {
+  const standard = portable(readStored(practiceKey)?.state);
+  const packs = Object.entries(readStored(packPracticeKey) ?? {})
+    .map(([key, state]) => [key, portable(state)]).filter(([key, state]) => state && validPackKey(key, state));
+  const cases = [], rubrics = [];
+  for (const key of storedKeys()) {
+    const caseId = /^opofuente-caso-(.+)-v1$/.exec(key)?.[1];
+    if (caseId && validCaseId(caseId)) {
+      const state = portable(readStored(key));
+      if (state?.mode === "cases") cases.push([caseId, state]);
+    }
+    const rubricId = /^opofuente-rubrica-(.+)$/.exec(key)?.[1];
+    if (rubricId && validCaseId(rubricId)) {
+      const marks = readStored(key);
+      if (validMarks(marks) && marks.length) rubrics.push([rubricId, marks]);
+    }
+  }
+  const practices = {};
+  if (standard?.mode === "study") practices.standard = standard;
+  for (const [name, rows] of Object.entries({ packs, cases, rubrics })) {
+    if (rows.length) practices[name] = Object.fromEntries(rows);
+  }
+  return Object.keys(practices).length ? practices : undefined;
+}
+
+// Se valida todo antes de escribir nada.
+function checkedPractices(data = {}) {
+  const fail = () => { throw Error("El archivo contiene una tanda a medias inválida."); };
+  const entries = map => map === undefined ? [] : isObject(map) ? Object.entries(map) : fail();
+  const check = (state, mode) => {
+    const clean = cleanPractice(state, true);
+    return clean && (!mode || clean.mode === mode) ? clean : fail();
+  };
+  if (!isObject(data)) fail();
+  return {
+    standard: data.standard === undefined ? undefined : check(data.standard, "study"),
+    packs: entries(data.packs).map(([key, raw]) => {
+      const state = check(raw);
+      return validPackKey(key, state) ? [key, state] : fail();
+    }),
+    cases: entries(data.cases).map(([id, raw]) =>
+      validCaseId(id) ? [id, { ...check(raw, "cases"), caseId: id }] : fail()),
+    rubrics: entries(data.rubrics).map(([id, marks]) => validCaseId(id) && validMarks(marks) ? [id, marks] : fail()),
+  };
+}
+
+// La copia entra si aquí no hay avance o si es más reciente; una tanda sin
+// respuestas no pisa una empezada.
+const started = state => Number(Boolean(state.completed) || Object.keys(state.answers ?? {}).length > 0);
+function replaces(copy, local) {
+  if (!(local?.questionIds?.[local.index] || local?.questions?.[local.index])) return true;
+  return (started(copy) - started(local) || copy.savedAt - (local.savedAt ?? 0)) > 0;
+}
+
+function restorePractices({ standard, packs, cases, rubrics }, completions) {
+  const put = (key, value) => localStorage.setItem(key, JSON.stringify(value));
+  if (standard && replaces(standard, readStored(practiceKey)?.state)) put(practiceKey, { state: standard });
+  if (packs.length) {
+    const stored = readStored(packPracticeKey) ?? {};
+    const newer = packs.filter(([key, copy]) => replaces(copy, stored[key]));
+    if (newer.length) put(packPracticeKey, { ...stored, ...Object.fromEntries(newer) });
+  }
+  for (const [id, copy] of cases) {
+    // Un supuesto resuelto después de esa copia no vuelve a quedar a medias.
+    if (completions[id] > 0 && completions[id] >= copy.savedAt) continue;
+    if (replaces(copy, readStored(casePracticeKey(id)))) put(casePracticeKey(id), copy);
+  }
+  // Las rúbricas no llevan fecha: como los borradores, solo se añaden.
+  for (const [id, marks] of rubrics) {
+    if (localStorage.getItem(rubricKey(id)) === null) put(rubricKey(id), marks);
+  }
+}
+
 export async function exportProgress() {
   const [cards, exams, cases, guided, drafts, days] = await Promise.all(
     [allCards(), allExams(), allCaseCompletions(), allGuidedStudies(), allCaseDrafts(), allStudyDays()]);
-  return { format: "opofuente", version: 1, cards, exams, cases, guided, drafts, days };
+  const practices = localPractices();
+  return { format: "opofuente", version: 1, cards, exams, cases, guided, drafts, days, ...(practices && { practices }) };
 }
 
 function validDate(value) {
@@ -662,7 +814,8 @@ export function importProgress(data) {
   if (!Array.isArray(days) || !days.every(validDay)) {
     throw Error("El archivo contiene un día de estudio inválido en days.");
   }
-  return transaction(["cards", "exams", "settings"], "readwrite", tx => {
+  const practices = checkedPractices(data.practices);
+  const stored = transaction(["cards", "exams", "settings"], "readwrite", tx => {
     const settings = tx.objectStore("settings");
     for (const day of days) putDay(tx, day);
     // Un borrador local nunca se sustituye: solo se añaden los que faltan.
@@ -702,6 +855,14 @@ export function importProgress(data) {
         settings.put({ ...merged, ...Object.fromEntries(newer) }, "completedCases");
       };
     }
+  });
+  if (data.practices === undefined) return stored;
+  // localStorage no entra en la transacción: si falla, se avisa y se puede reimportar.
+  return stored.then(async () => {
+    try {
+      restorePractices(practices, await allCaseCompletions());
+      return {};
+    } catch { return { practicesFailed: true }; }
   });
 }
 

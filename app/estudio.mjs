@@ -1,7 +1,7 @@
 import * as progress from "./estudio-progreso.mjs";
 import { explanationBlocks, glossaryLookup, mixTopics, searchKey, topicProgress, variants } from "./estudio-orientacion.mjs";
 import { enableDownloads, watchUpdate, applyUpdate, downloadCommand, downloadSize, downloadAssets, megabytes } from "./estudio-descargas.mjs";
-import { answeredAt, closingSoon, cylGroup, CYL_QUOTA, examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, quotaSample, realign, realignCase, studyStreak, withGsiEvent, GSI_QUOTA, TAI_QUOTA } from "./estudio-recorrido.mjs";
+import { answeredAt, answerPrints, reconcileAnswers, closingSoon, cylGroup, CYL_QUOTA, examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, quotaSample, realign, realignCase, studyStreak, withGsiEvent, GSI_QUOTA, TAI_QUOTA } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
 
@@ -674,7 +674,8 @@ function savePractice(state) {
       // Se guarda lo que queda, no la hora límite: fuera de la sesión no corre.
       remaining: state.timed ? state.pausedRemaining ?? Math.max(0, state.deadline - Date.now()) : undefined,
       blocks: [...new Set(questions.map(q => q.b).filter(Boolean))],
-      ratings: {}, savedAt: Date.now(), packShort: Boolean(state.packShort), sheetFilter: state.sheetFilter, caseReturn: state.caseReturn };
+      ratings: {}, savedAt: Date.now(), packShort: Boolean(state.packShort), sheetFilter: state.sheetFilter, caseReturn: state.caseReturn,
+      prints: answerPrints(questions, answers) };
     if (state.caseId) {
       localStorage.setItem(casePracticeKey(state.caseId), JSON.stringify({ ...saved, caseId: state.caseId, questionIds: questions.map(q => q.id) }));
       return "saved";
@@ -728,10 +729,15 @@ async function home() {
   if (version !== launchVersion) return;
   getProgram();
   const due = [...cards.values()].filter(card => !excludedReviews.has(card.id) && progress.isDue(card)).length;
-  const resumePack = [...savedDownloads.values()].flatMap(item => [packPractice(item), packPractice(item, true)]).filter(Boolean)
-    .sort((a, b) => b.savedAt - a.savedAt)[0];
-  const standard = savedPractice();
-  const saved = (resumePack?.savedAt ?? 0) > (standard?.savedAt ?? 0) ? resumePack : standard;
+  const packRuns = [...savedDownloads.values()].flatMap(item => [packPractice(item), packPractice(item, true)]);
+  // Un supuesto empezado se ofrece esté descargado o no.
+  const caseRuns = (directory.cases ?? []).map(item => {
+    const run = savedCase(item.id);
+    return run?.questionIds?.[run.index] && practiceStarted(run) ? { ...run, caseId: item.id } : null;
+  });
+  // A igual fecha manda el orden: tanda general, descarga y supuesto sin ella.
+  const saved = [savedPractice(), ...packRuns, ...caseRuns].filter(Boolean)
+    .sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0))[0];
   let paso = { programa: libraryChoice.program, temaId: null, temaLabel: null, apartadoId: null,
     tipo: "elegir", etiqueta: "Elegir tema", detalle: "" };
   let estudios = [];
@@ -858,6 +864,7 @@ async function continuePractice(saved) {
   if (saved.packId) return startDownloadTest(savedDownloads.get(saved.packId), saved.packShort, saved);
   const stamp = ++launchVersion;
   try {
+    if (saved.caseId) return await resumeCase(saved.caseId, saved, undefined, stamp);
     await prepareSession();
     if (stamp !== launchVersion) return;
     let complete = fullBank();
@@ -2051,11 +2058,9 @@ async function prepareCase(id, fromDownload = undefined) {
           : saved.timed ? await resumeClock(saved, minutosMeta)
           : { timed: true, deadline: Date.now() + minutosMeta * 60_000 };
         if (!notes.isConnected) return;
-        session = { ...saved, title: displayCase(found), context: found.context,
+        resumeSaved({ ...saved, title: displayCase(found), context: found.context,
           guide, caseId: found.id, caseReturn, packId: pack?.id, packFile: pack?.file, material: pack && data,
-          ...clock };
-        renderSession(true, Number.isInteger(session.answers[session.index]));
-        if (session.timed) startClock();
+          ...clock }, found.questions);
         return;
       }
       if (previous && !await askConfirm({ title: "El supuesto ha cambiado",
@@ -3091,7 +3096,8 @@ async function progressView() {
         <h2>Copia de seguridad</h2>
         ${android ? `<p>La app Android todavía no puede exportar ni importar el progreso: no hay copia de seguridad.
           Si desinstalas la app o borras sus datos, lo perderás.</p>` : `${hasDetail ? avisoCopia() : ""}
-        <p>Exporta tu progreso para llevarlo a otro navegador o dispositivo.</p>
+        <p>Exporta tu progreso para llevarlo a otro navegador o dispositivo. Incluye las tandas y supuestos a medias.</p>
+        ${pausedExam ? `<p role="note">El simulacro en curso no viaja en la copia: su reloj sigue corriendo.</p>` : ""}
         <div class="actions">${button("Exportar progreso", "export")} ${button("Importar progreso", "import")}
           <input type="file" accept=".json,application/json" id="import-file" hidden></div>`}
       </section>
@@ -3157,10 +3163,12 @@ async function progressView() {
         return;
       }
       try {
-        await progress.importProgress(data);
+        const outcome = await progress.importProgress(data);
         await refreshCards();
         if (activeView === "progress") await progressView();
-        notify("Progreso importado.");
+        notify(outcome?.practicesFailed ?
+          "Progreso importado, pero faltan tandas a medias: libera espacio y vuelve a importar el archivo." :
+          "Progreso importado.");
       } catch (error) { notify(error.message); }
       finally { e.target.value = ""; }
     };
@@ -4751,11 +4759,41 @@ function packRow(pack, saved = false, hasMisses = false) {
 function resumeSaved(saved, rows, retired) {
   session = { ...saved, questions: rows,
     ...(retired && realign({ ...saved, ids: saved.questionIds ?? saved.questions.map(q => q?.id) }, rows)) };
+  const checked = saved.prints && reconcileAnswers(session);
+  if (checked) session.answers = checked.answers;
   renderSession(true, Number.isInteger(session.answers[session.index]));
   if (session.timed) startClock();
-  if (retired) notify(`${retired === 1 ? "Se ha retirado 1 pregunta" : `Se han retirado ${retired} preguntas`} por cambios en el banco o en la verificación de la clave. Continúas con ${rows.length}.`);
+  const notices = [];
+  if (retired) notices.push(`${retired === 1 ? "Se ha retirado 1 pregunta" : `Se han retirado ${retired} preguntas`} por cambios en el banco o en la verificación de la clave. Continúas con ${rows.length}.`);
+  if (checked?.changed) notices.push(checked.changed === 1 ? "1 pregunta ha cambiado y queda sin responder." :
+    `${checked.changed} preguntas han cambiado y quedan sin responder.`);
+  if (notices.length) notify(notices.join(" "));
 }
 // fin de resumeSaved()
+
+// Supuesto a medias, descargado o no: la misma carga de edición que Supuestos.
+async function resumeCase(id, previous, pack, stamp) {
+  await prepareSession();
+  if (launchVersion !== stamp) return;
+  const edition = packEdition(`caso-${id}`, pack);
+  const loaded = await loadEdition(edition, directory.caseFile);
+  if (launchVersion !== stamp) return;
+  const { material, pack: local, notice } = loaded;
+  const original = edition.selected ? material.case : material.find(item => item.id === id);
+  const found = original && { ...original, questions: original.questions.filter(usableForStudy) };
+  if (!found?.questions.length) throw Error("El caso no está disponible en esta edición. Tu avance se conserva.");
+  const saved = caseProgress(previous, found.questions, loaded);
+  if (!saved) {
+    if (pack) return openDownload(pack, "open");
+    activeView = "cases";
+    return prepareCase(id);
+  }
+  const clock = await resumeClock(saved, caseMinutes(found.questions.length));
+  if (launchVersion !== stamp) return;
+  if (notice) notify(notice);
+  return resumeSaved({ ...saved, ...clock, title: displayCase(found), context: found.context,
+    guide: found.guide, caseId: found.id, packId: local?.id, packFile: local?.file, material: local && material }, found.questions);
+}
 
 // El pack de bloque es el fichero entero del bloque: solo entra lo que usaría
 // Tests. Los demás packs también necesitan una clave apta.
@@ -4772,21 +4810,7 @@ async function startDownloadTest(pack, short = false, previous = packPractice(pa
   }, { ownStore: true });
   const stamp = ++launchVersion;
   try {
-    if (pack.kind === "caso" && !short) {
-      await prepareSession();
-      if (launchVersion !== stamp) return;
-      const loaded = await loadEdition(packEdition(pack.id, pack));
-      if (launchVersion !== stamp) return;
-      const { material, pack: local, notice } = loaded;
-      const found = { ...material.case, questions: material.case.questions.filter(usableForStudy) };
-      const saved = caseProgress(previous, found.questions, loaded);
-      if (!saved) return openDownload(pack, "open");
-      const clock = await resumeClock(saved, caseMinutes(found.questions.length));
-      if (launchVersion !== stamp) return;
-      if (notice) notify(notice);
-      return resumeSaved({ ...saved, ...clock, title: displayCase(found), context: found.context,
-        guide: found.guide, caseId: found.id, packId: local?.id, packFile: local?.file, material: local && material }, found.questions);
-    }
+    if (pack.kind === "caso" && !short) return await resumeCase(pack.id.slice(5), previous, pack, stamp);
     const [material] = await Promise.all([json(pack.file), prepareSession()]);
     if (launchVersion !== stamp) return;
     const source = packTestRows(pack, await checkedPackRows(pack, packSourceRows(material), previous));
