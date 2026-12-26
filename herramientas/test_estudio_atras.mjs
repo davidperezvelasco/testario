@@ -168,3 +168,45 @@ test("la app Android no toca el historial", async () => {
   await app.cambiar(() => { app.inicio.actual = false; });
   assert.equal(app.entradas, 0);
 });
+
+test("Atrás en una sesión usa su destino, también oculto, desde cualquier pregunta", async () => {
+  for (const [vista, anterior] of [["pregunta 1", ""], ["pregunta 6", "‹ Anterior"], ["corrección", "‹ Anterior"]]) {
+    const log = [];
+    const inicio = el("inicio", { log });
+    const atras = await entorno({ '.navitem[data-view="home"]': inicio }, {
+      "main [data-atras]": [el(vista, { log, visible: false, hidden: false })],
+      "main button, main a": anterior ? [el("anterior", { log, text: anterior })] : [],
+    });
+    assert.equal(atras(), true);
+    assert.deepEqual(log, [vista], "no recorre las preguntas");
+  }
+});
+
+test("Atrás cierra diálogo, PDF, «Más» y menú de la sesión antes de salir; el simulacro va a Inicio", async () => {
+  let log = [];
+  const salida = () => ({ "main [data-atras]": [el("salir", { log })] });
+  for (const [selector, paso] of [["dialog[open]", "capa.close"], ["#close-question-pdf", "capa"]]) {
+    log = [];
+    const atras = await entorno({ [selector]: el("capa", { log }) }, salida());
+    atras();
+    assert.deepEqual(log, [paso]);
+  }
+  log = [];
+  const menu = { ...el("menu", { log }), open: true };
+  let atras = await entorno({ "details.session-more[open]": menu }, salida());
+  atras();
+  assert.deepEqual([menu.open, log], [false, []]);
+  log = [];
+  atras = await entorno({ '.navitem[data-view="home"]': el("inicio", { log }) });
+  atras();
+  assert.deepEqual(log, ["inicio"], "sin destino marcado, como en el simulacro");
+});
+
+test("la sesión, la corrección y el supuesto marcan su destino de Atrás", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const app = await readFile(new URL("../app/estudio.mjs", import.meta.url), "utf8");
+  assert.match(app, /exam \? "" : '<button type="button" id="session-back" data-atras hidden><\/button>'/);
+  assert.match(app, /get\("session-back"\)\.onclick = exitSession/);
+  assert.match(app, /<button type="button" data-atras data-result-summary hidden><\/button>/);
+  assert.match(app, /id="back-case-top" data-atras/);
+});

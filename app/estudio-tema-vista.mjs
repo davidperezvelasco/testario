@@ -17,7 +17,7 @@ if (typeof document !== "undefined" && !document.querySelector('link[data-gt-css
 }
 
 export function createGuidedView({ main, render, directory, loadPack, packAvailable, esc, inline, reading,
-  questionPrompt, questionOptions, answerVerdict, proposalNote, usableForStudy, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf = () => null, getProgram = null, setProgram = null, practiceTopic = null, goView = null }) {
+  questionPrompt, questionOptions, answerVerdict, proposalNote, usableForStudy, whyNot, questionCode, questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf = () => null, getProgram = null, setProgram = null, practiceTopic = null, goView = null, offline = null, topicOffline = null, saveTopic = null }) {
   const formatScore = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 1 });
   const date = new Intl.DateTimeFormat("es-ES", { dateStyle: "medium", timeStyle: "short" });
   const icoCheck = '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>';
@@ -722,6 +722,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
         <div class="guided-filters"><label class="field">Programa<select id="guided-program">
           ${programList().map(([id, title]) => `<option value="${id}" ${program === id ? "selected" : ""}>${title}</option>`).join("")}
           </select></label><label class="field">Buscar tema<input id="guided-search" type="search" placeholder="Título o número"></label></div>
+        <p class="muted" id="guided-offline" role="status"></p>
         <div id="guided-topics" class="guided-topics"></div>`, (action, id) => open(id, action === "read"));
       const search = host.querySelector("#guided-search");
       const list = host.querySelector("#guided-topics");
@@ -731,6 +732,11 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           ? actions(button(`${pasoReciente?.etiqueta ?? "Continuar lectura"} · ${recentTopic.label}`, "read", recentTopic.id, true)) : "";
         const query = searchKey(search.value.trim());
         const visible = topics.filter(t => t.program === program && searchKey(t.label + " " + t.title).includes(query));
+        const note = host.querySelector("#guided-offline");
+        const nothing = offline?.() && !topics.some(t => t.program === program && packAvailable(t));
+        // Reescribir lo mismo lo volvería a anunciar al buscar.
+        if (note && Boolean(note.firstChild) !== Boolean(nothing)) note.innerHTML = nothing
+          ? 'Sin conexión y sin temas descargados de este programa. Conéctate y guárdalos desde su índice o en <button type="button" class="link" data-go="downloads">Descargas</button>.' : "";
         const grouped = Map.groupBy ? Map.groupBy(visible, t => t.block) :
           visible.reduce((map, item) => map.set(item.block, [...(map.get(item.block) ?? []), item]), new Map());
         list.innerHTML = [...grouped].map(([block, entries]) => `<section class="gt-block">
@@ -840,6 +846,11 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           ? button(`Temario completo · ${topic.pages} pág. (PDF)`, "pdf", "", false, "soft gt-pdf-completo") : "";
         const paso = resolverPaso();
         const tituloDe = sid => sections.get(sid)?.title ?? "";
+        const local = topicOffline?.(topic);
+        const guardar = !local ? "" : `<div class="row space wrap">${local.saved
+          ? '<span class="sub">Guardado en este dispositivo: se puede estudiar sin conexión.</span>'
+          : button(`Guardar este tema sin conexión · ${local.size}`, "offline", "", false, "soft")}</div>
+          <p class="sub" role="status" data-gt-offline></p>`;
         const pasoPrincipal = paso.tipo === "final"
           ? button(current?.active.final ? `Continuar test final · ${current.active.final.answers.length}/${current.active.final.items.length}` :
               finalCount < 15 ? `Test final del tema (${finalCount} preguntas) ›` : "Test final del tema ›", "step", "", true, "lime")
@@ -860,6 +871,7 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           <div class="tight"><progress value="${n}" max="${route.sections.length}" aria-label="Apartados leídos"></progress></div>
           <div class="row space wrap">${pasoPrincipal}${cards.length ? button("Repaso rápido", "cards", "", false, "link gt-repaso-link") : ""}</div>
           ${pdfCompleto || resumenPdf ? `<div class="row space wrap">${pdfCompleto}${resumenPdf ? button(`Resumen breve · ${resumenPdf.pages} pág. (PDF)`, "resumen", "", false, "soft gt-resumen") : ""}</div>` : ""}
+          ${guardar}
           <h2 class="gap">Ruta de estudio</h2>
           <div class="route panel space" role="list">
           ${(() => {
@@ -1496,10 +1508,25 @@ export function createGuidedView({ main, render, directory, loadPack, packAvaila
           cardIndex < cards.length - 1 ? button("Siguiente ficha", "next-card", "", true) : button("Volver al tema", "overview", "", true))}</section></div>`, dispatch);
       }
 
+      async function keepOffline() {
+        const status = main.querySelector("[data-gt-offline]");
+        const say = text => { if (status) status.textContent = text; };
+        say("Preparando descarga…");
+        try {
+          await saveTopic(topic, (bytes, total) => say(`Descargando · ${Math.round(bytes / total * 100)} %`));
+        } catch (error) { return say(error.message); }
+        // Si entretanto se pasó a otra pantalla, solo se avisa.
+        if (stamp !== version || !status?.isConnected) return notify("Tema guardado para estudiar sin conexión.");
+        overview();
+        const done = main.querySelector("[data-gt-offline]");
+        if (done) done.textContent = "Descarga lista sin conexión.";
+      }
+
       async function dispatch(action, value) {
         if (action === "practice10") return practiceTopic?.(topic);
         if (action === "downloads") return goView?.("downloads");
         if (action === "catalog") return catalog();
+        if (action === "offline") return keepOffline();
         if (action === "resumen") { const resumen = summaryOf(topic); return resumen && openPdf(resumen, 1, { resume: true }); }
         if (action === "pdf") {
           const section = sections.get(value);

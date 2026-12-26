@@ -663,6 +663,23 @@ function savedPractice() {
 // Con alguna respuesta, perder la tanda cuesta trabajo.
 const practiceStarted = state => Boolean(state?.completed) || Object.keys(state?.answers ?? {}).length > 0;
 
+// La copia guardada de esta misma sesión: tanda general, de descarga o supuesto.
+function storedPractice(state) {
+  const stored = state.caseId ? savedCase(state.caseId)
+    : state.packId ? packPractices()[packStateKey(state.packId, state.packShort)] : savedPractice();
+  return stored?.id === state.id ? stored : null;
+}
+
+// Otra pestaña ha guardado respuestas que esta no tiene.
+function newerPractice(state) {
+  if (state.packRetry || state.correctionReplay) return null;
+  const stored = storedPractice(state);
+  return stored && (stored.revision ?? 0) > (state.revision ?? 0) ? stored : null;
+}
+
+// La revisión solo sube al cambiar esto: abrir o recorrer la tanda no la mueve.
+const progressMark = saved => JSON.stringify([saved?.completed ?? 0, saved?.answers ?? {}, saved?.questionIds ?? []]);
+
 function savePractice(state) {
   if ((!state.packId && !state.caseId && state.mode !== "study") || state.correctionReplay || state.packRetry) return "skipped";
   try {
@@ -676,27 +693,30 @@ function savePractice(state) {
       blocks: [...new Set(questions.map(q => q.b).filter(Boolean))],
       ratings: {}, savedAt: Date.now(), packShort: Boolean(state.packShort), sheetFilter: state.sheetFilter, caseReturn: state.caseReturn,
       prints: answerPrints(questions, answers) };
-    if (state.caseId) {
-      localStorage.setItem(casePracticeKey(state.caseId), JSON.stringify({ ...saved, caseId: state.caseId, questionIds: questions.map(q => q.id) }));
-      return "saved";
-    }
-    if (packId) {
-      const packStates = packPractices();
-      packStates[packStateKey(packId, state.packShort)] = { ...saved, packId, packFile, questionIds: questions.map(q => q.id) };
-      localStorage.setItem(packPracticeKey, JSON.stringify(packStates));
-      return "saved";
-    }
-    // La tanda a medias no se sustituye hasta que la nueva tenga una respuesta.
-    const previous = savedPractice();
-    if (previous && previous.id !== state.id && practiceStarted(previous) && !practiceStarted(state)) return "skipped";
     saved.questionIds = questions.map(q => q.id);
-    localStorage.setItem(practiceKey, JSON.stringify({ state: saved }));
+    // Una pestaña atrasada no escribe sobre un avance más reciente.
+    if (newerPractice(state)) return "stale";
+    saved.revision = (state.revision ?? 0) + Number(progressMark(storedPractice(state)) !== progressMark(saved));
+    if (state.caseId) {
+      localStorage.setItem(casePracticeKey(state.caseId), JSON.stringify({ ...saved, caseId: state.caseId }));
+    } else if (packId) {
+      const packStates = packPractices();
+      packStates[packStateKey(packId, state.packShort)] = { ...saved, packId, packFile };
+      localStorage.setItem(packPracticeKey, JSON.stringify(packStates));
+    } else {
+      // La tanda a medias no se sustituye hasta que la nueva tenga una respuesta.
+      const previous = savedPractice();
+      if (previous && previous.id !== state.id && practiceStarted(previous) && !practiceStarted(state)) return "skipped";
+      localStorage.setItem(practiceKey, JSON.stringify({ state: saved }));
+    }
+    state.revision = saved.revision;
     return "saved";
   } catch { return "failed"; }
 }
 
 function clearSavedPractice(state) {
-  if (state.packRetry || state.correctionReplay) return;
+  // Terminar en una pestaña atrasada no borra lo que sigue en otra.
+  if (state.packRetry || state.correctionReplay || newerPractice(state)) return;
   if (state.caseId) {
     try { localStorage.removeItem(casePracticeKey(state.caseId)); } catch { /* Almacenamiento bloqueado. */ }
     return;
@@ -784,7 +804,7 @@ async function home() {
       </button>
     </div>`;
   const inicioAccesos = accesosTiles + (sinHistorial ?
-    `<p class="home-trust sub">Gratis y sin registro · Tu progreso se guarda en este dispositivo y funciona sin conexión.</p>` : "");
+    `<p class="home-trust sub">Gratis y sin registro · Tu progreso se guarda en este dispositivo. <button type="button" class="link" data-go="downloads">Descarga tus temas para estudiar sin conexión</button>.</p>` : "");
   const art = `<svg class="art" viewBox="0 0 340 310" fill="none" aria-hidden="true">
     <circle cx="209" cy="169" r="127" fill="#23594b"/><circle cx="208" cy="168" r="147" stroke="#60917b" stroke-dasharray="2 6"/>
     <circle cx="118" cy="94" r="40" fill="#daef9e"/><path d="M10 162h118M1 170h94M255 73h71m-55-8h58M38 115h50" stroke="#548575"/>
@@ -861,6 +881,8 @@ async function home() {
 }
 
 async function continuePractice(saved) {
+  // Inicio pudo pintarse antes de que otra pestaña siguiera la tanda.
+  saved = { ...saved, ...newerPractice(saved) };
   if (saved.packId) return startDownloadTest(savedDownloads.get(saved.packId), saved.packShort, saved);
   const stamp = ++launchVersion;
   try {
@@ -1114,6 +1136,7 @@ function studySetup() {
       <button type="button" class="study-preset" data-preset="official"><strong>Oficiales recientes</strong><small>30 · oficiales y recientes primero</small></button>
       <button type="button" class="study-preset" data-preset="due"><strong>Repasar fallos y dudas</strong><small>Pendientes de repaso</small></button>
     </div>
+    <p id="study-offline" class="muted" role="status"></p>
     <form id="study-form" class="panel pr-setup">
       <h2>Configurar test a medida</h2>
       <div class="form-grid">
@@ -1147,6 +1170,11 @@ function studySetup() {
       <div class="actions"><button class="button primary" id="study-start">Empezar test</button><button type="button" class="button quiet" id="study-printable">Vista imprimible</button><small id="available-count" aria-live="polite"></small></div>
     </form>`);
   const form = get("study-form");
+  const offlineNote = get("study-offline");
+  Promise.resolve(initialDownloads).then(() => {
+    if (!offlineNote?.isConnected || android || studyOnline() || savedDownloads.size) return;
+    offlineNote.innerHTML = 'Sin conexión y sin material descargado: no hay preguntas que cargar. Conéctate y guarda temas o bloques en <button type="button" class="link" data-go="downloads">Descargas</button>.';
+  });
   const { block, topic, tag, explained, theory, scope, count: size, order, presentation, queue } = form.elements;
   let pool;
   const baseRows = (rows, data) => rows.filter(p => inStudyBank(p) &&
@@ -2012,7 +2040,7 @@ async function prepareCase(id, fromDownload = undefined) {
           ${themes.length && directory.pdfBase ? `<div class="actions case-topics">${themes.map(t => `<button type="button" class="quiet" data-case-pdf="${esc(t.id)}">PDF · ${esc(t.label)}</button>`).join("")}</div>` : ""}
         </aside>` : "";
     setMain("cases", heading(esc(displayCase(found))) + `<div class="of-extras">
-      <div class="actions"><button type="button" class="quiet" id="back-case-top">‹ ${fromDownload ? "Descargas" : "Supuestos"}</button></div>
+      <div class="actions"><button type="button" class="quiet" id="back-case-top" data-atras>‹ ${fromDownload ? "Descargas" : "Supuestos"}</button></div>
       <p class="case-meta">${found.questions.length} preguntas · ~${minutosMeta} min${itinerario ? ` · ${esc(itinerario)}` : ""}</p>
       <div class="case-workspace">
         <section class="panel"><h2>Enunciado</h2><div class="reading">${readingText(found.context)}</div>
@@ -3350,6 +3378,20 @@ async function loadEdition({ current, saved, selected }, collection) {
   return { material, previous, notice, pack: pack.file === saved?.file ? saved : undefined };
 }
 
+// Guardar un tema desde su índice, sin pasar por Descargas. Android trae su biblioteca.
+function topicOffline(topic) {
+  const id = `tema-${topic.id}`;
+  const pack = directory.downloads?.find(item => item.id === id);
+  if (android || !pack || !("serviceWorker" in navigator)) return null;
+  const saved = savedDownloads.get(id);
+  return { saved: Boolean(saved) && !saved.missingReader, size: megabytes(downloadSize(pack)) };
+}
+
+async function saveTopic(topic, onProgress) {
+  navigator.storage?.persist?.().catch(() => {});
+  updateDownloads(await downloadCommand("packs-save", { id: `tema-${topic.id}`, withPdfs: true }, onProgress));
+}
+
 let guided = null, guidedPromise = null;
 function loadGuided() {
   if (guided) return Promise.resolve(guided);
@@ -3362,6 +3404,7 @@ function loadGuided() {
   },
   packAvailable: topic => Boolean(savedDownloads.has(`tema-${topic.id}`) ||
     (studyOnline() || nativeLibrary.complete) && topicEdition(topic).current),
+  offline: () => !studyOnline() && !nativeLibrary.complete, topicOffline, saveTopic,
   esc, inline: readingInline, reading: readingText, questionPrompt, questionOptions, answerVerdict, proposalNote, usableForStudy, whyNot, questionCode,
   questionSource, figureMarkup, openPdf, pdfAvailable, notify, refreshCards, summaryOf,
   getProgram, setProgram, practiceTopic: topic => startTopicPractice(topic, false, 10), goView: go,
@@ -3939,6 +3982,7 @@ function renderSession(focus = true, afterAnswer = false) {
       </aside>
     </div>
     <div class="session-actions${!exam && reveal ? " session-actions-compact" : ""}">
+      ${exam ? "" : '<button type="button" id="session-back" data-atras hidden></button>'}
       <span class="muted session-hints">${hideChoices ? "<kbd>Espacio</kbd> opciones" : !exam && reveal ? "<kbd>Intro</kbd> avanzar · <kbd>←</kbd> <kbd>→</kbd> preguntas · <kbd>H</kbd> hoja" :
         `<kbd>1</kbd>-<kbd>${q.o.length}</kbd> opciones · <kbd>M</kbd> ${exam ? "revisar luego" : "duda"}`}</span>
       ${exam ? `${examMore}${s.index ? button("Anterior", "previous") : ""}${examPrimary}` : reveal ? `
@@ -3976,6 +4020,8 @@ function renderSession(focus = true, afterAnswer = false) {
     if (get("flag-question")) get("flag-question").onclick = toggleFlag;
   } else {
     if (get("exit-session")) get("exit-session").onclick = exitSession;
+    // Atrás sale y guarda, como «Salir»; no recorre las preguntas.
+    if (get("session-back")) get("session-back").onclick = exitSession;
     if (get("repasar-question")) get("repasar-question").onclick = () => {
       const aid = get("study-aid");
       const menu = get("question-more");
@@ -4255,6 +4301,8 @@ async function choose(choice, keyboardControl) {
   const exam = s.mode === "exam";
   if (exam && Date.now() >= s.deadline) return finishSession();
   if (!exam && Number.isInteger(s.answers[s.index])) return;
+  // Antes de contar el intento: esta pestaña puede ir por detrás de otra.
+  if (!exam && newerPractice(s)) return offerNewerPractice(s);
   busy = true;
   try {
     const answers = { ...s.answers };
@@ -4289,6 +4337,20 @@ async function choose(choice, keyboardControl) {
     }
   } catch (error) { notify(error.message); }
   finally { busy = false; }
+}
+
+async function offerNewerPractice(s) {
+  busy = true;
+  let load;
+  try {
+    load = await askConfirm({ title: "Hay un avance más reciente",
+      message: "Esta tanda siguió en otra pestaña. La respuesta que acabas de marcar no se ha contado.",
+      confirmLabel: "Cargar el avance más reciente", cancelLabel: "Ahora no" });
+  } finally { busy = false; }
+  const latest = newerPractice(s);
+  if (!load || session !== s || !latest) return;
+  clearQuestionPdf(s);
+  await continuePractice(latest);
 }
 
 // «Revisar luego» solo vive en el simulacro en curso: no cambia respuestas,
@@ -4554,6 +4616,7 @@ function resultQuestion(index) {
       <aside class="insight" aria-label="Explicación">${answerBody(q, choice, false, result.context)}</aside>
     </div>
     <div class="session-actions session-actions-compact">
+      <button type="button" data-atras data-result-summary hidden></button>
       ${index ? button("‹ Anterior", "previous-result") : ""}
       <details class="session-more" id="result-more"><summary aria-label="Más acciones"><span aria-hidden="true">⋯</span><span class="sr-only">Más acciones</span></summary>
       <div class="session-more-list">

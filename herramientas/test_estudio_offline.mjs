@@ -225,7 +225,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v71");
+  const shell = sw.store("opofuente-estudio-shell-v72");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -848,7 +848,7 @@ test("Continuar: una pregunta que solo falta en las descargas no borra la tanda"
   const resume = async (partial, ids = ["a", "x"]) => {
     const cleared = [], notices = [], resumed = [];
     const continuePractice = run(block, {
-      prepareSession: async () => {}, startDownloadTest() {}, savedDownloads: new Map(),
+      prepareSession: async () => {}, startDownloadTest() {}, savedDownloads: new Map(), newerPractice: () => null,
       resumeSaved: (saved, rows, retired) => resumed.push([rows.map(q => q.id), retired]),
       fullBank: () => true, questions: async () => Object.assign([{ id: "a", c: 1 }, { id: "u", c: 0, keyState: "sin_verificar" }], partial && { partial }),
       clearSavedPractice: state => cleared.push(state), home() {}, notify: message => notices.push(message),
@@ -879,7 +879,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v71");
+    const shell = sw.store("opofuente-estudio-shell-v72");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1327,7 +1327,7 @@ async function practicePage(initial = {}, answer = false) {
   const api = run(block, {
     localStorage, answerPrints, practiceKey: "practica", packPracticeKey: "packs", casePracticeKey: id => `caso:${id}`,
     askConfirm: async options => { asked.push(options); return answer; },
-  }, "return { packPractice, savedCase, savePractice, clearSavedPractice, migrateCasePractices, resumeClock, timeLeft };");
+  }, "return { packPractice, savedCase, savedPractice, savePractice, newerPractice, clearSavedPractice, migrateCasePractices, resumeClock, timeLeft };");
   return { ...api, data, asked, localStorage };
 }
 const casePack = { id: "caso-x", kind: "caso", file: "pack.json" };
@@ -1377,15 +1377,16 @@ test("Salir y menú: fallo de almacenamiento, reintento, recarga y salida consci
 
 test("supuesto: empezar en línea, descargar, avanzar y borrar la descarga conserva el avance", async () => {
   const page = await practicePage();
-  page.savePractice(caseSession({ index: 2 }));
+  const session = caseSession({ index: 2 });
+  page.savePractice(session);
   assert.equal(page.packPractice(casePack).index, 2, "al descargar sigue donde estaba");
   assert.equal(page.packPractice(casePack).packId, "caso-x");
-  page.savePractice(caseSession(download));
+  page.savePractice(Object.assign(session, { index: 6 }, download));
   assert.deepEqual([...page.data.keys()], ["caso:x"], "una sola copia");
   // Sin la descarga, Supuestos lee la misma clave.
   assert.equal(page.savedCase("x").index, 6);
   assert.equal(page.savedCase("x").packId, undefined);
-  page.clearSavedPractice(caseSession(download));
+  page.clearSavedPractice(session);
   assert.equal(page.savedCase("x"), null);
   assert.equal(page.packPractice(casePack), null, "al terminar no queda «Continuar»");
 });
@@ -1623,7 +1624,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v71");
+  const shell = sw.store("opofuente-estudio-shell-v72");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1743,7 +1744,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v71");
+  const shell = sw.store("opofuente-estudio-shell-v72");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1912,6 +1913,7 @@ test("Inicio: una descarga antigua no recorta la sesión del supuesto al perder 
       const calls = [], notices = [], directory = {};
       const api = run(code, {
         directory, savedDownloads: new Map([[pack.id, pack]]), nativeLibrary: {}, studyOnline: () => mode !== "avión",
+        newerPractice: page.newerPractice,
         prepareSession: async () => { directory.downloads = [current]; },
         realignCase, reconcileAnswers, resumeClock: page.resumeClock, caseMinutes: () => 10, displayCase: () => "Caso",
         usableForStudy: () => true, startClock() {}, notify: msg => notices.push(msg),
@@ -2161,7 +2163,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v71");
+  const shell = sw.store("opofuente-estudio-shell-v72");
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
@@ -2209,7 +2211,7 @@ test("Continuar espera al PDF, al glosario y a la procedencia aunque falle otro 
   let release, shown;
   const gate = new Promise(resolve => { release = resolve; });
   const api = run(block, {
-    directory, q, glossaryLookup: terms => terms, fullBank: () => true, questions: async () => [q], usableForStudy: () => true,
+    directory, q, newerPractice: () => null, glossaryLookup: terms => terms, fullBank: () => true, questions: async () => [q], usableForStudy: () => true,
     json: async file => {
       if (file === "d") throw Error("sin red");
       await gate;
@@ -2921,7 +2923,7 @@ test("Repaso: elegir anota la respuesta pendiente y valorar la borra", async () 
   const session = { mode: "review", index: 0, answers: {}, ratings: {}, questions: [{ id: "a", c: 1 }] };
   const { choose, rate } = run(block, {
     session, cards: new Map(), gradable: () => true, get: () => null, notify: assert.fail, finishSession: assert.fail,
-    renderSession() {}, main: { querySelector: () => null }, document: {}, innerHeight: 800,
+    newerPractice: () => null, renderSession() {}, main: { querySelector: () => null }, document: {}, innerHeight: 800,
     progress: { Rating: {}, holdReviewAnswer: (q, correct) => log.push(["anota", q.id, correct]),
       dropReviewAnswer: id => log.push(["borra", id]), answer: async () => { log.push(["guarda"]); return {}; } },
   }, "let busy = false;\nreturn { choose, rate };");
@@ -2939,7 +2941,7 @@ test("Repaso: los apuntes vistos antes de responder llegan al pendiente y a la v
     const session = { mode: "review", index: 0, answers: {}, ratings: {}, consulted, questions: [{ id: "a", c: 1 }] };
     const { choose, rate } = run(block, {
       session, cards: new Map(), gradable: () => true, get: id => id === "question-pdf" ? pdf : null,
-      notify: assert.fail, finishSession: assert.fail, main: { querySelector: () => null }, document: {}, innerHeight: 800,
+      newerPractice: () => null, notify: assert.fail, finishSession: assert.fail, main: { querySelector: () => null }, document: {}, innerHeight: 800,
       // La corrección puede abrir el PDF sola: eso ya no es consultar.
       renderSession: () => { pdf.hidden = false; },
       progress: { Rating: {}, holdReviewAnswer: (q, correct, assisted) => log.push(assisted), dropReviewAnswer() {},
@@ -3592,7 +3594,7 @@ test("Continuar un supuesto sin descargar: edición vigente; sin red avisa y con
     const notices = [], cleared = [];
     const api = run(code, {
       directory: { caseFile: "casos.json" }, savedDownloads: new Map(), nativeLibrary: {}, studyOnline: () => !offline,
-      prepareSession: async () => {}, realignCase, reconcileAnswers, usableForStudy: () => true, caseMinutes: () => 10,
+      prepareSession: async () => {}, realignCase, reconcileAnswers, usableForStudy: () => true, caseMinutes: () => 10, newerPractice: () => null,
       resumeClock: async () => ({ timed: false }), displayCase: () => "Caso", renderSession() {}, startClock() {},
       notify: message => notices.push(message), clearSavedPractice: state => cleared.push(state),
       json: async () => {
@@ -3633,5 +3635,60 @@ test("Continuar Tests y tema descargado: las respuestas siguen a su texto en otr
     else api.resumeSaved(saved, after, 0);
     assert.deepEqual(api.session().answers, { 0: 0 }, `descarga ${download}`);
     assert.deepEqual(notices, ["1 pregunta ha cambiado y queda sin responder."]);
+  }
+});
+
+// Dos pestañas sobre la misma sesión: cada una tiene su propio objeto.
+for (const [kind, extra, stored] of [
+  ["tanda", { mode: "study", caseId: undefined }, page => page.savedPractice()],
+  ["descarga", { mode: "study", caseId: undefined, packId: "tema-t", packFile: "t.json" },
+    page => JSON.parse(page.data.get("packs"))["tema-t"]],
+  ["supuesto", {}, page => page.savedCase("x")],
+]) {
+  test(`dos pestañas: una ${kind} atrasada no reduce ni borra las respuestas guardadas`, async () => {
+    const page = await practicePage();
+    const first = caseSession({ ...extra, index: 2, answers: { 0: 1, 1: 1 } });
+    assert.equal(page.savePractice(first), "saved");
+    const other = { ...first, answers: { ...first.answers } };
+    Object.assign(other, { index: 6, answers: { 0: 1, 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 } });
+    assert.equal(page.savePractice(other), "saved");
+    assert.equal(page.newerPractice(first).revision, other.revision);
+    assert.equal(page.savePractice(first), "stale");
+    page.clearSavedPractice(first);
+    assert.equal(Object.keys(stored(page).answers).length, 6);
+    // Recorrer sin responder no deja atrasada a la otra pestaña.
+    const reader = { ...other, index: 0 };
+    assert.equal(page.savePractice(reader), "saved");
+    assert.equal(page.newerPractice(other), null);
+    // Al cargar el avance más reciente se puede seguir.
+    const loaded = { ...first, ...stored(page), questions: first.questions };
+    assert.equal(page.savePractice(loaded), "saved");
+  });
+}
+
+test("dos pestañas: las tandas guardadas sin revisión siguen funcionando", async () => {
+  const old = { id: "s", mode: "study", index: 0, answers: { 0: 1 }, questionIds: ["q0", "q1"] };
+  const page = await practicePage({ practica: JSON.stringify({ state: old }) });
+  const session = { ...old, title: "Antigua", questions: [{ id: "q0" }, { id: "q1" }] };
+  assert.equal(page.newerPractice(session), null);
+  assert.equal(page.savePractice({ ...session, answers: { 0: 1, 1: 0 } }), "saved");
+  assert.equal(page.savedPractice().revision, 1);
+});
+
+test("dos pestañas: el conflicto se avisa antes de contar el intento", async () => {
+  const block = await pageBlock("async function choose(", "// «Revisar luego» solo vive");
+  for (const load of [true, false]) {
+    const asked = [], loaded = [];
+    const session = { mode: "study", index: 0, answers: {}, ratings: {}, questions: [{ id: "a", c: 1 }] };
+    const latest = { id: "s", revision: 4 };
+    const { choose } = run(block, {
+      session, newerPractice: () => latest, askConfirm: async options => { asked.push(options); return load; },
+      clearQuestionPdf() {}, continuePractice: async saved => loaded.push(saved),
+      progress: { answer: assert.fail, holdReviewAnswer: assert.fail }, notify: assert.fail,
+    }, "let busy = false;\nreturn { choose };");
+    await choose(1);
+    assert.equal(asked[0].confirmLabel, "Cargar el avance más reciente");
+    assert.deepEqual(loaded, load ? [latest] : []);
+    assert.deepEqual(session.answers, {});
   }
 });

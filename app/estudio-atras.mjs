@@ -3,8 +3,8 @@
 // Devuelve true si la app ha hecho algo; false solo si ya está en Inicio sin
 // nada que cerrar (entonces la envoltura nativa manda la app a segundo plano,
 // o el navegador sale de la web).
-// Orden: diálogo/hoja abierta → Enfoque → buscador del tema → control/pausa → «‹ …» de la vista →
-// pestaña de Inicio.
+// Orden: diálogo/hoja/menú abierto → Enfoque → buscador del tema → control/pausa →
+// destino [data-atras] de la vista (salir de la sesión, volver al resultado) → pestaña de Inicio.
 const visible = el => {
   if (!el || el.closest("[hidden],[inert]")) return false;
   const r = el.getBoundingClientRect();
@@ -22,12 +22,15 @@ function pendiente() {
   if (mas && !mas.hidden) return () => document.getElementById("mas-toggle")?.click();
   const glosario = primero(".gt-gloss > button");
   if (glosario) return () => glosario.click();
+  const menu = primero("details.session-more[open]");
+  if (menu) return () => { menu.open = false; };
   const volver = primero('[data-guided="unfocus"]')
     || primero("[data-cerrar-buscar]")
     || primero('[data-guided="pause"]')
     || primero('[data-guided="overview"]')
     || primero('[data-guided="catalog"]')
-    || [...document.querySelectorAll("main button, main a")].find(el => /^\s*‹/.test(el.textContent || "") && visible(el));
+    // El destino de la vista puede ser un botón oculto: se pulsa igual.
+    || [...document.querySelectorAll("main [data-atras]")].find(el => !el.closest("[inert]"));
   if (volver) return () => volver.click();
   const inicio = document.querySelector('.navitem[data-view="home"]');
   if (inicio && inicio.getAttribute("aria-current") !== "page") return () => inicio.click();
