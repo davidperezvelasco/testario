@@ -5351,6 +5351,12 @@ async function init() {
   // U8 (deepseek 4): la copia del service worker responde al instante y se
   // revalida en segundo plano; sin no-cache en cada arranque.
   directory = await json("indice.json");
+  try {
+    const alias = { tai: "tai-2026", gsi: "gsi-2026", cyl: "cyl-soporte-2026",
+      "tai-2026": "tai-2026", "gsi-2026": "gsi-2026", "cyl-soporte-2026": "cyl-soporte-2026" };
+    const elegido = alias[new URLSearchParams(location.search).get("programa")?.toLowerCase()];
+    if (elegido) setProgram(elegido);
+  } catch { /* Sin URL válida se conserva el programa guardado. */ }
   // Sin PDFs en esta edición, «Temario en PDF» de Más no promete nada: se oculta.
   document.querySelectorAll('[data-view="library"]').forEach(tile => { tile.hidden = !directory.pdfBase; });
   checkStudyConnection();

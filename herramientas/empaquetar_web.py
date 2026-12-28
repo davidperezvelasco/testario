@@ -51,7 +51,9 @@ def aplicar_url_web(destino, base):
     if not base:
         print("Aviso: urlWeb vacío en config-publica.json; canonical, og:image y sitemap quedan relativos.")
         return
-    for nombre, pagina in (("index.html", ""), ("estudio.html", "estudio.html"), ("legal.html", "legal.html")):
+    paginas = [("index.html", ""), ("estudio.html", "estudio.html"), ("legal.html", "legal.html")]
+    paginas += [(f"{slug}/index.html", f"{slug}/") for slug in ("tai", "gsi", "cyl")]
+    for nombre, pagina in paginas:
         ruta = destino / nombre
         if not ruta.is_file():
             continue
@@ -69,6 +71,9 @@ def aplicar_url_web(destino, base):
         contenido = ('<?xml version="1.0" encoding="UTF-8"?>\n'
                      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
                      f'  <url><loc>{base}</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>\n'
+                     f'  <url><loc>{base}tai/</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>\n'
+                     f'  <url><loc>{base}gsi/</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>\n'
+                     f'  <url><loc>{base}cyl/</loc><lastmod>{hoy}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>\n'
                      f'  <url><loc>{base}estudio.html</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>\n'
                      f'  <url><loc>{base}legal.html</loc><lastmod>{hoy}</lastmod><changefreq>yearly</changefreq><priority>0.2</priority></url>\n'
                      '</urlset>\n')
@@ -413,9 +418,15 @@ def main():
             limpio = quitar_comentarios_agente(nombre, objetivo.read_text(encoding="utf-8"))
             objetivo.write_text(limpio, encoding="utf-8")
             minificar_con_esbuild(objetivo, nombre)
-    # La raíz pública es app/index.html (landing estática indexable); se copia
+    # La raíz pública es app/index.html (landing estática indexable) y las
+    # páginas por oposición viven en app/{tai,gsi,cyl}/index.html; se copian
     # antes de aplicar urlWeb para que canonical/OG reciban la URL absoluta.
     shutil.copyfile(app / "index.html", destino / "index.html")
+    for slug in ("tai", "gsi", "cyl"):
+        origen = app / slug / "index.html"
+        if origen.is_file():
+            (destino / slug).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(origen, destino / slug / "index.html")
     config = json.loads((app / "config-publica.json").read_text(encoding="utf-8"))
     aplicar_url_web(destino, base_web(config.get("urlWeb", "")))
     # La cobertura interna ya no se escribe aquí (publicar_estudio la deja en

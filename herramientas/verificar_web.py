@@ -182,23 +182,28 @@ def main(argv=None):
             if es_local(ref) and not ref.startswith("estudio-datos/.descarga-") and ref not in hay:
                 problemas.append(f"SHELL del SW ausente: {ref}")
 
-    for page in ("index.html", "estudio.html", "legal.html", "404.html"):
+    for page in ("index.html", "estudio.html", "legal.html", "404.html", "tai/index.html", "gsi/index.html", "cyl/index.html"):
         p = web / page
         if not p.is_file():
             continue
+        base_dir = p.parent
         for ref in set(HREF.findall(p.read_text(encoding="utf-8"))):
+            ref = ref.split("#", 1)[0].split("?", 1)[0]
             if not es_local(ref):
                 continue
             if ref.startswith("/"):
                 problemas.append(f"{page}: enlace absoluto {ref} (rompe bajo subruta)")
             elif ref in (".", "./", ".//"):
-                if not (web / "index.html").is_file():
+                if not (base_dir / "index.html").is_file():
                     problemas.append(f"{page}: falta index.html para {ref}")
             elif ref.endswith("/"):
-                if not (web / ref / "index.html").is_file():
+                target = (base_dir / ref / "index.html").resolve()
+                if not target.is_relative_to(web.resolve()) or not target.is_file():
                     problemas.append(f"{page}: enlace roto {ref}")
-            elif ref not in hay and not (web / ref).is_file():
-                problemas.append(f"{page}: enlace roto {ref}")
+            else:
+                target = (base_dir / ref).resolve()
+                if not target.is_relative_to(web.resolve()) or not target.is_file():
+                    problemas.append(f"{page}: enlace roto {ref}")
 
     man = web / "estudio.webmanifest"
     if man.is_file():
