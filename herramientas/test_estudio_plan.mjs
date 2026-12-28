@@ -456,7 +456,7 @@ test("Inicio: el plan no puede romper home() ni Mi progreso", async () => {
   assert.match(home, /try \{ if \(planCtx\) wirePlan\(planCtx\); \} catch/);
   assert.match(home, /\$\{planHtml\}/);
   assert.match(home, /id="home-program"/, "el selector de oposición sigue en Inicio");
-  assert.match(source, /const elegido = alias\[new URLSearchParams\(location\.search\)\.get\("programa"\)/, "?programa= se sigue respetando");
+  assert.match(source, /const elegido = programaDeBusqueda\(location\.search\);\s*if \(elegido\) setProgram\(elegido\);/, "?programa= se sigue respetando");
   assert.match(source, /data-go="home">Ajustar plan/);
 });
 
@@ -464,7 +464,7 @@ test("armazón: el módulo del plan se empaqueta y se precachea, con caché nuev
   const [sw, packer, offline] = await Promise.all([read("app/estudio-sw.mjs"), read("herramientas/empaquetar_estudio.py"), read("herramientas/test_estudio_offline.mjs")]);
   assert.match(sw, /"estudio-plan\.mjs"/);
   assert.match(packer, /"estudio-plan\.mjs"/);
-  assert.match(sw, /opofuente-estudio-shell-v75/);
+  assert.match(sw, /opofuente-estudio-shell-v76/);
   assert.doesNotMatch(offline, /shell-v74/);
   const css = await read("app/estudio-shell.css");
   for (const selector of [".home-plan", ".plan-list", "#plan-form", "#plan-status.is-error"]) assert.ok(css.includes(selector), selector);

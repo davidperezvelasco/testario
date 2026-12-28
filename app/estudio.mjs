@@ -4,6 +4,7 @@ import { enableDownloads, watchUpdate, applyUpdate, downloadCommand, downloadSiz
 import { answeredAt, answerPrints, reconcileAnswers, closingSoon, cylGroup, CYL_QUOTA, examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, quotaSample, realign, realignCase, studyStreak, withGsiEvent, GSI_QUOTA, TAI_QUOTA } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
+import { RUTAS, coincideRuta, hashDeTema, hashDeVista, parsearRuta, programaDeBusqueda, urlDeRuta } from "./estudio-rutas.mjs";
 import { DAILY_GOALS, answeredToday, loadSettings as loadPlanSettings, resilientStorage, resumenPlan, saveSettings as savePlanSettings, summarizeCards, validateSettings, weakBlocks } from "./estudio-plan.mjs";
 
 const main = document.querySelector("main");
@@ -506,6 +507,7 @@ function setMain(view, html, focus = true) {
     else masToggle.removeAttribute("aria-current");
   }
   main.innerHTML = html;
+  sincronizarRuta(view);
   if (focus) main.focus();
 }
 
@@ -3549,9 +3551,20 @@ function loadGuided() {
   return guidedPromise;
 }
 const abrirGuiado = (...args) => ensureLazy(["pdfTopics"]).catch(() => {}).then(() => loadGuided())
-  .then(g => g.open(...args), () => moduleFailed("guided")).catch(error => notify(error.message));
+  .then(g => { rutaDeTema(args[0]); return g.open(...args); }, () => moduleFailed("guided")).catch(error => notify(error.message));
 
-const pages = { home, guided: () => guided.catalog(), study: studySetup, exam: examSetup, agenda, review: reviewSetup,
+// «Temas» abre el catálogo; si llega por «#tema/<id>» (temaAlLlegar), abre ese tema.
+let temaAlLlegar = "";
+function paginaTemas() {
+  const id = temaAlLlegar;
+  temaAlLlegar = "";
+  if (id && directory.pdfTopics?.some(t => t.id === id)) return abrirGuiado(id);
+  if (id) notify("No encontramos ese tema. Te mostramos todos los temas.");
+  sincronizarRuta("guided", RUTAS.guided, true);
+  return guided.catalog();
+}
+
+const pages = { home, guided: paginaTemas, study: studySetup, exam: examSetup, agenda, review: reviewSetup,
   cases: caseSetup, library, priorities: priorityView, progress: progressView, downloads: downloadsView };
 
 // Salir de un repaso no pierde la última respuesta aún sin valorar.
@@ -3607,6 +3620,132 @@ async function go(view) {
   const guidedProgram = activeView === "guided" ? document.querySelector("#guided-program")?.value : "";
   studyScopePreselect = view === "study" && (activeView === "home" || activeView === "guided") ? studyScopeForProgram(guidedProgram || libraryChoice.program) : "";
   pages[view]();
+}
+
+/* URLs compartibles (#tests, #progreso, #tema/<id>…; ?programa= se conserva).
+   El hash sigue a la vista que pinta setMain: pushState al navegar, nada si la URL
+   ya la representa (así popstate/hashchange no crean bucles). «go» es el único
+   camino de entrada desde el hash, igual que desde el menú. La guarda de Atrás
+   (estudio-atras.mjs) sigue mandando: ver escribirRuta y alCambiarRuta. */
+let rutasListas = false, rutaClave = "inicio", guardaArriba = false, rutaLongitud = 0;
+const esGuardaAtras = () => history.state?.testarioAtras === true;
+
+// reemplazar: sustituye la entrada actual. suave: Inicio sustituye a la vista de la que sube en
+// vez de apilarse encima (así Atrás desde Inicio no vuelve a ella en bucle).
+// Con la guarda de Atrás encima solo se reescribe su URL: la entrada de debajo se corrige
+// cuando la guarda se retira (alCambiarRuta), sin apilar entradas de más.
+function escribirRuta(hash, reemplazar, suave = false) {
+  try {
+    const url = urlDeRuta(location, hash);
+    // La envoltura Android no usa el historial del WebView: solo se reescribe.
+    if (android || reemplazar || esGuardaAtras()) history.replaceState(history.state, "", url);
+    else if (suave) history.replaceState({ opofuenteRuta: true }, "", url);
+    else history.pushState({ opofuenteRuta: true }, "", url);
+    rutaClave = parsearRuta(hash).clave;
+  } catch { /* Sin historial la app funciona igual, sin URL propia. */ }
+}
+
+// exacto: la URL debe ser justo ese hash (tema abierto o catálogo); si no, vale cualquier
+// URL de la misma vista.
+function sincronizarRuta(view, hash = hashDeVista(view), exacto = false) {
+  if (!rutasListas || hash === undefined) return;
+  const actual = parsearRuta(location.hash);
+  if (!actual.desconocida && (exacto ? actual.clave === parsearRuta(hash).clave : actual.view === view)) {
+    rutaClave = actual.clave;
+    return;
+  }
+  escribirRuta(hash, false, view === "home");
+}
+
+function rutaDeTema(id) {
+  if (directory?.pdfTopics?.some(t => t.id === id)) sincronizarRuta("guided", hashDeTema(id), true);
+}
+
+const vistaDisponible = view => view !== "library" || Boolean(directory.pdfBase);
+const anclaInterna = id => { try { return Boolean(id && document.getElementById(id)); } catch { return false; } };
+
+function avisoRuta(ruta) {
+  notify(ruta.desconocida
+    ? `No encontramos «${String(ruta.texto).slice(0, 40)}». Te llevamos a Inicio.`
+    : "Esa sección no está disponible en esta edición. Te llevamos a Inicio.");
+}
+
+// A partir de aquí la URL sigue a las vistas. Un simulacro en marcha manda sobre cualquier hash.
+function iniciarRutas(sesion) {
+  rutaClave = parsearRuta(location.hash).clave;
+  rutasListas = true;
+  try {
+    // Se anota cuándo estudio-atras.mjs coloca su guarda y cuántas entradas hay, para distinguir
+    // un popstate que la deja atrás (Atrás) de una entrada nueva del navegador (hash tecleado).
+    guardaArriba = esGuardaAtras();
+    rutaLongitud = history.length;
+    const apilar = history.pushState;
+    history.pushState = function (estado, ...resto) {
+      const resultado = apilar.call(this, estado, ...resto);
+      guardaArriba = estado?.testarioAtras === true;
+      rutaLongitud = history.length;
+      return resultado;
+    };
+  } catch { /* Sin historial no hay guarda que seguir. */ }
+  if (sesion?.mode === "exam" && !sesion.paused && !coincideRuta(location.hash, "exam")) escribirRuta(RUTAS.exam, true);
+}
+
+// Arranque: hash válido → su vista; sin hash → Inicio con la URL limpia; desconocido → Inicio con aviso.
+function abrirRutaInicial() {
+  const ruta = parsearRuta(location.hash);
+  let destino = ruta;
+  if (ruta.desconocida && anclaInterna(ruta.texto)) { escribirRuta("", true); destino = parsearRuta(""); }
+  else if (ruta.desconocida || !vistaDisponible(ruta.view)) {
+    avisoRuta(ruta);
+    escribirRuta("", true);
+    destino = parsearRuta("");
+  }
+  rutaClave = destino.clave;
+  return destino.view === "home" ? home().catch(loadFailed) : irARuta(destino.view, destino.tema).catch(loadFailed);
+}
+
+// Mismo camino que el menú: go() guarda la sesión y comprueba que no se pierda nada.
+function irARuta(view, tema) {
+  temaAlLlegar = tema ?? "";
+  return go(view).finally(() => { temaAlLlegar = ""; });
+}
+
+function navegarARuta(ruta) {
+  if (session?.mode === "exam") {
+    // El reloj del simulacro no se detiene: Atrás o un hash cambiado a mano no te sacan sin avisar.
+    notify("Simulacro en curso: pulsa Salir si quieres dejarlo en pausa.");
+    escribirRuta(rutaClave, true);
+    return;
+  }
+  let destino = ruta;
+  if (ruta.desconocida || !vistaDisponible(ruta.view)) {
+    avisoRuta(ruta);
+    escribirRuta(RUTAS.home, true);
+    destino = parsearRuta(RUTAS.home);
+  }
+  rutaClave = destino.clave;
+  irARuta(destino.view, destino.tema);
+}
+
+function alCambiarRuta(event) {
+  if (!rutasListas) return;
+  if (event?.type === "popstate") {
+    const dejaGuarda = guardaArriba, nueva = history.length > rutaLongitud;
+    guardaArriba = esGuardaAtras();
+    rutaLongitud = history.length;
+    // Atrás de la app (o su retirada) deja la guarda y cae en la entrada de la misma vista: no se
+    // navega, solo se corrige su URL si la vista cambió mientras la guarda estaba encima.
+    if (dejaGuarda && !guardaArriba && !nueva) {
+      if (parsearRuta(location.hash).clave !== rutaClave && !android) {
+        try { history.replaceState(history.state, "", urlDeRuta(location, rutaClave)); } catch { /* Sin historial. */ }
+      }
+      return;
+    }
+    if (guardaArriba) return;
+  }
+  const ruta = parsearRuta(location.hash);
+  if (ruta.desconocida ? anclaInterna(ruta.texto) : ruta.clave === rutaClave) return;
+  navegarARuta(ruta);
 }
 
 function exitSession() {
@@ -5463,9 +5602,7 @@ async function init() {
   // revalida en segundo plano; sin no-cache en cada arranque.
   directory = await json("indice.json");
   try {
-    const alias = { tai: "tai-2026", gsi: "gsi-2026", cyl: "cyl-soporte-2026",
-      "tai-2026": "tai-2026", "gsi-2026": "gsi-2026", "cyl-soporte-2026": "cyl-soporte-2026" };
-    const elegido = alias[new URLSearchParams(location.search).get("programa")?.toLowerCase()];
+    const elegido = programaDeBusqueda(location.search);
     if (elegido) setProgram(elegido);
   } catch { /* Sin URL válida se conserva el programa guardado. */ }
   // Sin PDFs en esta edición, «Temario en PDF» de Más no promete nada: se oculta.
@@ -5490,7 +5627,7 @@ async function init() {
     const after = [...savedDownloads.values()].map(pack => `${pack.id}:${pack.savedAt ?? ""}`).sort().join("|");
     // Con controlador, Inicio ya espera este inventario. La primera instalación
     // puede terminar mientras otra vista está cargando y aún se ve Inicio.
-    if (!controlled && homeVersion === launchVersion && before !== after && (!activeView || activeView === "home")) home();
+    if (!controlled && homeVersion === launchVersion && before !== after && (activeView ? activeView === "home" : rutaClave === "inicio")) home();
   }).catch(() => {}) : null;
   initialDownloads = controlled ? inventory : Promise.resolve();
   await progress.migrateLegacy();
@@ -5533,6 +5670,13 @@ async function init() {
       openPdf({ ...doc, title: target.dataset.collectionTitle, label: `${doc.title} · ${collection.author}` }, page);
     }
   });
+  // Dentro de Temas, abrir un tema o volver al catálogo también cambia la URL (#tema/<id> ↔ #temas).
+  main.addEventListener("click", event => {
+    const boton = event.target.closest?.('[data-guided="open"], [data-guided="next-topic"], [data-guided="catalog"]');
+    if (!boton || boton.disabled || activeView !== "guided") return;
+    if (boton.dataset.guided === "catalog") sincronizarRuta("guided", RUTAS.guided, true);
+    else rutaDeTema(boton.dataset.value);
+  }, true);
   document.addEventListener("click", event => {
     const target = event.target.closest("[data-view], [data-go], .brand");
     if (!target) return;
@@ -5616,20 +5760,23 @@ async function init() {
     }
   });
   session = await progress.activeExam();
+  iniciarRutas(session);
   if (session?.paused) {
     pausedExam = session;
     session = null;
-    home().catch(loadFailed);
+    abrirRutaInicial();
   } else if (session?.mode === "exam") {
     renderSession();
     startClock();
     // En paralelo: el examen no espera a los catálogos de la corrección.
     prepareSession();
-  } else home().catch(loadFailed);
+  } else abrirRutaInicial();
   const primaryNav = get("primary-nav");
   if (primaryNav) primaryNav.inert = false;
   document.querySelectorAll('[data-view="progress"]').forEach(btn => { btn.disabled = false; });
   seguirHistorial();
+  window.addEventListener("popstate", alCambiarRuta);
+  window.addEventListener("hashchange", alCambiarRuta);
   watchUpdate(() => { updateReady = true; offerUpdate(); }).catch(() => {});
   // Ya en memoria: si otra pestaña activa una versión nueva, esta no mezcla
   // módulos de dos versiones al abrir Temas o un PDF.

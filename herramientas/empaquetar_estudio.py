@@ -10,7 +10,7 @@ from programas import PATRON_PROGRAMAS_PDF
 from publicar_estudio import OUT, ROOT, load
 
 ASSETS = [
-    "estudio.html", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-recorrido.mjs", "estudio-plan.mjs",
+    "estudio.html", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-recorrido.mjs", "estudio-plan.mjs", "estudio-rutas.mjs",
     "estudio-pdf.mjs", "estudio-atras.mjs", "estudio-sw.mjs", "estudio-descargas.mjs", "estudio-tema.mjs", "estudio-tema-vista.mjs",
     "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-512.png",
     "estudio-icon-maskable-192.png", "estudio-icon-maskable-512.png", "legal.html", "config-publica.json",

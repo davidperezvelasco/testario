@@ -225,7 +225,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v75");
+  const shell = sw.store("opofuente-estudio-shell-v76");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -879,7 +879,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v75");
+    const shell = sw.store("opofuente-estudio-shell-v76");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1624,7 +1624,7 @@ test("sin red, la raíz e index.html abren la portada y estudio.html con paráme
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v75");
+  const shell = sw.store("opofuente-estudio-shell-v76");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1747,7 +1747,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v75");
+  const shell = sw.store("opofuente-estudio-shell-v76");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -2166,7 +2166,7 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v75");
+  const shell = sw.store("opofuente-estudio-shell-v76");
   await shell.put(BASE + "index.html", new Response("portada"));
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
@@ -2380,7 +2380,7 @@ async function reloadExam(t, { catalogs, expired = false }) {
   const api = run(block, {
     directory: { examsFile: "e" }, glossaryLookup: terms => terms, json: file => catalogs(file), gradable: () => true,
     progress: { activeExam: async () => ({ ...exam }), finishExam: async (s, summary) => { out.archived = summary; } },
-    renderSession: () => { out.painted++; }, document: { hidden: false }, get: () => null, setInterval: () => 1, clearInterval() {}, home: assert.fail, examSheet: () => ({}),
+    iniciarRutas() {}, renderSession: () => { out.painted++; }, document: { hidden: false }, get: () => null, setInterval: () => 1, clearInterval() {}, home: assert.fail, examSheet: () => ({}),
     refreshCards: async () => {}, clearSavedPractice() {}, savePractice() {},
     notify: message => out.notices.push(message), closeConfirms: () => { out.closed++; },
     window: { scrollTo() {} }, show: () => { out.shown = api.proof(question); }, out,
@@ -2536,12 +2536,15 @@ test("simulacro guardado: Inicio distingue el tiempo que queda del agotado", asy
 });
 
 test("arranque: si Inicio falla, se ofrece volver a intentar", async () => {
-  const block = await pageBlock("  session = await progress.activeExam();", "  const primaryNav");
+  const block = await pageBlock("  session = await progress.activeExam();", "  const primaryNav") +
+    "\n" + await pageBlock("function abrirRutaInicial(", "function navegarARuta");
   for (const saved of [undefined, { paused: true }]) {
     const failures = [];
-    const boot = run(`async function boot() {\n${block}}`, {
+    const boot = run(`async function boot() {\n${block.slice(0, block.indexOf("function abrirRutaInicial("))}}\n${block.slice(block.indexOf("function abrirRutaInicial("))}`, {
       progress: { activeExam: async () => saved }, home: async () => { throw Error("fallo al pintar"); },
-      loadFailed: error => failures.push(error.message), session: null, pausedExam: null,
+      iniciarRutas() {}, parsearRuta: () => ({ view: "home", vacia: true, clave: "inicio" }), location: { hash: "" },
+      vistaDisponible: () => true, anclaInterna: () => false, irARuta: assert.fail,
+      loadFailed: error => failures.push(error.message), session: null, pausedExam: null, rutaClave: "",
     }, "return boot;");
     await boot();
     await settleAll();

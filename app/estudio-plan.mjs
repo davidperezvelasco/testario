@@ -120,6 +120,49 @@ export function resilientStorage(getReal = defaultStorage) {
   };
 }
 
+/* ---------- Copia de seguridad ---------- */
+
+/** Lee los ajustes del plan desde localStorage para exportarlos; undefined si no hay o falla. */
+export function exportPlan(storage = defaultStorage()) {
+  try {
+    const raw = storage?.getItem(PLAN_KEY);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw);
+    if (!plain(parsed)) return undefined;
+    return normalizeStored(parsed);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Valida estrictamente el bloque `plan` de una copia de seguridad. */
+export function validatePlan(plan) {
+  if (plan === undefined) return undefined;
+  if (!plain(plan)) throw Error("El archivo contiene un plan de estudio inválido.");
+  if (Object.keys(plan).some(key => key !== "dailyGoal" && key !== "exams")) {
+    throw Error("El archivo contiene un plan de estudio inválido.");
+  }
+  if (!Number.isInteger(plan.dailyGoal) || !DAILY_GOALS.includes(plan.dailyGoal)) {
+    throw Error("El archivo contiene un plan de estudio inválido.");
+  }
+  if (!plain(plan.exams)) throw Error("El archivo contiene un plan de estudio inválido.");
+  const exams = {};
+  for (const [key, value] of Object.entries(plan.exams)) {
+    if (!/^(?:[a-z0-9-]{1,40}|\*)$/.test(key) || !validIsoDate(value)) {
+      throw Error("El archivo contiene un plan de estudio inválido.");
+    }
+    exams[key] = value;
+  }
+  return { dailyGoal: plan.dailyGoal, exams };
+}
+
+/** Restaura los ajustes del plan validados en localStorage. */
+export function restorePlan(plan, storage = defaultStorage()) {
+  if (plan === undefined) return;
+  if (!storage) throw Error("Almacenamiento bloqueado.");
+  storage.setItem(PLAN_KEY, JSON.stringify(plan));
+}
+
 const open = storage => (storage === undefined ? defaultStorage() : storage);
 
 /** Lee los ajustes del programa. `available` es false con el almacenamiento bloqueado. */

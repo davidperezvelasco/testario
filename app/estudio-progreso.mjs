@@ -1,5 +1,6 @@
 import { createEmptyCard, fsrs, Rating } from "./vendor/ts-fsrs.mjs";
 import { answerGuided, guidedSummary, validGuidedStudy } from "./estudio-tema.mjs";
+import { exportPlan, restorePlan, validatePlan } from "./estudio-plan.mjs";
 
 export { Rating };
 // Sin pasos de minutos: un acierto no vuelve a Repaso el mismo día.
@@ -709,7 +710,8 @@ export async function exportProgress(omitted = []) {
   const [cards, exams, cases, guided, drafts, days] = await Promise.all(
     [allCards(), allExams(), allCaseCompletions(), allGuidedStudies(), allCaseDrafts(), allStudyDays()]);
   const practices = localPractices(omitted);
-  return { format: "opofuente", version: 1, cards, exams, cases, guided, drafts, days, ...(practices && { practices }) };
+  const plan = exportPlan();
+  return { format: "opofuente", version: 1, cards, exams, cases, guided, drafts, days, ...(practices && { practices }), ...(plan && { plan }) };
 }
 
 function validDate(value) {
@@ -855,6 +857,7 @@ export function importProgress(data) {
     throw Error("El archivo contiene un día de estudio inválido en days.");
   }
   const practices = checkedPractices(data.practices);
+  const plan = validatePlan(data.plan);
   const stored = transaction(["cards", "exams", "settings"], "readwrite", tx => {
     const settings = tx.objectStore("settings");
     for (const day of days) putDay(tx, day);
@@ -896,13 +899,21 @@ export function importProgress(data) {
       };
     }
   });
-  if (data.practices === undefined) return stored;
+  if (data.practices === undefined && data.plan === undefined) return stored;
   // localStorage no entra en la transacción: si falla, se avisa y se puede reimportar.
   return stored.then(async () => {
-    try {
-      restorePractices(practices, await allCaseCompletions());
-      return {};
-    } catch { return { practicesFailed: true }; }
+    const result = {};
+    if (data.practices !== undefined) {
+      try {
+        restorePractices(practices, await allCaseCompletions());
+      } catch { result.practicesFailed = true; }
+    }
+    if (data.plan !== undefined) {
+      try {
+        restorePlan(plan);
+      } catch { result.planFailed = true; }
+    }
+    return result;
   });
 }
 

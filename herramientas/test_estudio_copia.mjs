@@ -997,6 +997,66 @@ test("continuar: si falla el primer pintado no queda sesión y el avance se cons
   assert.deepEqual([...storage.data], before);
 });
 
+test("copia: plan de estudio viaja ida y vuelta, respeta copias antiguas y fecha vacía", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  assert.equal("plan" in await progress.exportProgress(), false);
+
+  const plan = { dailyGoal: 25, exams: { aux: "2026-06-15", "*": "2026-09-01" } };
+  storage.setItem("opofuente-plan-v1", JSON.stringify(plan));
+  const exported = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  assert.deepEqual(exported.plan, plan);
+
+  storage.data.clear();
+  assert.deepEqual(await progress.importProgress(exported), {});
+  assert.deepEqual(read(storage, "opofuente-plan-v1"), plan);
+
+  // Copia antigua sin plan: no borra los ajustes locales.
+  await progress.importProgress(backup({ antiguo: "ok" }));
+  assert.deepEqual(read(storage, "opofuente-plan-v1"), plan);
+  assert.equal(await progress.caseDraft("antiguo"), "ok");
+
+  // Plan con fecha vacía (exams: {}) y objetivo válido.
+  const emptyDatePlan = { dailyGoal: 40, exams: {} };
+  assert.deepEqual(await progress.importProgress({ ...backup({}), plan: emptyDatePlan }), {});
+  assert.deepEqual(read(storage, "opofuente-plan-v1"), emptyDatePlan);
+});
+
+test("copia: un plan inválido se rechaza sin pisar progreso y localStorage bloqueado avisa", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  const localPlan = { dailyGoal: 15, exams: { tai: "2026-10-10" } };
+  storage.setItem("opofuente-plan-v1", JSON.stringify(localPlan));
+
+  const badPlans = [
+    null,
+    "texto",
+    [],
+    { dailyGoal: 20, exams: {} },
+    { dailyGoal: 15, exams: { tai: "2026-02-30" } },
+    { dailyGoal: 15, exams: { tai: "no-fecha" } },
+    { dailyGoal: 15, exams: { "con espacio": "2026-06-15" } },
+    { dailyGoal: 15, exams: "no-objeto" },
+    { dailyGoal: 15, exams: {}, extra: true },
+    { exams: {} },
+  ];
+  for (const plan of badPlans) {
+    assert.throws(() => progress.importProgress({ ...backup({ nuevo: "no entra" }), plan }),
+      /plan de estudio inválido/, JSON.stringify(plan));
+  }
+  assert.deepEqual(read(storage, "opofuente-plan-v1"), localPlan);
+  assert.equal(await progress.caseDraft("nuevo"), undefined);
+
+  // localStorage bloqueado/lleno: importa el resto y devuelve planFailed.
+  storage.full = true;
+  assert.deepEqual(await progress.importProgress({ ...backup({ entra: "sí" }), plan: { dailyGoal: 10, exams: {} } }),
+    { planFailed: true });
+  assert.equal(await progress.caseDraft("entra"), "sí");
+  assert.deepEqual(read(storage, "opofuente-plan-v1"), localPlan);
+});
+
 const many = length => Array.from({ length }, (_, i) => `pregunta-${i}`);
 
 test("copia: el banco entero viaja; por encima del límite se avisa y se rechaza", async context => {
@@ -1117,4 +1177,64 @@ test("copia: la lista de terminadas se limita a 50 y una dañada no cambia nada"
       /tanda a medias inválida/, JSON.stringify(bad));
   }
   assert.deepEqual([...storage.data], before);
+});
+
+test("copia: plan de estudio viaja ida y vuelta, respeta copias antiguas y fecha vacía", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  assert.equal("plan" in await progress.exportProgress(), false);
+
+  const plan = { dailyGoal: 25, exams: { aux: "2026-06-15", "*": "2026-09-01" } };
+  storage.setItem("opofuente-plan-v1", JSON.stringify(plan));
+  const exported = JSON.parse(JSON.stringify(await progress.exportProgress()));
+  assert.deepEqual(exported.plan, plan);
+
+  storage.data.clear();
+  assert.deepEqual(await progress.importProgress(exported), {});
+  assert.deepEqual(read(storage, "opofuente-plan-v1"), plan);
+
+  // Copia antigua sin plan: no borra los ajustes locales.
+  await progress.importProgress(backup({ antiguo: "ok" }));
+  assert.deepEqual(read(storage, "opofuente-plan-v1"), plan);
+  assert.equal(await progress.caseDraft("antiguo"), "ok");
+
+  // Plan con fecha vacía (exams: {}) y objetivo válido.
+  const emptyDatePlan = { dailyGoal: 40, exams: {} };
+  assert.deepEqual(await progress.importProgress({ ...backup({}), plan: emptyDatePlan }), {});
+  assert.deepEqual(read(storage, "opofuente-plan-v1"), emptyDatePlan);
+});
+
+test("copia: un plan inválido se rechaza sin pisar progreso y localStorage bloqueado avisa", async context => {
+  await progress.allCards();
+  reset();
+  const storage = fakeStorage(context);
+  const localPlan = { dailyGoal: 15, exams: { tai: "2026-10-10" } };
+  storage.setItem("opofuente-plan-v1", JSON.stringify(localPlan));
+
+  const badPlans = [
+    null,
+    "texto",
+    [],
+    { dailyGoal: 20, exams: {} },
+    { dailyGoal: 15, exams: { tai: "2026-02-30" } },
+    { dailyGoal: 15, exams: { tai: "no-fecha" } },
+    { dailyGoal: 15, exams: { "con espacio": "2026-06-15" } },
+    { dailyGoal: 15, exams: "no-objeto" },
+    { dailyGoal: 15, exams: {}, extra: true },
+    { exams: {} },
+  ];
+  for (const plan of badPlans) {
+    assert.throws(() => progress.importProgress({ ...backup({ nuevo: "no entra" }), plan }),
+      /plan de estudio inválido/, JSON.stringify(plan));
+  }
+  assert.deepEqual(read(storage, "opofuente-plan-v1"), localPlan);
+  assert.equal(await progress.caseDraft("nuevo"), undefined);
+
+  // localStorage bloqueado/lleno: importa el resto y devuelve planFailed.
+  storage.full = true;
+  assert.deepEqual(await progress.importProgress({ ...backup({ entra: "sí" }), plan: { dailyGoal: 10, exams: {} } }),
+    { planFailed: true });
+  assert.equal(await progress.caseDraft("entra"), "sí");
+  assert.deepEqual(read(storage, "opofuente-plan-v1"), localPlan);
 });
