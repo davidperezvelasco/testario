@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import json
 import math
+import os
 from pathlib import Path, PurePosixPath
 import re
 import sqlite3
@@ -486,6 +487,115 @@ def _query_topic_only(
     return out
 
 
+# --- Reranking léxico opcional (sin embeddings) -----------------------------
+RERANK_ENV = "OPOFUENTE_RAG_RERANK"
+RERANK_WEIGHTS = {
+    "prior": 0.5,      # posición BM25 original (1/(1+pos))
+    "title": 1.2,      # cobertura de términos en el título
+    "body": 1.0,       # cobertura de términos en el cuerpo
+    "phrase_title": 1.5,
+    "phrase_body": 1.0,
+    "bigram": 0.8,     # fracción de bigramas consecutivos de la consulta presentes
+    "proximity": 0.8,  # términos juntos en una ventana corta
+    "specific": 0.3,   # densidad: pasajes cortos y centrados
+    "diversity": 0.25, # penalización por fuente repetida (por selección previa)
+}
+
+
+def rerank_enabled(rerank: bool | None = None) -> bool:
+    """``rerank`` explícito manda; si es None se consulta la variable de entorno."""
+    if rerank is not None:
+        return bool(rerank)
+    return os.environ.get(RERANK_ENV, "").strip().casefold() in {"1", "true", "si", "sí", "on", "lexico"}
+
+
+def _stem(word: str) -> str:
+    return word[:6] if len(word) > 6 else word
+
+
+def _rerank_terms(query: str) -> list[str]:
+    out: list[str] = []
+    for tok in re.findall(r"[^\W_]+", normalized(query or ""), flags=re.UNICODE):
+        if tok in STOPWORDS or tok.isdigit() and len(tok) < 2:
+            continue
+        if len(tok) >= 3 or tok in SHORT_ACRONYMS or tok.isdigit():
+            out.append(tok)
+    return out
+
+
+def _lexical_features(terms: list[str], title: str, body: str) -> dict:
+    stems = [_stem(t) for t in terms]
+    uniq = list(dict.fromkeys(stems))
+    t_words = [_stem(w) for w in re.findall(r"[^\W_]+", normalized(title), flags=re.UNICODE)]
+    b_words = [_stem(w) for w in re.findall(r"[^\W_]+", normalized(body), flags=re.UNICODE)]
+    n = max(1, len(uniq))
+    t_set, b_set = set(t_words), set(b_words)
+    feats = {
+        "title": sum(1 for s in uniq if s in t_set) / n,
+        "body": sum(1 for s in uniq if s in b_set) / n,
+    }
+    t_join, b_join = " " + " ".join(t_words) + " ", " " + " ".join(b_words) + " "
+    phrase = " " + " ".join(stems) + " "
+    feats["phrase_title"] = 1.0 if len(stems) >= 2 and phrase in t_join else 0.0
+    feats["phrase_body"] = 1.0 if len(stems) >= 2 and phrase in b_join else 0.0
+    bigrams = [f" {a} {b} " for a, b in zip(stems, stems[1:])]
+    feats["bigram"] = (
+        sum(1 for g in bigrams if g in b_join or g in t_join) / len(bigrams) if bigrams else 0.0
+    )
+    # proximidad: ventana mínima de body que contiene todos los términos presentes
+    present = [s for s in uniq if s in b_set]
+    prox = 0.0
+    if len(present) >= 2:
+        need = set(present)
+        positions = [(i, w) for i, w in enumerate(b_words) if w in need]
+        best = None
+        counts: dict[str, int] = {}
+        left = 0
+        for right in range(len(positions)):
+            w = positions[right][1]
+            counts[w] = counts.get(w, 0) + 1
+            while len(counts) == len(need):
+                span = positions[right][0] - positions[left][0] + 1
+                best = span if best is None else min(best, span)
+                lw = positions[left][1]
+                counts[lw] -= 1
+                if counts[lw] == 0:
+                    del counts[lw]
+                left += 1
+        if best:
+            prox = len(need) / best * (len(need) / n)
+    feats["proximity"] = prox
+    matched = len(set(b_words) & set(uniq))
+    feats["specific"] = min(1.0, matched / math.sqrt(max(len(b_words), 1)) / 2.0)
+    return feats
+
+
+def rerank_hits(hits: list[dict], query: str, limit: int, weights: dict | None = None) -> list[dict]:
+    """Reordena candidatos por coincidencia léxica exacta, proximidad y diversidad de fuentes."""
+    w = {**RERANK_WEIGHTS, **(weights or {})}
+    terms = _rerank_terms(query)
+    if not terms or len(hits) < 2:
+        return hits[:limit]
+    scored = []
+    for pos, hit in enumerate(hits):
+        feats = _lexical_features(terms, hit.get("title") or "", hit.get("excerpt") or "")
+        base = w["prior"] / (1 + pos)
+        base += sum(w[k] * v for k, v in feats.items())
+        scored.append((base, pos, hit))
+    chosen: list[dict] = []
+    per_source: Counter = Counter()
+    remaining = scored[:]
+    while remaining and len(chosen) < limit:
+        best = max(
+            remaining,
+            key=lambda r: (r[0] - w["diversity"] * per_source[r[2].get("sha") or r[2].get("path")], -r[1]),
+        )
+        remaining.remove(best)
+        per_source[best[2].get("sha") or best[2].get("path")] += 1
+        chosen.append(best[2])
+    return chosen
+
+
 def retrieve_telegram_context(
     telegram_db: Path,
     exam: str,
@@ -565,6 +675,7 @@ def retrieve_context(
     include_telegram: bool = False,
     telegram_db: Path | None = None,
     telegram_limit: int = 5,
+    rerank: bool | None = None,
 ) -> dict:
     if isinstance(limit, bool):
         raise ValueError("limit debe ser un entero entre 1 y 50.")
@@ -602,6 +713,12 @@ def retrieve_context(
     topic_clause, topic_params = _topic_sql_clause(topic_info)
     hits: list[dict] = []
     seen: set[tuple] = set()
+    use_rerank = rerank_enabled(rerank) and bool(effective_query)
+    payload["rerank"] = use_rerank
+    # con rerank se reúne un conjunto mayor de candidatos y luego se recorta a `limit`
+    pool = min(50, max(limit * 3, limit + 15)) if use_rerank else limit
+    pool = max(pool, limit)
+    limit_real, limit = limit, pool
 
     def add_hits(candidates: list[dict]) -> None:
         for item in candidates:
@@ -659,6 +776,10 @@ def retrieve_context(
         payload["error"] = f"Error al consultar la base RAG: {exc}"
         return payload
 
+    limit = limit_real
+    if use_rerank:
+        hits = rerank_hits(hits, effective_query, limit)
+    hits = hits[:limit]
     for idx, item in enumerate(hits, start=1):
         item["ref"] = f"C{idx}"
         item["excerpt"] = re.sub(r"\s+", " ", (item.get("excerpt") or "").strip())
@@ -1121,6 +1242,7 @@ def build_prompt_package(
     include_telegram: bool = False,
     telegram_db: Path | None = None,
     telegram_limit: int = 5,
+    rerank: bool | None = None,
 ) -> dict:
     context = retrieve_context(
         db_path,
@@ -1131,6 +1253,7 @@ def build_prompt_package(
         include_telegram=include_telegram,
         telegram_db=telegram_db,
         telegram_limit=telegram_limit,
+        rerank=rerank,
     )
     profiles = _load_optional_profiles(exam, profile_path)
     rules = [
@@ -2138,6 +2261,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_ctx.add_argument("--telegram", "--con-telegram", dest="con_telegram", action="store_true", help="Anexa hallazgos de Telegram citados si la base existe.")
     p_ctx.add_argument("--telegram-db", type=Path, default=DEFAULT_TELEGRAM_DB, help="Ruta a la base SQLite de Telegram.")
     p_ctx.add_argument("--telegram-limit", type=int, default=5, help="Máximo de mensajes de Telegram a anexar (1-50).")
+    p_ctx.add_argument("--rerank", dest="rerank", action="store_true", default=None, help="Reordena con reranking léxico (frases, proximidad, diversidad). También: OPOFUENTE_RAG_RERANK=1.")
+    p_ctx.add_argument("--no-rerank", dest="rerank", action="store_false", help="Desactiva el reranking léxico aunque la variable de entorno lo active.")
     p_ctx.add_argument("--json", action="store_true", help="Salida en JSON.")
 
     p_prof = sub.add_parser("perfil", help="Calcula el perfil de estilo de preguntas reales del banco.")
@@ -2208,6 +2333,7 @@ def main(argv: list[str] | None = None) -> int:
             include_telegram=args.con_telegram,
             telegram_db=args.telegram_db,
             telegram_limit=args.telegram_limit,
+            rerank=args.rerank,
         )
         tg = data.get("telegram")
         if tg and not tg.get("available"):

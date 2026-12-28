@@ -521,3 +521,11 @@ python -B -X utf8 herramientas/servir_estudio.py
 - Conclusión: el problema principal es de **ranking**, no de cobertura; no se justifican embeddings para 118 k fragmentos todavía. Antes conviene etiquetar `topic` (falta en ~68 k pasajes) y probar reranking barato; híbrido solo tras ampliar a 100+ consultas naturales/paráfrasis.
 - Informe: `informes/rag/evaluacion-rag-2026-12-28.md`; datos: `E:\OpoFuente-datos\rag\evaluacion-rag-2026-12-28.json`.
 - Revisión de cierre: Sonnet y Sol terminaron y fueron archivados; no queda ningún subhilo consumiendo tokens.
+
+## 15. Mejoras RAG del 29-12-2026
+
+- **Evaluación ampliada:** `herramientas/rag_eval_extra.py` añade 44 consultas (100 totales: TAI/GSI/CyL, natural/paráfrasis); línea base hit@1 74,0 %, hit@5 90,0 %, MRR 0,817; paráfrasis hit@5 67 %. Informe `informes/rag/evaluacion-rag-ampliada-2026-12-29.md`.
+- **Reranking léxico opcional (Sonnet):** `retrieve_context(..., rerank=True)` o `context --rerank`/`OPOFUENTE_RAG_RERANK=1`; mejora sobre las 56 consultas originales hit@1 73,2→82,1 %, MRR 0,832→0,875, hit@5 92,9→94,6 %. Se deja opt-in por posibles regresiones y muestra pequeña; informe `informes/rag/rerank-2026-12-29.md`.
+- **Etiquetado temático (Helium):** `herramientas/rag_topicos.py` genera sidecar `E:\OpoFuente-datos\rag\topic-map-2026-12-29.json`: 46.071 de 74.410 pasajes sin `topic` etiquetados con confianza alta/media; cobertura potencial 39,96→77,14 %. Sin mutar la base principal; informe `informes/rag/topicos-2026-12-29.md`.
+- **Inforepositorios:** catálogo de 12 fichas útiles (docling, engram/FSRS, chonkie, OCRmyPDF, PaddleOCR, marker, etc.) y diseño de integración; informes `informes/rag/inforepositorios-2026-12-29.md` e `inforepositorios-integracion-2026-12-29.md`.
+- **Pruebas del lote:** 85 pruebas RAG/web seleccionadas en verde (incluye topicos, eval, reranking, servidor y publicación/verificación).

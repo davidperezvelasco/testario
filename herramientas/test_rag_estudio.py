@@ -906,3 +906,81 @@ def test_cobertura_json_markdown_and_missing_telegram(
 
     # Ninguna base real o temporal fue mutada
     assert _snapshot_files(tracked) == before
+
+
+# --- Reranking léxico -------------------------------------------------------
+
+def _rerank_db(tmp_path: Path) -> Path:
+    db_path = tmp_path / "rerank.sqlite3"
+    shas = [chr(ord("c") + i) * 64 for i in range(4)]
+    bodies = [
+        # BM25 puede favorecer términos sueltos y repetidos; el exacto está en el 3º
+        ("generico.pdf", "firma electronica firma electronica firma firma documento generico servicio electronico electronica firma"),
+        ("disperso.pdf", "La firma aparece aquí. " + "relleno " * 40 + "y mucho después una cuestión electronica."),
+        ("exacto.pdf", "Firma electrónica avanzada: requisitos de la firma electrónica reconocida."),
+        ("exacto2.pdf", "La firma electrónica avanzada permite identificar al firmante."),
+    ]
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(SCHEMA)
+        for i, (sha, (title, body)) in enumerate(zip(shas, bodies)):
+            conn.execute(
+                "INSERT INTO routes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (str(tmp_path / title), -1, f"tai/{title}", 100, 1, ".pdf", None,
+                 "TAI", None, 1, sha, "indexed", None),
+            )
+            cur = conn.execute(
+                "INSERT INTO passages VALUES(?,?,?,?,?,?,?,?)",
+                (sha, 1, "", "PDF", "x", "", title, body),
+            )
+            conn.execute("INSERT INTO passage_ids VALUES(?,?)", (sha, cur.lastrowid))
+        conn.commit()
+    return db_path
+
+
+def test_rerank_features_prefer_exact_phrase_and_proximity():
+    terms = rag_estudio._rerank_terms("firma electrónica avanzada")
+    exact = rag_estudio._lexical_features(terms, "", "La firma electrónica avanzada es válida")
+    spread = rag_estudio._lexical_features(
+        terms, "", "firma " + "x " * 30 + "electronica " + "y " * 30 + "avanzada"
+    )
+    assert exact["phrase_body"] == 1.0 and spread["phrase_body"] == 0.0
+    assert exact["proximity"] > spread["proximity"]
+    assert exact["bigram"] > spread["bigram"]
+
+
+def test_rerank_hits_promotes_exact_and_diversifies_sources():
+    hits = [
+        {"title": "a", "excerpt": "firma firma electronica", "sha": "s1", "path": "p1"},
+        {"title": "b", "excerpt": "firma electrónica avanzada", "sha": "s2", "path": "p2"},
+        {"title": "c", "excerpt": "firma electrónica avanzada completa", "sha": "s2", "path": "p2"},
+        {"title": "d", "excerpt": "firma electrónica avanzada otra", "sha": "s3", "path": "p3"},
+    ]
+    out = rag_estudio.rerank_hits(hits, "firma electrónica avanzada", limit=3)
+    assert out[0]["title"] in {"b", "c", "d"} and out[0]["title"] != "a"
+    assert len({h["sha"] for h in out}) >= 2
+    assert rag_estudio.rerank_hits(hits, "", limit=2) == hits[:2]  # sin términos: orden intacto
+
+
+def test_retrieve_context_default_unchanged_and_rerank_optional(tmp_path, monkeypatch):
+    db = _rerank_db(tmp_path)
+    monkeypatch.delenv(rag_estudio.RERANK_ENV, raising=False)
+    base = rag_estudio.retrieve_context(db, exam="TAI", query="firma electrónica avanzada", limit=3)
+    assert base["rerank"] is False
+    rr = rag_estudio.retrieve_context(db, exam="TAI", query="firma electrónica avanzada", limit=3, rerank=True)
+    assert rr["rerank"] is True
+    assert rr["total"] <= 3 and [r["ref"] for r in rr["results"]] == ["C1", "C2", "C3"][: rr["total"]]
+    assert rr["results"][0]["title"] in {"exacto.pdf", "exacto2.pdf"}
+    # el entorno activa el reranking; el argumento explícito lo anula
+    monkeypatch.setenv(rag_estudio.RERANK_ENV, "1")
+    assert rag_estudio.retrieve_context(db, exam="TAI", query="firma electrónica", limit=2)["rerank"] is True
+    assert rag_estudio.retrieve_context(db, exam="TAI", query="firma electrónica", limit=2, rerank=False)["rerank"] is False
+
+
+def test_cli_context_rerank_flag(tmp_path, capsys, monkeypatch):
+    db = _rerank_db(tmp_path)
+    monkeypatch.delenv(rag_estudio.RERANK_ENV, raising=False)
+    rc = rag_estudio.main(["context", "--db", str(db), "--exam", "TAI", "--query", "firma electrónica avanzada",
+                           "--limit", "3", "--rerank", "--json"])
+    assert rc == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["rerank"] is True and data["total"] >= 1
