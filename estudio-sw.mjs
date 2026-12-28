@@ -1,10 +1,10 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v73";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v74";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
 const BASE = self.registration.scope;
 const SHELL = [
-  "estudio.html", "legal.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
+  "index.html", "estudio.html", "legal.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs",
   "estudio-tema.mjs", "estudio-tema-vista.mjs", "estudio-pdf.mjs", "estudio-descargas.mjs", "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-maskable-192.png",
   "vendor/ts-fsrs.mjs", "vendor/ts-fsrs.LICENSE",
   "estudio-datos/creditos.json",
@@ -290,14 +290,14 @@ self.addEventListener("fetch", event => {
   let relative = request.url.startsWith(BASE) ? target.pathname.slice(new URL(BASE).pathname.length) : "";
   // En Cloudflare Pages/otros hosting la raíz y /legal sirven las páginas
   // sin extensión: se mapean a sus ficheros reales del armazón.
-  if (relative === "") relative = "estudio.html";
+  if (relative === "") relative = "index.html";
   else if (relative === "legal") relative = "legal.html";
-  // Navegar a la raíz, a index.html o a estudio.html con parámetros es abrir la
-  // aplicación: sale la copia instalada, sin una entrada por cada dirección.
+  // La raíz y estudio.html son entradas distintas: la portada comercial se
+  // sirve como index.html y la app como estudio.html, sin secuestrar la landing.
   if (request.mode === "navigate" && (relative === "estudio.html" || relative === "index.html")) {
     updating = updating.then(pruneRuntime).catch(() => {});
     event.waitUntil(updating);
-    event.respondWith(shell(new URL("estudio.html", BASE).href));
+    event.respondWith(shell(new URL(relative, BASE).href));
     return;
   }
   if (relative === MANIFEST) {
