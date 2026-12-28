@@ -4,6 +4,7 @@ import { enableDownloads, watchUpdate, applyUpdate, downloadCommand, downloadSiz
 import { answeredAt, answerPrints, reconcileAnswers, closingSoon, cylGroup, CYL_QUOTA, examRecord, examSheet, officialSample, pendingQuestions, printContexts, questionCoverage, questionKey, quotaSample, realign, realignCase, studyStreak, withGsiEvent, GSI_QUOTA, TAI_QUOTA } from "./estudio-recorrido.mjs";
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
+import { DAILY_GOALS, answeredToday, loadSettings as loadPlanSettings, resilientStorage, resumenPlan, saveSettings as savePlanSettings, summarizeCards, validateSettings, weakBlocks } from "./estudio-plan.mjs";
 
 const main = document.querySelector("main");
 const breadcrumb = document.querySelector("#breadcrumb");
@@ -564,6 +565,99 @@ function metrics(entries) {
     `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 
+/* Plan de estudio (Inicio y Mi progreso). Los ajustes (fecha de examen por
+   oposición y objetivo diario) viven en localStorage, con copia en memoria si
+   el navegador lo bloquea. El cálculo es de estudio-plan.mjs; aquí solo se
+   recogen los datos y se pinta. Es un extra: si falla, Inicio sigue sin él. */
+const planStore = resilientStorage();
+const planTopic = (paso, tema) => paso?.temaId
+  ? { id: paso.temaId, title: tema?.title ?? paso.temaLabel ?? "", etiqueta: paso.etiqueta, detalle: paso.detalle } : null;
+function planInput(activeDays = [], topic = null) {
+  const today = madridDay.format(new Date());
+  const all = [...cards.values()];
+  return {
+    settings: loadPlanSettings(planStore, getProgram()), today,
+    todayCount: answeredToday(all, today, progress.studyDay),
+    stats: summarizeCards(all, { isDue: card => progress.isDue(card), needsRetry: progress.needsRetry, excluded: excludedReviews }),
+    activeDays, topic, weak: weakBlocks(all, blockNames),
+  };
+}
+// Objetivo diario y resumen semanal para Mi progreso.
+function planParaSemana(days = []) {
+  const input = planInput(days);
+  const res = resumenPlan(input);
+  const fecha = res.examen.fecha ? ` · ${dayLabel(res.examen.fecha)}` : "";
+  return { goal: input.settings.dailyGoal, html: `<p class="sub plan-week" id="plan-week">Plan: ${esc(res.examen.texto + fecha)} · ${esc(res.semana.texto)}.
+    <button type="button" class="link" data-go="home">Ajustar plan</button></p>` };
+}
+function planActionButton(action) {
+  if (!action) return "";
+  const attrs = action.topicId ? `data-plan-topic="${esc(action.topicId)}"` : action.view === "plan-date" ? "data-plan-date" : `data-go="${esc(action.view)}"`;
+  return `<button type="button" class="plan-btn soft" ${attrs}>${esc(action.label)}</button>`;
+}
+function planSummaryHtml(res) {
+  const { examen, hoy } = res;
+  const lead = examen.kind === "none" ? "Sin fecha de examen: el plan sigue tu objetivo diario." : examen.texto + (examen.fecha ? ` · ${dayLabel(examen.fecha)}` : "");
+  return `<p class="plan-lead">${esc(lead)}</p>
+    <div class="plan-today"><div class="split wrap"><strong>Objetivo de hoy</strong><span class="sub">${esc(hoy.texto)}</span></div>
+      <progress aria-label="Preguntas de hoy frente al objetivo" value="${Math.min(hoy.done, hoy.goal)}" max="${hoy.goal}"></progress></div>
+    <p class="sub">${esc(res.semana.texto)}.</p>
+    <h3>${res.hasHistory ? "Tus prioridades de esta semana" : "Primeros pasos"}</h3>
+    <ol class="plan-list">${res.items.map(item => `<li><div class="plan-item"><strong>${esc(item.title)}</strong>
+      <span class="sub">${esc(item.detail)}</span><span class="sub plan-why">Por qué: ${esc(item.why)}</span></div>${planActionButton(item.action)}</li>`).join("")}</ol>
+    <p class="sub plan-explain">${esc(res.explicacion)}</p>`;
+}
+function planPanelHtml(res, settings, program, today) {
+  const corto = esc(programShort(program));
+  return `<section class="panel pad gap home-plan" id="home-plan" aria-labelledby="plan-title">
+    <div class="split wrap"><h2 id="plan-title">Tu plan de estudio</h2><span class="label">${corto}</span></div>
+    <div id="plan-summary">${planSummaryHtml(res)}</div>
+    <details class="plan-settings" id="plan-settings"${res.hasHistory ? "" : " open"}>
+      <summary>Ajustar fecha y objetivo</summary>
+      <form id="plan-form" novalidate>
+        <label for="plan-date">Fecha de examen (opcional)</label>
+        <input type="date" id="plan-date" name="examDate" min="${esc(today)}" value="${esc(settings.examDate)}" aria-describedby="plan-date-help">
+        <p class="sub" id="plan-date-help">Para ${corto}. La oposición se cambia arriba. Mira la fecha oficial en Convocatorias.</p>
+        <label for="plan-goal">Objetivo diario</label>
+        <select id="plan-goal" name="dailyGoal">${DAILY_GOALS.map(n => `<option value="${n}"${n === settings.dailyGoal ? " selected" : ""}>${n} preguntas al día</option>`).join("")}</select>
+        <div class="plan-form-actions"><button type="submit" class="plan-btn">Guardar plan</button>
+          <button type="button" class="plan-btn soft" id="plan-clear">Quitar fecha</button></div>
+        <p id="plan-status" class="sub" role="status"></p>
+      </form>
+    </details>
+  </section>`;
+}
+// Guardar o validar no recarga ni repinta Inicio: solo se actualiza el resumen.
+function wirePlan(ctx) {
+  const form = get("plan-form");
+  if (!form) return;
+  const status = get("plan-status"), summary = get("plan-summary");
+  const dateField = get("plan-date"), goalField = get("plan-goal");
+  const say = (text, bad = false) => { status.textContent = text; status.classList.toggle("is-error", bad); };
+  const save = () => {
+    const check = validateSettings({ examDate: dateField.value, dailyGoal: goalField.value }, madridDay.format(new Date()));
+    dateField.removeAttribute("aria-invalid"); goalField.removeAttribute("aria-invalid");
+    if (!check.ok) {
+      const field = check.errors.examDate ? dateField : goalField;
+      field.setAttribute("aria-invalid", "true");
+      say(check.errors.examDate ?? check.errors.dailyGoal, true);
+      field.focus();
+      return;
+    }
+    const saved = savePlanSettings(planStore, check.settings, ctx.program);
+    ctx.input = { ...ctx.input, settings: saved.settings };
+    summary.innerHTML = planSummaryHtml(resumenPlan(ctx.input));
+    say(saved.persisted ? "Plan guardado." : "Plan guardado solo en esta sesión: el navegador no deja guardar en este dispositivo.");
+  };
+  form.onsubmit = event => { event.preventDefault(); save(); };
+  get("plan-clear").onclick = () => { dateField.value = ""; save(); };
+  summary.onclick = event => {
+    const topic = event.target.closest("[data-plan-topic]");
+    if (topic) { abrirGuiado(topic.dataset.planTopic, true); return; }
+    if (event.target.closest("[data-plan-date]")) { get("plan-settings").open = true; dateField.focus(); }
+  };
+}
+
 /* Semana de estudio (U2a en Inicio; U4-C la traslada a Mi progreso). */
 function weekPanel(days = []) {
   const dayNames = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
@@ -579,14 +673,21 @@ function weekPanel(days = []) {
   });
   const streak = studyStreak(activeDays, todayStr);
   const todayCount = [...cards.values()].filter(card => card.updated > 0 && progress.studyDay(card.updated) === todayStr).length;
+  const plan = semanaPlan(days);
   const icoCheck = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>`;
   return `<section class="panel pad gap" id="semana">
       <div class="split wrap"><h2>Esta semana</h2><span class="label">${streak ? `${streak} ${streak === 1 ? "día seguido" : "días seguidos"}` : "Sin racha aún"}</span></div>
       <div class="week gap">${week.map(day => `<div class="day">${day.label}<b class="${day.done ? "done " : ""}${day.today ? "today" : ""}"${day.done ? ' aria-label="Día de estudio"' : ""}>${day.done ? icoCheck : day.day}</b></div>`).join("")}</div>
-      <div class="split gap"><strong>Objetivo diario</strong><span class="sub">${todayCount} de 15 preguntas hoy</span></div>
-      <div class="tight"><progress aria-label="Objetivo diario" value="${Math.min(todayCount, 15)}" max="15"></progress></div>
+      <div class="split gap"><strong>Objetivo diario</strong><span class="sub">${todayCount} de ${plan.goal} preguntas hoy</span></div>
+      <div class="tight"><progress aria-label="Objetivo diario" value="${Math.min(todayCount, plan.goal)}" max="${plan.goal}"></progress></div>
+      ${plan.html}
     </section>`;
 }
+// Autónoma: sin el módulo de plan (pruebas aisladas) quedan los 15 de siempre.
+const semanaPlan = days => {
+  try { if (typeof planParaSemana === "function") return planParaSemana(days); } catch { /* Sin plan legible. */ }
+  return { goal: 15, html: "" };
+};
 
 function packPractices() {
   try { return JSON.parse(localStorage.getItem(packPracticeKey)) || {}; }
@@ -785,12 +886,20 @@ async function home() {
   let paso = { programa: libraryChoice.program, temaId: null, temaLabel: null, apartadoId: null,
     tipo: "elegir", etiqueta: "Elegir tema", detalle: "" };
   let estudios = [];
+  const diasPlan = Promise.resolve().then(() => progress.allStudyDays()).catch(() => []);
   try {
     estudios = await progress.allGuidedStudies();
     paso = siguientePaso(libraryChoice.program, estudios, directory?.pdfTopics ?? directory?.guidedSummary ?? []);
   } catch { /* Sin progreso guiado legible: Inicio usa la práctica guardada o el estado vacío. */ }
   if (version !== launchVersion) return;
   const pasoTema = paso.temaId ? (directory.pdfTopics ?? directory.guidedSummary ?? []).find(t => t.id === paso.temaId) ?? null : null;
+  let planHtml = "", planCtx = null;
+  try {
+    const input = planInput(await diasPlan, planTopic(paso, pasoTema));
+    if (version !== launchVersion) return;
+    planCtx = { input, program: libraryChoice.program };
+    planHtml = planPanelHtml(resumenPlan(input), input.settings, libraryChoice.program, input.today);
+  } catch { /* El plan es un extra: Inicio sigue sin él. */ }
   const programaIds = new Set((directory.pdfTopics ?? directory.guidedSummary ?? []).filter(t => t.program === libraryChoice.program).map(t => t.id));
   const guidedTs = estudios.filter(row => programaIds.has(row?.id) && row.updated)
     .reduce((max, row) => Math.max(max, row.updated), 0);
@@ -827,7 +936,7 @@ async function home() {
         ${icoChevron}
       </button>
     </div>`;
-  const inicioAccesos = accesosTiles + (sinHistorial ?
+  const inicioConfianza = (sinHistorial ?
     `<p class="home-trust sub">Gratis y sin registro · Tu progreso se guarda en este dispositivo. <button type="button" class="link" data-go="downloads">Descarga tus temas para estudiar sin conexión</button>.</p>` : "");
   const art = `<svg class="art" viewBox="0 0 340 310" fill="none" aria-hidden="true">
     <circle cx="209" cy="169" r="127" fill="#23594b"/><circle cx="208" cy="168" r="147" stroke="#60917b" stroke-dasharray="2 6"/>
@@ -884,13 +993,15 @@ async function home() {
   setMain("home", `
   <div class="of-home">
     <div class="split wrap"><div><p class="home-brand" aria-hidden="true">${icoLogo}<span>Testario</span></p><p class="eyebrow">${esc(fecha)}</p><h1>Tu estudio de hoy</h1></div><label class="home-program-field"><span class="sr-only">Oposición activa</span><select id="home-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>${avisoCierre}</div>
-    ${feature}${inicioAccesos}
+    ${feature}${accesosTiles}
     ${due ? `<div class="panel tight"><button type="button" class="tile" id="home-review">
       <span class="symbol amber">${icoCards}</span>
       <span class="grow"><strong>Repasar pendientes (${number.format(due)})</strong><small>Repaso programado para hoy</small></span>
       ${icoChevron}
     </button></div>` : ""}
+    ${planHtml}${inicioConfianza}
   </div>`);
+  try { if (planCtx) wirePlan(planCtx); } catch { /* Sin plan, Inicio sigue igual. */ }
   offerUpdate();
   if (due) get("home-review").onclick = () => go("review");
   const homeProgram = get("home-program");

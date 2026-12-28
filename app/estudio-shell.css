@@ -166,6 +166,50 @@ body.of[data-sesion] .legal-foot { display: none; }
 .of .of-home .home-secondary .action { border: 0; }
 .of .of-home .feature .action { border: 0; }
 
+/* Tu plan de estudio (Inicio): resumen, tres prioridades y formulario de ajustes. */
+@media (min-width: 1060px) { .of .of-home > .home-plan { grid-column: 1 / -1; } }
+.of .of-home .home-plan { display: grid; gap: var(--of-s4); margin-top: var(--of-s4); }
+.of .of-home .home-plan > * { margin: 0; min-width: 0; }
+.of .of-home .home-plan h3 { font: 700 1.02rem/1.3 var(--of-ui); letter-spacing: -.01em; }
+.of .of-home .plan-lead { font: 700 1.12rem/1.35 var(--of-ui); color: var(--of-ink); }
+.of .of-home .plan-today { display: grid; gap: var(--of-s2); }
+.of .of-home .plan-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--of-s3); }
+.of .of-home .plan-list li {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--of-s3);
+  padding: var(--of-s3) var(--of-s4); border: 1px solid var(--of-edge); border-radius: var(--of-r); background: var(--of-soft);
+}
+.of .of-home .plan-item { display: grid; gap: 2px; flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.of .of-home .plan-why { font-size: .86rem; }
+.of .of-home .plan-explain { font-size: .88rem; }
+.of .of-home .plan-btn {
+  min-height: 48px; padding: 10px 18px; border: 1px solid transparent; border-radius: var(--of-r);
+  background: var(--of-brand); color: var(--of-onbrand); font: 650 1rem/1.3 var(--of-ui); cursor: pointer;
+}
+.of .of-home .plan-btn.soft { background: var(--of-sheet); color: var(--of-brand); border-color: var(--of-edge); }
+.of .of-home .plan-btn:hover { box-shadow: inset 0 0 0 2px currentColor; }
+.of .of-home .plan-settings > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 650; color: var(--of-brand); }
+.of .of-home #plan-form { display: grid; gap: var(--of-s2); margin-top: var(--of-s2); max-width: 28rem; }
+.of .of-home #plan-form label { font-weight: 650; color: var(--of-ink); margin-top: var(--of-s2); }
+.of .of-home #plan-form :is(input, select) {
+  width: 100%; min-width: 0; min-height: 52px; padding: 10px 14px; border: 1px solid var(--of-sub);
+  border-radius: var(--of-r); background: var(--of-sheet); color: var(--of-ink); font: 400 1rem/1.4 var(--of-ui);
+}
+.of .of-home #plan-form :is(input, select):focus { border-color: var(--of-brand); }
+.of .of-home #plan-form [aria-invalid="true"] { border-color: #b3261e; border-width: 2px; }
+.of .of-home .plan-form-actions { display: flex; flex-wrap: wrap; gap: var(--of-s3); margin-top: var(--of-s3); }
+.of .of-home #plan-status { min-height: 1.4em; }
+.of .of-home #plan-status.is-error { color: #b3261e; font-weight: 650; }
+:root[data-theme="dark"] .of .of-home #plan-status.is-error, :root[data-theme="dark"] .of .of-home #plan-form [aria-invalid="true"] { color: #ffb4ab; border-color: #ffb4ab; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .of .of-home #plan-status.is-error, :root:not([data-theme="light"]) .of .of-home #plan-form [aria-invalid="true"] { color: #ffb4ab; border-color: #ffb4ab; }
+}
+@media (max-width: 620px) {
+  .of .of-home .plan-list li { align-items: stretch; }
+  .of .of-home .plan-list .plan-btn { width: 100%; }
+  .of .of-home .plan-form-actions .plan-btn { flex: 1 1 100%; }
+}
+.of .plan-week { margin: 0; }
+
 /* Lista de temas (temas.html) sobre el markup de U2b en estudio-tema-vista.mjs:
    .guided-catalog-head, .guided-filters, .guided-topics > section >
    .guided-topic-grid > .guided-topic (small=etiqueta T1, h3, progress, p, button).

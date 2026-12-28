@@ -1111,7 +1111,7 @@ def guided_topic(browser, url, output):
         save(page, pack["id"], "tema", "aplicaciones web")
         context.set_offline(True)
         page.reload()
-        page.locator('main [data-go="guided"]').tap()
+        page.locator('main [data-go="guided"]').first.tap()
         page.locator('[data-guided="open"][data-value="b3-t07"]').tap()
         page.locator(f'.route [data-guided="read"][data-value="{chapter["id"]}"]').tap()
         checkpoint = page.locator("#guided-checkpoint")
