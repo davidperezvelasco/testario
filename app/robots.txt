@@ -2,3 +2,6 @@ User-agent: *
 Allow: /
 Allow: /legal.html
 Disallow: /estudio-datos/
+Disallow: /config-publica.json
+Disallow: /_redirects
+Disallow: /*.mjs$

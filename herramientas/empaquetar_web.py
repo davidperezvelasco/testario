@@ -11,6 +11,7 @@ las colecciones de terceros de biblioteca siguen fuera.
 """
 
 import argparse
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -50,7 +51,7 @@ def aplicar_url_web(destino, base):
     if not base:
         print("Aviso: urlWeb vacío en config-publica.json; canonical, og:image y sitemap quedan relativos.")
         return
-    for nombre, pagina in (("estudio.html", "estudio.html"), ("legal.html", "legal.html")):
+    for nombre, pagina in (("index.html", ""), ("estudio.html", "estudio.html"), ("legal.html", "legal.html")):
         ruta = destino / nombre
         if not ruta.is_file():
             continue
@@ -59,13 +60,17 @@ def aplicar_url_web(destino, base):
                        lambda m: m.group(1) + base + pagina + m.group(2), texto, count=1)
         texto = re.sub(r'(<meta property="og:image" content=")[^"]+(")',
                        lambda m: m.group(1) + base + "og-image.png" + m.group(2), texto, count=1)
+        texto = re.sub(r'(<meta property="og:url" content=")[^"]+(")',
+                       lambda m: m.group(1) + base + pagina + m.group(2), texto, count=1)
         ruta.write_text(texto, encoding="utf-8")
     sitemap = destino / "sitemap.xml"
     if sitemap.is_file():
+        hoy = datetime.now(timezone.utc).strftime("%Y-%m-%d")
         contenido = ('<?xml version="1.0" encoding="UTF-8"?>\n'
                      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-                     f'  <url><loc>{base}estudio.html</loc></url>\n'
-                     f'  <url><loc>{base}legal.html</loc></url>\n'
+                     f'  <url><loc>{base}</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>\n'
+                     f'  <url><loc>{base}estudio.html</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>\n'
+                     f'  <url><loc>{base}legal.html</loc><lastmod>{hoy}</lastmod><changefreq>yearly</changefreq><priority>0.2</priority></url>\n'
                      '</urlset>\n')
         sitemap.write_text(contenido, encoding="utf-8")
     robots = destino / "robots.txt"
@@ -408,13 +413,11 @@ def main():
             limpio = quitar_comentarios_agente(nombre, objetivo.read_text(encoding="utf-8"))
             objetivo.write_text(limpio, encoding="utf-8")
             minificar_con_esbuild(objetivo, nombre)
+    # La raíz pública es app/index.html (landing estática indexable); se copia
+    # antes de aplicar urlWeb para que canonical/OG reciban la URL absoluta.
+    shutil.copyfile(app / "index.html", destino / "index.html")
     config = json.loads((app / "config-publica.json").read_text(encoding="utf-8"))
     aplicar_url_web(destino, base_web(config.get("urlWeb", "")))
-    # La raíz pública es esta página (GitHub Pages sirve index.html antes que
-    # nada y no honra _redirects): se copia tal cual app/index.html, con su
-    # viewport, su script de redirección y su modo oscuro, en vez de un
-    # snippet mínimo sin estilos.
-    shutil.copyfile(app / "index.html", destino / "index.html")
     # La cobertura interna ya no se escribe aquí (publicar_estudio la deja en
     # informes/publicacion/): una copia de un build anterior no debe servirse.
     (destino / "cobertura-publica.json").unlink(missing_ok=True)

@@ -182,7 +182,7 @@ def main(argv=None):
             if es_local(ref) and not ref.startswith("estudio-datos/.descarga-") and ref not in hay:
                 problemas.append(f"SHELL del SW ausente: {ref}")
 
-    for page in ("estudio.html", "legal.html", "404.html"):
+    for page in ("index.html", "estudio.html", "legal.html", "404.html"):
         p = web / page
         if not p.is_file():
             continue
@@ -191,6 +191,12 @@ def main(argv=None):
                 continue
             if ref.startswith("/"):
                 problemas.append(f"{page}: enlace absoluto {ref} (rompe bajo subruta)")
+            elif ref in (".", "./", ".//"):
+                if not (web / "index.html").is_file():
+                    problemas.append(f"{page}: falta index.html para {ref}")
+            elif ref.endswith("/"):
+                if not (web / ref / "index.html").is_file():
+                    problemas.append(f"{page}: enlace roto {ref}")
             elif ref not in hay and not (web / ref).is_file():
                 problemas.append(f"{page}: enlace roto {ref}")
 
