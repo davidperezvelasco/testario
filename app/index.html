@@ -205,8 +205,10 @@
       .stats { grid-template-columns: repeat(2, 1fr); }
       .grid, .ops, .price-grid { grid-template-columns: 1fr; }
       .steps { grid-template-columns: repeat(2, 1fr); }
-      nav.links { display: none; }
-      .hero { padding-top: 46px; }
+      .nav { flex-wrap: wrap; gap: 10px 14px; padding: 10px 0; }
+      nav.links { display: flex; order: 3; width: 100%; gap: 16px; flex-wrap: nowrap; overflow-x: auto; padding: 2px 0 4px; scrollbar-width: thin; }
+      nav.links a { white-space: nowrap; font-size: 0.9rem; }
+      .hero { padding-top: 36px; }
     }
     @media (max-width: 520px) {
       .steps { grid-template-columns: 1fr; }
