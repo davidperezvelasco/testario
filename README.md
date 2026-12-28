@@ -27,6 +27,7 @@ documental, las fotos, los informes y los originales viven en el espacio de trab
 | Para | Documento |
 |---|---|
 | Reglas de trabajo y puertas de calidad | [AGENTS.md](AGENTS.md) |
+| Base de conocimiento y RAG TAI/GSI (SQLite/FTS5, Telegram, Internet, generaci?n validada) | [BASE-CONOCIMIENTO-RAG.md](BASE-CONOCIMIENTO-RAG.md) |
 | Estudiar, publicar y probar la academia | [ESTUDIO.md](ESTUDIO.md) |
 | Arrancar el proyecto, migración y comandos | [DESARROLLO.md](DESARROLLO.md) |
 | Fuentes, inventario y flujo del fondo documental | [FONDO-ESTUDIO.md](FONDO-ESTUDIO.md) |
