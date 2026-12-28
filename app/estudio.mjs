@@ -5,6 +5,7 @@ import { answeredAt, answerPrints, reconcileAnswers, closingSoon, cylGroup, CYL_
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
 import { RUTAS, coincideRuta, hashDeTema, hashDeVista, parsearRuta, programaDeBusqueda, urlDeRuta } from "./estudio-rutas.mjs";
+import { DIAGNOSTICO_BLOQUES, DIAGNOSTICO_PROGRAMA, DIAGNOSTICO_TOTAL, avanceDiagnostico, crearDiagnostico, dejarEnBlancoDiagnostico, diagnosticoIntroHtml, diagnosticoNoDisponibleHtml, diagnosticoPreguntaHtml, diagnosticoResultadoHtml, finalizarDiagnostico, moverDiagnostico, prepararDiagnostico, responderDiagnostico, semillaDiagnostico } from "./estudio-diagnostico.mjs";
 import { DAILY_GOALS, answeredToday, loadSettings as loadPlanSettings, resilientStorage, resumenPlan, saveSettings as savePlanSettings, summarizeCards, validateSettings, weakBlocks } from "./estudio-plan.mjs";
 
 const main = document.querySelector("main");
@@ -13,7 +14,7 @@ const notification = document.querySelector("#notification");
 const url = new URL("./estudio-datos/", import.meta.url);
 const labels = { home: "Inicio", guided: "Temas", study: "Tests", review: "Repaso", exam: "Simulacros", agenda: "Convocatorias",
   cases: "Supuestos", printable: "Vista imprimible", "open-practice": "Práctica escrita", library: "Temario", priorities: "Qué estudiar", progress: "Mi progreso",
-  session: "Sesión", results: "Corrección", downloads: "Descargas" };
+  session: "Sesión", results: "Corrección", downloads: "Descargas", diagnostico: "Diagnóstico inicial" };
 const number = new Intl.NumberFormat("es-ES", { useGrouping: "always" });
 const score = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 2 });
 const cached = new Map();
@@ -36,6 +37,7 @@ const practiceKey = "opofuente-practica-v1";
 const packPracticeKey = "opofuente-practicas-descargables-v1";
 const casePracticeKey = id => `opofuente-caso-${id}-v1`;
 let directory, definitions, blockNames, session, result, noticeTimeout, countdown, activeView;
+let diag = null, diagPlan = null, diagIntento = 0;
 let cards = new Map();
 let studyFilters;
 let studyScopePreselect = "";
@@ -135,15 +137,15 @@ let updateReady = false;
 function offerUpdate() {
   const view = updateReady && main.querySelector("div.of-home");
   if (!view || get("app-update")) return;
-  view.insertAdjacentHTML("afterbegin", `<div class="panel tight" role="status"><button type="button" class="tile" id="app-update">
+  view.insertAdjacentHTML("afterbegin", `<div class="panel tight home-update" role="status"><button type="button" class="tile" id="app-update">
     <span class="grow"><strong>Hay una versión nueva · Actualizar</strong><small>La aplicación se recargará; tu progreso se conserva</small></span></button></div>`);
   get("app-update").onclick = () => applyUpdate().catch(error => notify(error.message));
 }
 
-function notify(message) {
+function notify(message, duration = 4800) {
   clearTimeout(noticeTimeout);
   notification.textContent = message;
-  noticeTimeout = setTimeout(() => { notification.textContent = ""; }, 4800);
+  noticeTimeout = setTimeout(() => { notification.textContent = ""; }, duration);
 }
 
 // Ficheros del índice con hash: <base>-<16 hex>.json.
@@ -309,7 +311,8 @@ function waitCatalogs() {
 // Vistas que necesitan un perezoso antes de pintar (go espera su carga).
 const lazyForView = { exam: ["exams", "pdfTopics"], agenda: ["exams"], study: ["downloads", "pdfTopics"],
   library: ["downloads", "glossary", "pdfTopics"], guided: ["downloads", "glossary", "pdfTopics"],
-  priorities: ["pdfTopics"], review: ["pdfTopics"], cases: ["pdfTopics"], downloads: ["downloads", "pdfTopics"] };
+  priorities: ["pdfTopics"], review: ["pdfTopics"], cases: ["pdfTopics"], downloads: ["downloads", "pdfTopics"],
+  diagnostico: ["downloads", "pdfTopics"] };
 
 // Filas de un pack: los packs de tema traen {rows}, los de bloque apuntan al
 // fichero principal del bloque, que es una lista directa de preguntas.
@@ -492,12 +495,14 @@ function studySample(rows, count, prioritizeRecent = false) {
 const masViews = ["exam", "agenda", "cases", "open-practice", "library", "priorities", "progress", "downloads"];
 function setMain(view, html, focus = true) {
   if (activeView === "guided" && view !== "guided") guided?.leave();
+  // El diagnóstico vive solo en memoria: salir de su vista lo descarta.
+  if (activeView === "diagnostico" && view !== "diagnostico") diag = null;
   activeView = view;
   document.title = `${labels[view] ?? view} · Testario`;
   if (breadcrumb) breadcrumb.textContent = labels[view] ?? "";
   closeMasSheet();
   document.querySelectorAll("#primary-nav [data-view]").forEach(btn => {
-    if (btn.dataset.view === view) btn.setAttribute("aria-current", "page");
+    if (btn.dataset.view === (view === "diagnostico" ? "study" : view)) btn.setAttribute("aria-current", "page");
     else btn.removeAttribute("aria-current");
   });
   const masToggle = get("mas-toggle");
@@ -895,12 +900,14 @@ async function home() {
   } catch { /* Sin progreso guiado legible: Inicio usa la práctica guardada o el estado vacío. */ }
   if (version !== launchVersion) return;
   const pasoTema = paso.temaId ? (directory.pdfTopics ?? directory.guidedSummary ?? []).find(t => t.id === paso.temaId) ?? null : null;
-  let planHtml = "", planCtx = null;
+  let planHtml = "", planCtx = null, planHasHistory = false;
   try {
     const input = planInput(await diasPlan, planTopic(paso, pasoTema));
     if (version !== launchVersion) return;
     planCtx = { input, program: libraryChoice.program };
-    planHtml = planPanelHtml(resumenPlan(input), input.settings, libraryChoice.program, input.today);
+    const planRes = resumenPlan(input);
+    planHasHistory = Boolean(planRes.hasHistory);
+    planHtml = planPanelHtml(planRes, input.settings, libraryChoice.program, input.today);
   } catch { /* El plan es un extra: Inicio sigue sin él. */ }
   const programaIds = new Set((directory.pdfTopics ?? directory.guidedSummary ?? []).filter(t => t.program === libraryChoice.program).map(t => t.id));
   const guidedTs = estudios.filter(row => programaIds.has(row?.id) && row.updated)
@@ -938,6 +945,13 @@ async function home() {
         ${icoChevron}
       </button>
     </div>`;
+  // Diagnóstico inicial (TAI): se destaca en Inicio solo mientras no hay historial.
+  const diagCta = libraryChoice.program === "tai-2026" && sinHistorial && !planHasHistory ? `
+    <div class="panel tight home-diagnostico"><button type="button" class="tile" id="home-diagnostico" data-go="diagnostico">
+      <span class="symbol">${icoList}</span>
+      <span class="grow"><strong>Hacer diagnóstico inicial (20 preguntas)</strong><small>5 por bloque · sin penalización · te decimos por dónde empezar</small></span>
+      ${icoChevron}
+    </button></div>` : "";
   const inicioConfianza = (sinHistorial ?
     `<p class="home-trust sub">Gratis y sin registro · Tu progreso se guarda en este dispositivo. <button type="button" class="link" data-go="downloads">Descarga tus temas para estudiar sin conexión</button>.</p>` : "");
   const art = `<svg class="art" viewBox="0 0 340 310" fill="none" aria-hidden="true">
@@ -995,7 +1009,7 @@ async function home() {
   setMain("home", `
   <div class="of-home">
     <div class="split wrap"><div><p class="home-brand" aria-hidden="true">${icoLogo}<span>Testario</span></p><p class="eyebrow">${esc(fecha)}</p><h1>Tu estudio de hoy</h1></div><label class="home-program-field"><span class="sr-only">Oposición activa</span><select id="home-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>${avisoCierre}</div>
-    ${feature}${accesosTiles}
+    ${feature}${diagCta}${accesosTiles}
     ${due ? `<div class="panel tight"><button type="button" class="tile" id="home-review">
       <span class="symbol amber">${icoCards}</span>
       <span class="grow"><strong>Repasar pendientes (${number.format(due)})</strong><small>Repaso programado para hoy</small></span>
@@ -1267,7 +1281,11 @@ function studyTopicOptions(available) {
 }
 
 function studySetup() {
+  const diagEnTai = getProgram() === DIAGNOSTICO_PROGRAMA;
   setMain("study", heading("Tests", "Elige qué quieres practicar. Corrección inmediata, hoja de respuestas para moverte entre preguntas y PDF del tema al lado.") + `
+    <div class="panel tight study-diagnostico"><button type="button" class="tile" id="study-diagnostico" data-go="diagnostico">
+      <span class="grow"><strong>Hacer diagnóstico inicial (${DIAGNOSTICO_TOTAL} preguntas)</strong><small>${diagEnTai ? "5 por bloque de TAI · te decimos por dónde empezar" : "Disponible solo para TAI: al abrirlo podrás cambiar de oposición"}</small></span>
+    </button></div>
     <div class="study-presets" role="group" aria-label="Tests rápidos">
       <button type="button" class="study-preset" data-preset="quick"><strong>Tanda rápida</strong><small>15 nuevas · corrección inmediata</small></button>
       <button type="button" class="study-preset" data-preset="official"><strong>Oficiales recientes</strong><small>30 · oficiales y recientes primero</small></button>
@@ -3335,9 +3353,8 @@ async function progressView() {
         const outcome = await progress.importProgress(data);
         await refreshCards();
         if (activeView === "progress") await progressView();
-        const message = outcome?.practicesFailed ?
-          "Progreso importado, pero faltan tandas a medias: libera espacio y vuelve a importar el archivo." :
-          "Progreso importado.";
+        const message = importMessage(outcome);
+        if (outcome?.planFailed) showPlanFailed();
         let waiting = [];
         if (data.practices?.packs) {
           await initialDownloads;
@@ -3345,11 +3362,32 @@ async function progressView() {
           waiting = waitingRuns(data.practices.packs, savedDownloads, directory.downloads);
         }
         if (waiting.length) showWaitingRuns(waiting, message);
-        else notify(message);
+        else notify(message, outcome?.planFailed ? 15000 : undefined);
       } catch (error) { notify(error.message); }
       finally { e.target.value = ""; }
     };
   } catch (error) { notify(error.message); }
+}
+
+const planFailedText = "Tu progreso se importó, pero los ajustes del plan (fecha de examen y objetivo diario) no se pudieron restaurar. Vuelve a configurarlos en Inicio; si quieres, repite la importación cuando haya espacio de almacenamiento.";
+// Aviso que se queda en Mi progreso hasta cambiar de vista (el aviso flotante dura pocos segundos).
+function showPlanFailed() {
+  const view = activeView === "progress" && main.querySelector(".of-extras");
+  if (!view) return;
+  get("import-plan-failed")?.remove();
+  view.insertAdjacentHTML("afterbegin", `<section class="panel pad" id="import-plan-failed" role="alert"><p>${esc(planFailedText)}</p>
+    <div class="actions"><button type="button" class="button quiet" data-go="home">Ajustar plan en Inicio</button></div></section>`);
+}
+
+// Resultado de importar una copia: avisa de lo que se importó pero no se pudo restaurar por completo.
+function importMessage(outcome) {
+  const parts = [outcome?.practicesFailed ?
+    "Progreso importado, pero faltan tandas a medias: libera espacio y vuelve a importar el archivo." :
+    "Progreso importado."];
+  if (outcome?.planFailed) {
+    parts.push("Los ajustes del plan (fecha de examen y objetivo diario) no se pudieron restaurar: vuelve a configurarlos en Inicio.");
+  }
+  return parts.join(" ");
 }
 
 // Tandas importadas cuyo material no está en este dispositivo. No se borra
@@ -3564,8 +3602,125 @@ function paginaTemas() {
   return guided.catalog();
 }
 
+/* Diagnóstico inicial de TAI: 20 preguntas (5 por bloque) del banco actual.
+   La selección, la corrección y las prioridades son de estudio-diagnostico.mjs;
+   aquí solo se carga el banco, se pinta y se enlaza con Temas y Tests. El estado
+   (diag) vive en memoria: no escribe sesiones, prácticas ni tarjetas de repaso,
+   así que salir o recargar a mitad no toca nada guardado. */
+const diagAyudas = () => ({
+  esc, inline: readingInline, enunciado: questionPrompt,
+  opciones: (q, elegida) => questionOptions(q, elegida, false),
+  bloque: b => blockNames?.[b] ?? `Bloque ${String(b).replace(/^b/i, "")}`,
+  tema: t => { const topic = pdfTopicFor(t); return topic ? `${topic.label} · ${topic.title}` : String(t); },
+  temaCorto: t => pdfTopicFor(t)?.label ?? String(t),
+});
+
+async function diagnostico() {
+  const version = ++launchVersion;
+  setSesion(null);
+  diag = null;
+  getProgram();
+  if (libraryChoice.program !== DIAGNOSTICO_PROGRAMA) {
+    setMain("diagnostico", diagnosticoNoDisponibleHtml(programName(libraryChoice.program), diagAyudas()));
+    get("diag-use-tai").onclick = () => {
+      if (setProgram(DIAGNOSTICO_PROGRAMA) !== DIAGNOSTICO_PROGRAMA) return notify("TAI no está disponible en esta edición.");
+      diagnostico();
+    };
+    return;
+  }
+  setMain("diagnostico", '<p role="status">Preparando el diagnóstico…</p>');
+  try {
+    if (initialDownloads) await initialDownloads;
+    await prepareSession();
+    if (version !== launchVersion) return;
+    const blocks = DIAGNOSTICO_BLOQUES.filter(id => directory.blocks.some(block => block.id === id));
+    const bank = blocks.length ? await questions(blocks) : [];
+    if (version !== launchVersion) return;
+    const seen = new Set();
+    const rows = bank.filter(p => inStudyBank(p) && matchesStudyScope(p.b, p.t, "tai") && p.vigencia !== "historica" &&
+      !seen.has(questionKey(p)) && seen.add(questionKey(p)));
+    diagPlan = { ...prepararDiagnostico(rows, { semilla: semillaDiagnostico(madridDay.format(new Date()), diagIntento + 1) }),
+      parcial: Boolean(bank.partial) };
+    diagIntro();
+  } catch (error) {
+    if (version !== launchVersion) return;
+    setMain("diagnostico", `<section class="panel gap diag pr-result" role="alert"><h1>No se ha podido preparar el diagnóstico</h1>
+      <p>${esc(error.message)}</p><div class="actions"><button type="button" class="button primary" id="diag-retry">Reintentar</button>
+      <button type="button" class="button quiet" data-go="home">Volver a Inicio</button></div></section>`);
+    get("diag-retry").onclick = diagnostico;
+  }
+}
+
+function diagIntro() {
+  setMain("diagnostico", diagnosticoIntroHtml(diagPlan, diagAyudas()));
+  const start = get("diag-start");
+  if (start) start.onclick = () => { diag = crearDiagnostico(diagPlan); diagPregunta(); };
+}
+
+// opcion: tras elegir se devuelve el foco a esa opción; si no, al enunciado.
+function diagPregunta(opcion) {
+  const estado = diag;
+  if (!estado || estado.fase !== "curso") return;
+  setMain("diagnostico", diagnosticoPreguntaHtml(estado, diagAyudas()), false);
+  const ultima = estado.indice === estado.preguntas.length - 1;
+  const ir = destino => { moverDiagnostico(estado, destino); diagPregunta(); };
+  main.querySelectorAll("[data-choice]").forEach(boton => {
+    boton.onclick = () => {
+      const eleccion = Number(boton.dataset.choice);
+      responderDiagnostico(estado, estado.indice, eleccion);
+      diagPregunta(eleccion);
+      if (avanceDiagnostico(estado).completo) notify(`Has respondido las ${estado.preguntas.length} preguntas. Pulsa «Ver resultado» cuando quieras.`);
+    };
+  });
+  get("diag-prev").onclick = () => ir(estado.indice - 1);
+  if (get("diag-next")) get("diag-next").onclick = () => ir(estado.indice + 1);
+  get("diag-skip").onclick = () => {
+    dejarEnBlancoDiagnostico(estado, estado.indice);
+    if (ultima) diagPregunta(); else ir(estado.indice + 1);
+  };
+  for (const id of ["diag-finish", "diag-finish-early"]) if (get(id)) get(id).onclick = () => diagTerminar(estado);
+  if (Number.isInteger(opcion)) main.querySelector(`[data-choice="${opcion}"]`)?.focus({ preventScroll: true });
+  else get("diag-q")?.focus();
+}
+
+async function diagTerminar(estado) {
+  const { blancos } = avanceDiagnostico(estado);
+  if (blancos) {
+    const seguir = await askConfirm({ title: "Finalizar el diagnóstico",
+      message: `${blancos === 1 ? "Queda 1 pregunta sin responder y contará" : `Quedan ${blancos} preguntas sin responder y contarán`} como en blanco. ¿Ver el resultado?`,
+      confirmLabel: "Ver resultado", cancelLabel: "Seguir respondiendo" });
+    if (seguir !== true) return;
+  }
+  if (diag !== estado || estado.fase !== "curso") return;
+  finalizarDiagnostico(estado);
+  diagResultado(estado);
+}
+
+function diagResultado(estado) {
+  setMain("diagnostico", diagnosticoResultadoHtml(estado, diagAyudas()));
+  main.querySelectorAll("[data-diag-tema]").forEach(boton => {
+    boton.onclick = () => {
+      const topic = pdfTopicFor(boton.dataset.diagTema);
+      if (topic) abrirGuiado(topic.id, false);
+      else go("study");
+    };
+  });
+  main.querySelectorAll("[data-diag-bloque]").forEach(boton => { boton.onclick = () => diagPracticarBloque(boton.dataset.diagBloque); });
+  get("diag-repeat").onclick = () => { diagIntento += 1; diagnostico(); };
+}
+
+// Tanda de refuerzo del bloque: preguntas aún sin responder, como el resto de tandas.
+function diagPracticarBloque(block) {
+  return loadSession("study", async () => {
+    const pool = await questions([block]);
+    const rows = pool.filter(p => inStudyBank(p) && matchesStudyScope(p.b, p.t, "tai"));
+    return { title: `Refuerzo · ${blockNames?.[block] ?? block}`, partial: pool.partial, newOnly: true,
+      rows: studySample(pendingQuestions(rows, pool, cards), 15, "official") };
+  });
+}
+
 const pages = { home, guided: paginaTemas, study: studySetup, exam: examSetup, agenda, review: reviewSetup,
-  cases: caseSetup, library, priorities: priorityView, progress: progressView, downloads: downloadsView };
+  cases: caseSetup, library, priorities: priorityView, progress: progressView, downloads: downloadsView, diagnostico };
 
 // Salir de un repaso no pierde la última respuesta aún sin valorar.
 async function rateLeftAnswer() {

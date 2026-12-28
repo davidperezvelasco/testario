@@ -387,3 +387,179 @@ export function prioridadesDiagnostico(resultado, filasPorId = null) {
     mensaje: `Prioriza el bloque ${primero.bloque} (${primero.motivo}).`,
   };
 }
+
+/* ---------------------------------------------------------------------------
+   Flujo del diagnóstico inicial (estado + plantillas). Sigue sin tocar el DOM,
+   la red ni el almacenamiento: estudio.mjs inyecta lo que depende de la app
+   (escapado, opciones, nombres de bloque/tema) y pinta el HTML resultante.
+   El estado vive solo en memoria: salir lo descarta sin tocar sesiones,
+   prácticas guardadas ni tarjetas de repaso. */
+
+export const DIAGNOSTICO_PROGRAMA = "tai-2026";
+export const DIAGNOSTICO_BLOQUES = ["b1", "b2", "b3", "b4"];
+export const DIAGNOSTICO_TOTAL = DIAGNOSTICO_BLOQUES.length * DIAGNOSTICO_POR_BLOQUE;
+// Con menos preguntas que esto no se ofrece un diagnóstico fiable.
+export const DIAGNOSTICO_MINIMO = 10;
+
+/** Semilla estable por día e intento: recargar el mismo día repite la selección; «Repetir» la cambia. */
+export const semillaDiagnostico = (dia, intento = 1) => `diagnostico-${dia}-${intento}`;
+
+/**
+ * Prepara la selección a partir del banco ya filtrado. `disponible` indica si hay
+ * material suficiente; `reducido`, que faltan preguntas pero se puede empezar.
+ */
+export function prepararDiagnostico(filas, opciones = {}) {
+  const plan = seleccionarDiagnostico(filas, { bloques: DIAGNOSTICO_BLOQUES, porBloque: DIAGNOSTICO_POR_BLOQUE, ...opciones });
+  const total = plan.seleccion.length;
+  return { ...plan, total, disponible: total >= DIAGNOSTICO_MINIMO, reducido: total > 0 && plan.faltantes > 0 };
+}
+
+/** Estado inicial de un diagnóstico en curso (preguntas fijas, respuestas por id). */
+export function crearDiagnostico(plan) {
+  const preguntas = Array.isArray(plan?.seleccion) ? [...plan.seleccion] : [];
+  return { preguntas, respuestas: {}, indice: 0, semilla: plan?.semilla ?? "", faltantes: plan?.faltantes ?? 0,
+    huecos: plan?.huecos ?? {}, fase: "curso", fin: null };
+}
+
+/** Marca o desmarca una opción. Volver a pulsar la elegida la deja en blanco. */
+export function responderDiagnostico(estado, indice, opcion) {
+  const q = estado.preguntas[indice];
+  if (!q || estado.fase !== "curso") return estado;
+  const clave = String(q.id);
+  const maximo = Array.isArray(q.o) && q.o.length ? q.o.length : 4;
+  if (!Number.isInteger(opcion) || opcion < 0 || opcion >= maximo || estado.respuestas[clave] === opcion) delete estado.respuestas[clave];
+  else estado.respuestas[clave] = opcion;
+  return estado;
+}
+
+export function dejarEnBlancoDiagnostico(estado, indice) {
+  const q = estado.preguntas[indice];
+  if (q) delete estado.respuestas[String(q.id)];
+  return estado;
+}
+
+export function moverDiagnostico(estado, destino) {
+  const ultimo = estado.preguntas.length - 1;
+  estado.indice = Math.min(Math.max(0, Number.isInteger(destino) ? destino : estado.indice), Math.max(0, ultimo));
+  return estado;
+}
+
+export function avanceDiagnostico(estado) {
+  const total = estado.preguntas.length;
+  const respondidas = estado.preguntas.filter(q => Number.isInteger(estado.respuestas[String(q.id)])).length;
+  return { total, respondidas, blancos: total - respondidas, completo: total > 0 && respondidas === total };
+}
+
+/** Corrige y prioriza. Una vez finalizado el estado ya no admite cambios. */
+export function finalizarDiagnostico(estado) {
+  const resultado = corregirDiagnostico(estado.preguntas, estado.respuestas);
+  const filasPorId = new Map(estado.preguntas.map(q => [String(q.id), q]));
+  const prioridades = prioridadesDiagnostico(resultado, filasPorId);
+  estado.fase = "resultado";
+  estado.fin = { resultado, prioridades };
+  return estado.fin;
+}
+
+const num = valor => (Number.isFinite(valor) ? valor : 0);
+const plural = (n, uno, otros) => `${n} ${n === 1 ? uno : otros}`;
+const letraOpcion = i => "ABCD"[i] ?? String(i + 1);
+
+function ayudas(h = {}) {
+  const esc = h.esc ?? (v => String(v ?? ""));
+  return { esc, inline: h.inline ?? esc, bloque: h.bloque ?? (b => `Bloque ${String(b).replace(/^b/i, "")}`),
+    tema: h.tema ?? (t => String(t)), temaCorto: h.temaCorto ?? h.tema ?? (t => String(t)), opciones: h.opciones };
+}
+
+/** Pantalla de entrada: qué es, cuántas preguntas hay y avisos si falta material. */
+export function diagnosticoIntroHtml(plan, h = {}) {
+  const { esc, bloque } = ayudas(h);
+  const total = num(plan?.total);
+  const aviso = !plan?.disponible
+    ? `<p class="diag-aviso" role="alert">No hay preguntas suficientes para el diagnóstico en este dispositivo${total ? ` (solo ${total})` : ""}. Conéctate o descarga los bloques en Descargas y vuelve a intentarlo.</p>`
+    : plan.reducido
+      ? `<p class="diag-aviso" role="status">Diagnóstico reducido: hay ${total} de ${num(plan.objetivo)} preguntas disponibles (${Object.entries(plan.huecos ?? {})
+        .map(([b, n]) => `${esc(bloque(b))}: faltan ${n}`).join(" · ")}).</p>` : "";
+  return `<section class="panel gap diag diag-intro pr-result" aria-labelledby="diag-title">
+    <h1 id="diag-title">Diagnóstico inicial</h1>
+    <p>${plural(total || DIAGNOSTICO_TOTAL, "pregunta", "preguntas")} de TAI, ${DIAGNOSTICO_POR_BLOQUE} por bloque, para saber por dónde empezar. Sin tiempo ni penalización.</p>
+    <ul class="diag-reglas"><li>Puedes dejar preguntas en blanco o saltarlas.</li><li>No verás las respuestas correctas hasta terminar.</li><li>Si sales antes, no se guarda ni afecta a tu progreso.</li></ul>
+    ${aviso}
+    ${plan?.parcial ? `<p class="sub" role="status">Sin el banco completo: solo se usan las preguntas de tus descargas.</p>` : ""}
+    <div class="actions"><button type="button" class="button primary" id="diag-start"${plan?.disponible ? "" : " disabled"}>Empezar diagnóstico</button>
+      <button type="button" class="button quiet" data-go="home">Volver a Inicio</button></div>
+  </section>`;
+}
+
+/** Aviso cuando el programa activo no es el del diagnóstico: no se inventan preguntas. */
+export function diagnosticoNoDisponibleHtml(programa, h = {}) {
+  const { esc } = ayudas(h);
+  return `<section class="panel gap diag diag-intro pr-result" aria-labelledby="diag-title">
+    <h1 id="diag-title">Diagnóstico inicial</h1>
+    <p role="status">El diagnóstico inicial de 20 preguntas solo está disponible para TAI 2026. Tu oposición activa es ${esc(programa)}.</p>
+    <div class="actions"><button type="button" class="button primary" id="diag-use-tai">Cambiar a TAI y hacer el diagnóstico</button>
+      <button type="button" class="button quiet" data-go="home">Volver a Inicio</button></div>
+  </section>`;
+}
+
+/** Pregunta en curso: posición «n / 20», opciones sin corrección y navegación. */
+export function diagnosticoPreguntaHtml(estado, h = {}) {
+  const { esc, inline, bloque } = ayudas(h);
+  const i = estado.indice, total = estado.preguntas.length, q = estado.preguntas[i];
+  const elegida = estado.respuestas[String(q.id)];
+  const { respondidas, completo } = avanceDiagnostico(estado);
+  const opciones = typeof h.opciones === "function" ? h.opciones(q, Number.isInteger(elegida) ? elegida : undefined)
+    : (q.o ?? []).map((texto, k) => `<button type="button" class="option${k === elegida ? " selected" : ""}" data-choice="${k}" aria-pressed="${k === elegida}"><span class="letter">${letraOpcion(k)}</span><span>${inline(texto)}</span></button>`).join("");
+  const ultima = i === total - 1;
+  return `<section class="panel gap diag diag-pregunta pr-session" aria-labelledby="diag-q">
+    <div class="session-head"><strong>Diagnóstico inicial</strong><span class="session-position" id="diag-pos" aria-live="polite">${i + 1} / ${total}</span></div>
+    <progress class="session-track" aria-label="Preguntas respondidas" max="${total}" value="${respondidas}"></progress>
+    <p class="question-meta">${esc(bloque(q.b))}${Number.isInteger(elegida) ? " · respondida" : " · sin responder"}</p>
+    <h2 id="diag-q" class="question-title" tabindex="-1">${(h.enunciado ?? inline)(q.e)}</h2>
+    <div class="options" role="group" aria-labelledby="diag-q">${opciones}</div>
+    <div class="diag-nav">
+      <button type="button" class="button" id="diag-prev"${i === 0 ? " disabled" : ""}>‹ Anterior</button>
+      <button type="button" class="button quiet" id="diag-skip">${Number.isInteger(elegida) || ultima ? "Dejar en blanco" : "Saltar"}</button>
+      ${ultima ? `<button type="button" class="button primary" id="diag-finish">${completo ? "Ver resultado" : "Finalizar"}</button>`
+        : `<button type="button" class="button primary" id="diag-next">Siguiente ›</button>`}
+    </div>
+    <p class="sub diag-resumen">${plural(respondidas, "respondida", "respondidas")} de ${total}. ${ultima ? "" : `<button type="button" class="link" id="diag-finish-early">${completo ? "Ver resultado" : "Terminar ahora"}</button>`}</p>
+  </section>`;
+}
+
+/** Resultado: aciertos/errores/blancos, desglose por bloque, hasta 3 prioridades y repaso. */
+export function diagnosticoResultadoHtml(estado, h = {}) {
+  const { esc, inline, bloque, tema, temaCorto } = ayudas(h);
+  const { resultado, prioridades } = estado.fin;
+  const porBloque = Object.values(resultado.porBloque).sort((a, b) => String(a.bloque).localeCompare(String(b.bloque), "es", { numeric: true }));
+  const filas = porBloque.map(b => `<tr><th scope="row">${esc(bloque(b.bloque))}</th><td>${b.aciertos}</td><td>${b.errores}</td><td>${b.blancos}</td><td>${b.total}</td></tr>`).join("");
+  const prior = prioridades.sinLagunas
+    ? `<p class="diag-mensaje">${esc(prioridades.mensaje)}</p>`
+    : `<ol class="diag-prioridades">${prioridades.bloques.map(p => {
+      const temas = (p.temas ?? []).slice(0, 3);
+      const acciones = temas.slice(0, 2).map(t => `<button type="button" class="button" data-diag-tema="${esc(t)}" title="${esc(tema(t))}">Estudiar ${esc(temaCorto(t))}</button>`).join("");
+      return `<li><strong>${esc(bloque(p.bloque))}</strong> <span class="sub">${esc(p.motivo)}</span>
+        ${temas.length ? `<p class="sub">Temas a reforzar: ${temas.map(t => esc(tema(t))).join(", ")}.</p>` : ""}
+        <div class="actions">${acciones}<button type="button" class="button primary" data-diag-bloque="${esc(p.bloque)}">Practicar ${esc(bloque(p.bloque))}</button></div></li>`;
+    }).join("")}</ol>`;
+  const letra = i => (Number.isInteger(i) ? letraOpcion(i) : "—");
+  const repaso = resultado.detalle.map((d, k) => {
+    const q = estado.preguntas.find(p => String(p.id) === String(d.id)) ?? {};
+    const estadoTxt = d.estado === "acierto" ? "Acierto" : d.estado === "error" ? "Error" : "En blanco";
+    return `<li class="diag-rev diag-${d.estado}"><strong>${k + 1}. ${estadoTxt}</strong> · ${esc(bloque(d.bloque))}
+      <p>${inline(q.e ?? "")}</p>
+      <p class="sub">Tu respuesta: ${esc(letra(d.respuesta))} · Correcta: ${esc(letra(d.clave))}${Array.isArray(q.o) && q.o[d.clave] !== undefined ? ` — ${inline(q.o[d.clave])}` : ""}</p>
+      ${q.x ? `<p class="sub">${inline(Array.isArray(q.x) ? q.x.join(" ") : q.x)}</p>` : ""}</li>`;
+  }).join("");
+  return `<section class="panel gap diag diag-resultado pr-result" aria-labelledby="diag-title">
+    <h1 id="diag-title">Resultado del diagnóstico</h1>
+    <p class="diag-total" role="status"><strong>${resultado.aciertos} aciertos</strong> de ${resultado.total} · ${resultado.errores} errores · ${resultado.blancos} en blanco (${String(resultado.porcentaje).replace(".", ",")} % de aciertos)</p>
+    ${estado.faltantes ? `<p class="diag-aviso">Diagnóstico reducido: faltaban ${estado.faltantes} preguntas en el material disponible.</p>` : ""}
+    <h2>Por bloque</h2>
+    <div class="table-scroll"><table class="diag-tabla"><thead><tr><th scope="col">Bloque</th><th scope="col">Aciertos</th><th scope="col">Errores</th><th scope="col">Blancos</th><th scope="col">Total</th></tr></thead><tbody>${filas}</tbody></table></div>
+    <h2>${prioridades.sinLagunas ? "Siguiente paso" : "Por dónde empezar"}</h2>
+    ${prior}
+    <details class="diag-detalle"><summary>Ver respuestas y correcciones</summary><ol class="diag-revision">${repaso}</ol></details>
+    <div class="actions"><button type="button" class="button primary" id="diag-repeat">Repetir diagnóstico</button>
+      <button type="button" class="button quiet" data-go="home">Volver a Inicio</button></div>
+  </section>`;
+}

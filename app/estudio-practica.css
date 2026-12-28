@@ -387,3 +387,40 @@
 @media (prefers-reduced-motion: reduce) {
   .of .pr-setup *, .of .pr-review *, .of .pr-result *, .of .pr-session * { transition: none !important; animation: none !important; }
 }
+
+/* Diagnóstico inicial (estudio-diagnostico.mjs): pregunta sin corrección,
+   navegación en tres columnas (cómoda en móvil) y resultado con tabla por bloque.
+   Reutiliza .pr-session/.pr-result para opciones y botones. */
+.of .diag { max-width: var(--of-width); display: grid; gap: var(--of-s4); align-content: start; }
+.of .diag > * { margin: 0; min-width: 0; }
+.of .diag h1 { font: 750 clamp(1.35rem, 4vw, 1.8rem)/1.2 var(--of-ui); letter-spacing: -.02em; }
+.of .diag h2 { font: 700 1.1rem/1.3 var(--of-ui); }
+.of .diag .session-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--of-s3); color: var(--of-ink); }
+.of .diag .session-position { font-variant-numeric: tabular-nums; font-weight: 700; color: var(--of-brand); }
+.of .diag .session-track { width: 100%; height: 8px; border-radius: 10px; border: 0; background: var(--of-track); accent-color: var(--of-brand); }
+.of .diag .session-track::-webkit-progress-bar { background: var(--of-track); border-radius: 10px; }
+.of .diag .session-track::-webkit-progress-value { background: var(--of-brand); border-radius: 10px; }
+.of .diag .session-track::-moz-progress-bar { background: var(--of-brand); border-radius: 10px; }
+.of .diag .question-title:focus { outline: none; }
+.of .diag-nav { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: var(--of-s3); margin-top: var(--of-s3); }
+.of .diag-nav .button { width: 100%; justify-content: center; text-align: center; padding-inline: 8px; }
+.of .diag-reglas { margin: 0; padding-left: 1.2em; color: var(--of-sub); display: grid; gap: 4px; }
+.of .diag-aviso { padding: 10px 14px; border-radius: var(--of-r); background: var(--of-sand); color: var(--of-amber); font-weight: 600; }
+.of .diag-total { font-size: 1.1rem; }
+.of .diag .actions { display: flex; flex-wrap: wrap; gap: var(--of-s3); }
+.of .diag .actions .button { flex: 1 1 11rem; }
+.of .diag .table-scroll { overflow-x: auto; }
+.of .diag-tabla { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.of .diag-tabla th, .of .diag-tabla td { padding: 8px 5px; border-bottom: 1px solid var(--of-edge); text-align: right; white-space: nowrap; font-size: .92rem; }
+.of .diag-tabla th:first-child, .of .diag-tabla td:first-child { text-align: left; }
+.of .diag-prioridades { margin: 0; padding-left: 1.4em; display: grid; gap: var(--of-s4); }
+.of .diag-prioridades li > * { margin-block: var(--of-s2) 0; }
+.of .diag-revision { margin: var(--of-s3) 0 0; padding: 0; list-style: none; display: grid; gap: var(--of-s3); }
+.of .diag-rev { padding: 10px 12px; border: 1px solid var(--of-edge); border-radius: var(--of-r); }
+.of .diag-rev.diag-acierto { border-color: var(--of-brand); }
+.of .diag-rev.diag-error { border-color: var(--of-red); }
+.of .diag-rev p { margin: var(--of-s2) 0 0; }
+.of .diag-detalle > summary { min-height: 48px; display: flex; align-items: center; color: var(--of-brand); font-weight: 700; cursor: pointer; }
+.of .home-diagnostico .tile, .of .study-diagnostico .tile { border: 1px solid var(--of-brand); }
+.of .study-diagnostico { margin-bottom: var(--of-s4); }
+@media (max-width: 480px) { .of .diag-nav { grid-template-columns: 1fr 1fr; } .of .diag-nav .button.primary { grid-column: 1 / -1; } }

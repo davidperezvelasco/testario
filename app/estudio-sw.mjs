@@ -1,10 +1,10 @@
-﻿const SHELL_CACHE = "opofuente-estudio-shell-v76";
+﻿const SHELL_CACHE = "opofuente-estudio-shell-v77";
 const CONTENT_CACHE = "opofuente-descargas-v1";
 const RECORD_CACHE = "opofuente-descargas-indice-v1";
 const RUNTIME_CACHE = "opofuente-estudio-runtime-v1";
 const BASE = self.registration.scope;
 const SHELL = [
-  "index.html", "estudio.html", "legal.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs", "estudio-plan.mjs", "estudio-rutas.mjs",
+  "index.html", "estudio.html", "legal.html", "config-publica.json", "estudio.css", "estudio-tokens.css", "estudio-shell.css", "estudio-tema.css", "estudio-practica.css", "estudio-extras.css", "estudio.mjs", "estudio-progreso.mjs", "estudio-orientacion.mjs", "estudio-atras.mjs", "estudio-recorrido.mjs", "estudio-plan.mjs", "estudio-rutas.mjs", "estudio-diagnostico.mjs",
   "estudio-tema.mjs", "estudio-tema-vista.mjs", "estudio-pdf.mjs", "estudio-descargas.mjs", "estudio.webmanifest", "estudio-icon-192.png", "estudio-icon-maskable-192.png",
   "vendor/ts-fsrs.mjs", "vendor/ts-fsrs.LICENSE",
   "estudio-datos/creditos.json",

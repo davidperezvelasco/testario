@@ -353,5 +353,5 @@ test("armazón: el módulo de rutas se empaqueta y se precachea, con caché nuev
   const [sw, packer] = await Promise.all([read("app/estudio-sw.mjs"), read("herramientas/empaquetar_estudio.py")]);
   assert.match(sw, /"estudio-rutas\.mjs"/);
   assert.match(packer, /"estudio-rutas\.mjs"/);
-  assert.match(sw, /opofuente-estudio-shell-v76/);
+  assert.match(sw, /opofuente-estudio-shell-v77/);
 });
