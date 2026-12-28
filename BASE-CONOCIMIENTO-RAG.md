@@ -513,3 +513,11 @@ python -B -X utf8 herramientas/servir_estudio.py
 - `informes/rag/fuentes-por-tema-2026-12-28.md` y JSON: 124/124 temas con 479 asignaciones y 180 fuentes únicas (170 HTTP 200/206); incluye correcciones normativas (RD 255/2025, eIDAS 2.0, AI Act/AESIA).
 - Revisión independiente: Sonnet no encontró fallos bloqueantes en el código RAG; Sol recomendó cerrar primero `b2-t06` y los 7 temas GSI P2, medir cobertura por epígrafe y evaluar antes de añadir embeddings. Se generó el paquete de contexto `E:\OpoFuente-datos\rag\paquetes\tai-b2-t06-apuntes-2026-12-28.md` (6 citas documentales + 5 de Telegram) usando los recursos ya indexados.
 - Estado de subhilos: todos los subhilos de investigación/implementación fueron archivados; no queda ninguno consumiendo tokens.
+
+## 14. Evaluación reproducible de recuperación (28-12-2026)
+
+- `herramientas/rag_eval.py` + `herramientas/test_rag_eval.py` (17 tests): banco de **56 consultas** (TAI 29, GSI 22, CyL 5) con expectativas de temario/norma; recuperador de producción `retrieve_context` sobre FTS5/BM25.
+- Resultado basal: **hit@1 73,2 %, hit@3 91,1 %, hit@5 92,9 %, recall@20 98,2 %, MRR 0,832**; mediana 282 ms; con filtro de tema hit@1 80,4 %; FTS5 propio hit@1 71,4 % en 27 ms; Telegram no rescata consultas factuales (0/56).
+- Conclusión: el problema principal es de **ranking**, no de cobertura; no se justifican embeddings para 118 k fragmentos todavía. Antes conviene etiquetar `topic` (falta en ~68 k pasajes) y probar reranking barato; híbrido solo tras ampliar a 100+ consultas naturales/paráfrasis.
+- Informe: `informes/rag/evaluacion-rag-2026-12-28.md`; datos: `E:\OpoFuente-datos\rag\evaluacion-rag-2026-12-28.json`.
+- Revisión de cierre: Sonnet y Sol terminaron y fueron archivados; no queda ningún subhilo consumiendo tokens.
