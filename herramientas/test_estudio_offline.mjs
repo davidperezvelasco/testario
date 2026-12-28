@@ -225,7 +225,7 @@ test("lector: un pack sin PDF no lo necesita y una descarga antigua sin él no p
 
 test("índice publicado: solo sustituye al guardado cuando sus ficheros perezosos están", async () => {
   const sw = await worker();
-  const shell = sw.store("opofuente-estudio-shell-v73");
+  const shell = sw.store("opofuente-estudio-shell-v74");
   const lazy = { pdfTopicsFile: `pdf-catalogo-${B}.json`, glossaryFile: `glosario-${B}.json`,
     downloadsFile: `descargas-${B}.json`, examsFile: `examenes-${B}.json` };
   await shell.put(INDEX, new Response(JSON.stringify({ edition: "old" })));
@@ -879,7 +879,7 @@ test("actualización: el armazón no sale de la caché HTTP y creditos.json es o
       if (url === INDEX) return online(request);
       return new Response((init?.cache ?? request.cache) === "reload" ? "nuevo" : "viejo");
     };
-    const shell = sw.store("opofuente-estudio-shell-v73");
+    const shell = sw.store("opofuente-estudio-shell-v74");
     shell.add = async request => {
       const response = await fetch(request);
       if (!response.ok) throw TypeError("respuesta no válida");
@@ -1616,7 +1616,7 @@ test("durante una descarga colgada se puede listar y borrar otra sin tocar sus a
   assert.deepEqual(sw.content(), [chunkUrl(A)], "la siguiente lista libera lo borrado");
 });
 
-test("sin red, la raíz, index.html y estudio.html con parámetros abren la aplicación instalada", async () => {
+test("sin red, la raíz e index.html abren la portada y estudio.html con parámetros abre la aplicación instalada", async () => {
   const sw = await worker();
   const online = globalThis.fetch;
   globalThis.fetch = async (request, init) => {
@@ -1624,7 +1624,7 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
     if (sw.net.offline) throw TypeError("sin red");
     return url === INDEX ? online(request, init) : new Response(url);
   };
-  const shell = sw.store("opofuente-estudio-shell-v73");
+  const shell = sw.store("opofuente-estudio-shell-v74");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -1638,12 +1638,15 @@ test("sin red, la raíz, index.html y estudio.html con parámetros abren la apli
       waitUntil() {} });
     return response && (await response).text();
   };
-  for (const path of ["", "index.html", "estudio.html", "estudio.html?utm_source=x", "estudio.html?utm_source=y", "?utm_medium=z"]) {
-    assert.equal(await open(BASE + path), BASE + "estudio.html", path || "raíz");
+  for (const path of ["", "index.html", "?utm_medium=z"]) {
+    assert.equal(await open(BASE + path), BASE + "index.html", path || "raíz");
+  }
+  for (const path of ["estudio.html", "estudio.html?utm_source=x", "estudio.html?utm_source=y"]) {
+    assert.equal(await open(BASE + path), BASE + "estudio.html", path);
   }
   assert.equal(shell.data.size, entries, "ninguna entrada por dirección o parámetro");
-  // Lo que no es abrir la aplicación sigue como antes.
-  assert.equal(await open(BASE + "index.html", "cors"), undefined);
+  // Un recurso ajeno al armazón sigue sin interceptarse.
+  assert.equal(await open(BASE + "otra.html", "cors"), undefined);
 });
 
 // Tests descargados por bloque.
@@ -1744,7 +1747,7 @@ test("versión nueva: instalar no desplaza a la activa; entra cuando la página 
   let skipped = 0;
   globalThis.self.skipWaiting = async () => { skipped++; };
   sw.store("opofuente-estudio-shell-v42").data.set("viejo", new Response("x"));
-  const shell = sw.store("opofuente-estudio-shell-v73");
+  const shell = sw.store("opofuente-estudio-shell-v74");
   shell.add = async request => shell.put(request, await fetch(request));
   shell.addAll = async requests => { for (const request of requests) await shell.add(request); };
   let done;
@@ -2163,7 +2166,8 @@ test("dos pestañas: el índice A conserva sus catálogos sin red tras revalidar
   const index = hash => ({ pdfTopicsFile: `pdf-catalogo-${hash}.json`, glossaryFile: `glosario-${hash}.json`,
     downloadsFile: `descargas-${hash}.json`, examsFile: `examenes-${hash}.json` });
   const third = index("c".repeat(16));
-  const shell = sw.store("opofuente-estudio-shell-v73");
+  const shell = sw.store("opofuente-estudio-shell-v74");
+  await shell.put(BASE + "index.html", new Response("portada"));
   await shell.put(BASE + "estudio.html", new Response("app"));
   const tabs = [{ url: BASE }, { url: BASE + "estudio.html" }];
   self.clients.matchAll = async () => tabs;
