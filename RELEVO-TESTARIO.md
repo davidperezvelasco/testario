@@ -982,3 +982,13 @@ y el coordinador aplicó todo lo que señaló:
 - Helium auditó los pendientes; DeepSeek implementó: `legal.html` en SHELL y poda de catálogos perezosos en `RUNTIME_CACHE` (SW v46), entrega local segura de `PDFDocumentProxy` en aperturas concurrentes, y prioridades GSI para los 58 temas con su UI desacoplada de la ficha de repaso.
 - Hydrogen revisó el diff sin bloqueantes; Ember revisó la captura de «Qué estudiar» GSI y se ajustaron textos/evidencia (sin «0 exámenes de referencia», sin repetir el título, nota de muestra GSI).
 - `contactoEmail` sigue vacío: no hay email de Testario en el repo y no se debe inventar; decisión de David. `sol` no está en el catálogo de modelos disponible.
+
+## 29-12-2026: MVP funcional (navegación, plan, diagnóstico, backup, SEO)
+
+- Landing comercial indexable y páginas `/tai/`, `/gsi/`, `/cyl/`; programa por URL (`?programa=`); SW v77 sin secuestrar la portada.
+- Plan personal: fecha de examen opcional por oposición, objetivo diario 10/15/25/40, panel «Tu plan de estudio», onboarding y resumen semanal (`d058df1`).
+- Navegación por hash/URLs compartibles y Atrás (`#inicio`, `#tests`, `#progreso`, `#tema/<id>`), backup incluye ajustes del plan y módulo de diagnóstico de 20 preguntas (`23e5ad1`).
+- Diagnóstico inicial TAI integrado en Inicio/Tests: 5 preguntas por bloque, resultado, prioridades y aviso `planFailed` (`4042549`).
+- RAG: reranking léxico opcional, etiquetado temático sidecar, evaluación de 100 consultas, auditoría de calidad/derechos y QA de UI pública (`7f9c439`, `d107dba`).
+- Informes de producto: `informes/producto/{mvp-funcional,plan-comercial,seo-ui,calidad-banco,compra-astra,compra-neon,diagnostico,ui-publica}-2026-12-29.md`.
+- Pendiente para el siguiente bloque: simulacros TAI A/B comparables, build comercial limpio de derechos, sync/exportación Android y decisiones legales/cobro.
