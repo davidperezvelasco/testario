@@ -2,5 +2,8 @@ User-agent: *
 Allow: /
 Allow: /legal.html
 Disallow: /estudio-datos/
+Disallow: /config-publica.json
+Disallow: /_redirects
+Disallow: /*.mjs$
 
 Sitemap: https://davidperezvelasco.github.io/testario/sitemap.xml
