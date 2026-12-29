@@ -189,7 +189,9 @@ def main(argv=None):
 
     for page in ("index.html", "estudio.html", "legal.html", "404.html",
                  "tai/index.html", "tai/test/index.html", "tai/supuestos/index.html",
-                 "tai/convocatoria/index.html", "gsi/index.html", "cyl/index.html"):
+                 "tai/convocatoria/index.html", "gsi/index.html", "cyl/index.html",
+                 "guias/como-preparar-tai-2026/index.html", "guias/diferencias-tai-gsi/index.html",
+                 "guias/simulacros-y-repaso-espaciado-tai/index.html"):
         p = web / page
         if not p.is_file():
             continue
