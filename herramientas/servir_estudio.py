@@ -24,6 +24,10 @@ from rag_telegram import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def allowed_roots():
+    return tuple((ROOT / name).resolve() for name in ("app", "biblioteca"))
+
+
 def search_telegram(db_path, query, exam="", limit=12):
     """Busca en el índice Telegram FTS5 en solo lectura reutilizando rag_telegram."""
     return _search_telegram_with_fallback(db_path, query, exam=exam, limit=limit)
@@ -106,9 +110,16 @@ class Handler(SimpleHTTPRequestHandler):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 
-    def send_rag_page(self, query_string):
+    def _host_allowed(self):
         expected_hosts = {f"{host}:{self.server.server_port}" for host in ("127.0.0.1", "localhost")}
-        if self.headers.get("Host", "").lower() not in expected_hosts:
+        return self.headers.get("Host", "").lower() in expected_hosts
+
+    def list_directory(self, path):
+        self.send_error(404)
+        return None
+
+    def send_rag_page(self, query_string):
+        if not self._host_allowed():
             self.send_error(404)
             return None
         query = parse_qs(query_string)
@@ -219,6 +230,9 @@ small {{overflow-wrap:anywhere}}
         return BytesIO(body)
 
     def send_head(self):
+        if not self._host_allowed():
+            self.send_error(404)
+            return None
         request = urlsplit(self.path)
         if request.path == "/rag":
             return self.send_rag_page(request.query)
@@ -234,9 +248,8 @@ small {{overflow-wrap:anywhere}}
             self.send_header("Content-Length", str(len(html)))
             self.end_headers()
             return BytesIO(html)
-        ruta = Path(self.translate_path(self.path)).resolve()
-        privadas = (ROOT / "borrar", ROOT / ".ocr", ROOT / "datos" / "fondo" / "originales-locales")
-        if any(ruta.is_relative_to(p.resolve()) for p in privadas):
+        ruta = Path(self.translate_path(request.path)).resolve()
+        if not any(ruta.is_relative_to(permitida) for permitida in allowed_roots()):
             self.send_error(404)
             return None
         return super().send_head()
