@@ -58,6 +58,7 @@ test("diagnóstico: material insuficiente avisa, desactiva «Empezar» y no romp
   const reducido = diagnosticoIntroHtml(poco, ayudas);
   assert.match(reducido, /Diagnóstico reducido: hay 12 de 20/);
   assert.match(reducido, /Bloque 1: faltan 2/);
+  assert.match(diagnosticoIntroHtml(poco, ayudas), /se guarda tu último resultado en este dispositivo y las falladas o en blanco pasan a Repaso como dudas, sin contar intentos/);
   assert.doesNotMatch(reducido, /id="diag-start" disabled/);
   assert.match(diagnosticoIntroHtml({ ...poco, parcial: true }, ayudas), /solo se usan las preguntas de tus descargas/);
   // Se asoma a menos del mínimo: no es un diagnóstico fiable.
@@ -148,6 +149,7 @@ test("resultado: aciertos, errores y blancos, desglose por bloque y hasta 3 prio
   assert.match(html, /data-diag-tema="b\d-t0\d"/);
   assert.match(html, /id="diag-repeat"/);
   assert.match(html, /data-go="home"/);
+  assert.doesNotMatch(html, /Resultado guardado el/, "recién terminado no se presenta como guardado");
   // La corrección completa solo está tras terminar y dentro de un desplegable.
   assert.match(html, /<details class="diag-detalle"><summary>Ver respuestas y correcciones/);
   assert.match(html, /Tu respuesta: [A-D—] · Correcta: [A-D]/);
@@ -188,15 +190,16 @@ test("estudio.mjs: ruta, accesos en Inicio y Tests, sin tocar sesiones guardadas
   assert.match(app, /libraryChoice\.program === "tai-2026" && sinHistorial && !planHasHistory/);
   assert.match(app, /\$\{feature\}\$\{diagCta\}\$\{accesosTiles\}/);
   assert.match(app, /id="study-diagnostico" data-go="diagnostico"/);
-  // El diagnóstico se descarta al salir y no escribe en el almacenamiento de prácticas ni en tarjetas.
+  // En curso se descarta al salir; no escribe prácticas, sesiones ni intentos. Solo al terminar guarda el
+  // último resultado (módulo propio, no localStorage directo) y marca dudas en Repaso (markDoubts: sin intentos).
   assert.match(app, /if \(activeView === "diagnostico" && view !== "diagnostico"\) diag = null;/);
   const bloque = app.slice(app.indexOf("/* Diagnóstico inicial de TAI"), app.indexOf("const pages = { home"));
   assert.ok(bloque.length > 1500);
-  assert.doesNotMatch(bloque, /savePractice|storeExam|progress\.|localStorage|clearSavedPractice|rate\(/);
+  assert.doesNotMatch(bloque, /savePractice|storeExam|progress\.(?!markDoubts)|localStorage|clearSavedPractice|rate\(/);
   // Sin hash propio: hashDeVista("diagnostico") no existe, la URL y ?programa= no cambian.
   assert.doesNotMatch(await leer("estudio-rutas.mjs"), /diagnostico/);
   assert.match(sw, /"estudio-diagnostico\.mjs"/);
-  assert.match(sw, /opofuente-estudio-shell-v77/);
+  assert.match(sw, /opofuente-estudio-shell-v78/);
   const py = await readFile(new URL("./empaquetar_estudio.py", import.meta.url), "utf8");
   assert.match(py, /"estudio-diagnostico\.mjs"/);
   const css = await leer("estudio-practica.css");

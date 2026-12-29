@@ -464,7 +464,7 @@ test("armazón: el módulo del plan se empaqueta y se precachea, con caché nuev
   const [sw, packer, offline] = await Promise.all([read("app/estudio-sw.mjs"), read("herramientas/empaquetar_estudio.py"), read("herramientas/test_estudio_offline.mjs")]);
   assert.match(sw, /"estudio-plan\.mjs"/);
   assert.match(packer, /"estudio-plan\.mjs"/);
-  assert.match(sw, /opofuente-estudio-shell-v77/);
+  assert.match(sw, /opofuente-estudio-shell-v78/);
   assert.doesNotMatch(offline, /shell-v74/);
   const css = await read("app/estudio-shell.css");
   for (const selector of [".home-plan", ".plan-list", "#plan-form", "#plan-status.is-error"]) assert.ok(css.includes(selector), selector);

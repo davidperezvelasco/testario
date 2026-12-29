@@ -1,6 +1,9 @@
 /* Diagnóstico MVP de 20 preguntas (5 por bloque): selección determinista,
    corrección sin penalización arbitraria y priorización de hasta 3 bloques con
-   lagunas. Módulo puro: sin DOM, sin red ni persistencia. */
+   lagunas. Módulo puro: sin DOM ni red. La persistencia del último resultado
+   recibe el almacén por parámetro (getItem/setItem) y nunca lanza. */
+
+import { RUTAS, hashDeTema } from "./estudio-rutas.mjs";
 
 export const DIAGNOSTICO_POR_BLOQUE = 5;
 export const DIAGNOSTICO_BLOQUES_MAX = 3;
@@ -392,8 +395,8 @@ export function prioridadesDiagnostico(resultado, filasPorId = null) {
    Flujo del diagnóstico inicial (estado + plantillas). Sigue sin tocar el DOM,
    la red ni el almacenamiento: estudio.mjs inyecta lo que depende de la app
    (escapado, opciones, nombres de bloque/tema) y pinta el HTML resultante.
-   El estado vive solo en memoria: salir lo descarta sin tocar sesiones,
-   prácticas guardadas ni tarjetas de repaso. */
+   El diagnóstico en curso vive solo en memoria: salir lo descarta. Al terminar,
+   estudio.mjs guarda el último resultado por programa (ver más abajo). */
 
 export const DIAGNOSTICO_PROGRAMA = "tai-2026";
 export const DIAGNOSTICO_BLOQUES = ["b1", "b2", "b3", "b4"];
@@ -482,7 +485,7 @@ export function diagnosticoIntroHtml(plan, h = {}) {
   return `<section class="panel gap diag diag-intro pr-result" aria-labelledby="diag-title">
     <h1 id="diag-title">Diagnóstico inicial</h1>
     <p>${plural(total || DIAGNOSTICO_TOTAL, "pregunta", "preguntas")} de TAI, ${DIAGNOSTICO_POR_BLOQUE} por bloque, para saber por dónde empezar. Sin tiempo ni penalización.</p>
-    <ul class="diag-reglas"><li>Puedes dejar preguntas en blanco o saltarlas.</li><li>No verás las respuestas correctas hasta terminar.</li><li>Si sales antes, no se guarda ni afecta a tu progreso.</li></ul>
+    <ul class="diag-reglas"><li>Puedes dejar preguntas en blanco o saltarlas.</li><li>No verás las respuestas correctas hasta terminar.</li><li>Si sales antes, no se guarda ni afecta a tu progreso.</li><li>Al terminar se guarda tu último resultado en este dispositivo y las falladas o en blanco pasan a Repaso como dudas, sin contar intentos.</li></ul>
     ${aviso}
     ${plan?.parcial ? `<p class="sub" role="status">Sin el banco completo: solo se usan las preguntas de tus descargas.</p>` : ""}
     <div class="actions"><button type="button" class="button primary" id="diag-start"${plan?.disponible ? "" : " disabled"}>Empezar diagnóstico</button>
@@ -526,10 +529,13 @@ export function diagnosticoPreguntaHtml(estado, h = {}) {
   </section>`;
 }
 
-/** Resultado: aciertos/errores/blancos, desglose por bloque, hasta 3 prioridades y repaso. */
+/** Resultado: aciertos/errores/blancos, desglose por bloque, hasta 3 prioridades y repaso.
+ *  También pinta un resultado guardado (estadoDeRegistro): sin preguntas, sin correcciones. */
 export function diagnosticoResultadoHtml(estado, h = {}) {
   const { esc, inline, bloque, tema, temaCorto } = ayudas(h);
   const { resultado, prioridades } = estado.fin;
+  const preguntas = Array.isArray(estado.preguntas) ? estado.preguntas : [];
+  const detalle = Array.isArray(resultado.detalle) ? resultado.detalle : [];
   const porBloque = Object.values(resultado.porBloque).sort((a, b) => String(a.bloque).localeCompare(String(b.bloque), "es", { numeric: true }));
   const filas = porBloque.map(b => `<tr><th scope="row">${esc(bloque(b.bloque))}</th><td>${b.aciertos}</td><td>${b.errores}</td><td>${b.blancos}</td><td>${b.total}</td></tr>`).join("");
   const prior = prioridades.sinLagunas
@@ -542,24 +548,210 @@ export function diagnosticoResultadoHtml(estado, h = {}) {
         <div class="actions">${acciones}<button type="button" class="button primary" data-diag-bloque="${esc(p.bloque)}">Practicar ${esc(bloque(p.bloque))}</button></div></li>`;
     }).join("")}</ol>`;
   const letra = i => (Number.isInteger(i) ? letraOpcion(i) : "—");
-  const repaso = resultado.detalle.map((d, k) => {
-    const q = estado.preguntas.find(p => String(p.id) === String(d.id)) ?? {};
+  const repaso = detalle.map((d, k) => {
+    const q = preguntas.find(p => String(p.id) === String(d.id)) ?? {};
     const estadoTxt = d.estado === "acierto" ? "Acierto" : d.estado === "error" ? "Error" : "En blanco";
     return `<li class="diag-rev diag-${d.estado}"><strong>${k + 1}. ${estadoTxt}</strong> · ${esc(bloque(d.bloque))}
       <p>${inline(q.e ?? "")}</p>
       <p class="sub">Tu respuesta: ${esc(letra(d.respuesta))} · Correcta: ${esc(letra(d.clave))}${Array.isArray(q.o) && q.o[d.clave] !== undefined ? ` — ${inline(q.o[d.clave])}` : ""}</p>
       ${q.x ? `<p class="sub">${inline(Array.isArray(q.x) ? q.x.join(" ") : q.x)}</p>` : ""}</li>`;
   }).join("");
+  const fecha = h.fecha ?? (d => d);
+  const guardado = estado.guardado?.fecha
+    ? `<p class="sub diag-guardado" role="status">Resultado guardado el ${esc(fecha(estado.guardado.fecha))}. Repetir el diagnóstico lo sustituye.</p>` : "";
+  const aRepaso = estado.repaso
+    ? `<p class="sub diag-repaso" role="status">${estado.repaso.ok
+      ? `${plural(estado.repaso.n, "pregunta fallada o en blanco añadida", "preguntas falladas o en blanco añadidas")} a Repaso como dudas (sin contar intentos).`
+      : "No se pudieron añadir las falladas y en blanco a Repaso."}</p>` : "";
   return `<section class="panel gap diag diag-resultado pr-result" aria-labelledby="diag-title">
     <h1 id="diag-title">Resultado del diagnóstico</h1>
+    ${guardado}
     <p class="diag-total" role="status"><strong>${resultado.aciertos} aciertos</strong> de ${resultado.total} · ${resultado.errores} errores · ${resultado.blancos} en blanco (${String(resultado.porcentaje).replace(".", ",")} % de aciertos)</p>
     ${estado.faltantes ? `<p class="diag-aviso">Diagnóstico reducido: faltaban ${estado.faltantes} preguntas en el material disponible.</p>` : ""}
+    ${aRepaso}
     <h2>Por bloque</h2>
     <div class="table-scroll"><table class="diag-tabla"><thead><tr><th scope="col">Bloque</th><th scope="col">Aciertos</th><th scope="col">Errores</th><th scope="col">Blancos</th><th scope="col">Total</th></tr></thead><tbody>${filas}</tbody></table></div>
     <h2>${prioridades.sinLagunas ? "Siguiente paso" : "Por dónde empezar"}</h2>
     ${prior}
-    <details class="diag-detalle"><summary>Ver respuestas y correcciones</summary><ol class="diag-revision">${repaso}</ol></details>
+    ${repaso ? `<details class="diag-detalle"><summary>Ver respuestas y correcciones</summary><ol class="diag-revision">${repaso}</ol></details>` : ""}
     <div class="actions"><button type="button" class="button primary" id="diag-repeat">Repetir diagnóstico</button>
       <button type="button" class="button quiet" data-go="home">Volver a Inicio</button></div>
   </section>`;
+}
+
+/* ---------------------------------------------------------------------------
+   Último resultado por programa. Se guarda en un único almacén JSON
+   (`opofuente-diagnostico-v1`) con la forma { v: 1, programas: { <id>: registro } }.
+   Solo lleva fecha, aciertos/errores/blancos, desglose por bloque, prioridades y
+   los ids de las falladas o en blanco: ni enunciados ni respuestas. Todo se
+   valida al leer y al escribir; un dato corrupto se ignora como si no existiera. */
+
+export const DIAGNOSTICO_STORAGE_KEY = "opofuente-diagnostico-v1";
+const MAX_CONTADOR = 200, MAX_BLOQUES = 12, MAX_TEMAS = 10, MAX_IDS = 60, MAX_TEXTO = 300;
+const PROGRAMA_VALIDO = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const FECHA_VALIDA = /^\d{4}-\d{2}-\d{2}$/;
+
+const contador = (valor, max = MAX_CONTADOR) => (Number.isInteger(valor) && valor >= 0 && valor <= max ? valor : null);
+const cadena = (valor, max = 80) => (typeof valor === "string" && valor.trim() !== "" && valor.length <= max ? valor : null);
+
+function normalizarCubo(raw) {
+  if (!esObjeto(raw)) return null;
+  const bloque = cadena(raw.bloque, 40);
+  const aciertos = contador(raw.aciertos), errores = contador(raw.errores), blancos = contador(raw.blancos);
+  if (!bloque || aciertos === null || errores === null || blancos === null) return null;
+  const total = aciertos + errores + blancos;
+  if (raw.total !== undefined && raw.total !== total) return null;
+  return { bloque, aciertos, errores, blancos, total };
+}
+
+function leerPrioridades(raw) {
+  if (esObjeto(raw) && Array.isArray(raw.bloques) && raw.bloques.length <= DIAGNOSTICO_BLOQUES_MAX && (raw.modo === "refuerzo" || raw.modo === "ampliacion")) {
+    const lista = [];
+    for (const item of raw.bloques) {
+      const cubo = normalizarCubo(item);
+      if (!cubo) return null;
+      const temas = Array.isArray(item.temas) ? item.temas.map(t => cadena(t, 120)).filter(Boolean).slice(0, MAX_TEMAS) : [];
+      lista.push({ ...cubo, lagunas: cubo.errores + cubo.blancos, temas,
+        motivo: cadena(item.motivo, MAX_TEXTO) ?? textoMotivo(cubo.errores, cubo.blancos, cubo.total) });
+    }
+    const sinLagunas = raw.modo === "ampliacion";
+    if (sinLagunas !== (lista.length === 0)) return null;
+    return { modo: raw.modo, sinLagunas, totalLagunas: contador(raw.totalLagunas) ?? lista.reduce((n, b) => n + b.lagunas, 0),
+      bloques: lista, mensaje: cadena(raw.mensaje, MAX_TEXTO) ?? "" };
+  }
+  return null;
+}
+
+// Prioridades ausentes o ilegibles: se recalculan desde el desglose (sin los temas).
+const normalizarPrioridades = (raw, bloques, aciertos, total) => leerPrioridades(raw) ??
+  prioridadesDiagnostico({ aciertos, total, porBloque: Object.fromEntries(bloques.map(b => [b.bloque, b])), detalle: [] });
+
+/** Valida y normaliza un registro; null si no es utilizable. */
+export function normalizarRegistro(raw) {
+  if (!esObjeto(raw) || !FECHA_VALIDA.test(raw.fecha ?? "")) return null;
+  if (!Array.isArray(raw.bloques) || raw.bloques.length === 0 || raw.bloques.length > MAX_BLOQUES) return null;
+  const bloques = [];
+  for (const item of raw.bloques) {
+    const cubo = normalizarCubo(item);
+    if (!cubo || bloques.some(b => b.bloque === cubo.bloque)) return null;
+    bloques.push(cubo);
+  }
+  bloques.sort((a, b) => compararBloques(a.bloque, b.bloque));
+  const aciertos = bloques.reduce((n, b) => n + b.aciertos, 0);
+  const errores = bloques.reduce((n, b) => n + b.errores, 0);
+  const blancos = bloques.reduce((n, b) => n + b.blancos, 0);
+  const total = aciertos + errores + blancos;
+  if (total < 1 || total > MAX_CONTADOR) return null;
+  // Los totales declarados deben coincidir con el desglose: si no, el dato no es fiable.
+  for (const [campo, valor] of [["aciertos", aciertos], ["errores", errores], ["blancos", blancos], ["total", total]]) {
+    if (raw[campo] !== undefined && raw[campo] !== valor) return null;
+  }
+  const prioridades = normalizarPrioridades(raw.prioridades, bloques, aciertos, total);
+  if (!prioridades) return null;
+  const ids = Array.isArray(raw.fallos) ? [...new Set(raw.fallos.map(id => cadena(String(id ?? ""), 120)).filter(Boolean))].slice(0, MAX_IDS) : [];
+  const repaso = esObjeto(raw.repaso) && contador(raw.repaso.n) !== null ? { n: raw.repaso.n, ok: raw.repaso.ok === true } : null;
+  return {
+    fecha: raw.fecha,
+    ts: Number.isFinite(raw.ts) && raw.ts >= 0 ? raw.ts : 0,
+    intento: Number.isInteger(raw.intento) && raw.intento >= 1 && raw.intento <= 9999 ? raw.intento : 1,
+    semilla: typeof raw.semilla === "string" ? raw.semilla.slice(0, 80) : "",
+    aciertos, errores, blancos, total,
+    porcentaje: Math.round((aciertos / total) * 1000) / 10,
+    faltantes: contador(raw.faltantes) ?? 0,
+    bloques, prioridades, fallos: ids, repaso,
+  };
+}
+
+/** Registro de un diagnóstico terminado (estado.fin). meta: { fecha, ts, intento, repaso }. */
+export function registroDeDiagnostico(estado, meta = {}) {
+  const fin = estado?.fin;
+  if (!esObjeto(fin?.resultado) || !esObjeto(fin.prioridades)) return null;
+  const { resultado, prioridades } = fin;
+  const detalle = Array.isArray(resultado.detalle) ? resultado.detalle : [];
+  return normalizarRegistro({
+    fecha: meta.fecha, ts: meta.ts, intento: meta.intento, semilla: estado.semilla, faltantes: estado.faltantes,
+    aciertos: resultado.aciertos, errores: resultado.errores, blancos: resultado.blancos,
+    bloques: Object.values(resultado.porBloque ?? {}), prioridades,
+    fallos: detalle.filter(d => d?.estado === "error" || d?.estado === "blanco").map(d => d.id),
+    repaso: meta.repaso,
+  });
+}
+
+function leerProgramas(almacen) {
+  try {
+    const bruto = almacen?.getItem(DIAGNOSTICO_STORAGE_KEY);
+    if (!bruto) return {};
+    const datos = JSON.parse(bruto);
+    return esObjeto(datos) && esObjeto(datos.programas) ? datos.programas : {};
+  } catch { return {}; }
+}
+
+/** Último diagnóstico guardado de un programa; null si no hay, está corrupto o el almacén falla. */
+export function leerDiagnostico(almacen, programa) {
+  if (typeof programa !== "string" || !PROGRAMA_VALIDO.test(programa)) return null;
+  const programas = leerProgramas(almacen);
+  return Object.hasOwn(programas, programa) ? normalizarRegistro(programas[programa]) : null;
+}
+
+/** Sustituye el último diagnóstico del programa y conserva los demás. true si quedó escrito. */
+export function guardarDiagnostico(almacen, programa, registro) {
+  try {
+    if (typeof programa !== "string" || !PROGRAMA_VALIDO.test(programa)) return false;
+    const nuevo = normalizarRegistro(registro);
+    if (!nuevo || !almacen) return false;
+    const programas = {};
+    for (const [id, valor] of Object.entries(leerProgramas(almacen))) {
+      const registroValido = PROGRAMA_VALIDO.test(id) && id !== programa ? normalizarRegistro(valor) : null;
+      if (registroValido) programas[id] = registroValido;
+    }
+    programas[programa] = nuevo;
+    return almacen.setItem(DIAGNOSTICO_STORAGE_KEY, JSON.stringify({ v: 1, programas })) !== false;
+  } catch { return false; }
+}
+
+/** Estado de «resultado» reconstruido desde un registro guardado, listo para diagnosticoResultadoHtml. */
+export function estadoDeRegistro(registro) {
+  const reg = normalizarRegistro(registro);
+  if (!reg) return null;
+  const resultado = {
+    aciertos: reg.aciertos, errores: reg.errores, blancos: reg.blancos, total: reg.total, porcentaje: reg.porcentaje,
+    porBloque: Object.fromEntries(reg.bloques.map(b => [b.bloque, { ...b }])), porTema: {}, detalle: [],
+  };
+  return { preguntas: [], respuestas: {}, indice: 0, semilla: reg.semilla, faltantes: reg.faltantes, huecos: {},
+    fase: "resultado", fin: { resultado, prioridades: reg.prioridades },
+    guardado: { fecha: reg.fecha, ts: reg.ts, intento: reg.intento }, repaso: reg.repaso };
+}
+
+/** Resumen compacto «Último diagnóstico: X/20 · fecha» con acceso a prioridades y a repetir. */
+export function diagnosticoUltimoHtml(registro, h = {}) {
+  const reg = normalizarRegistro(registro);
+  if (!reg) return "";
+  const { esc, bloque } = ayudas(h);
+  const fecha = h.fecha ?? (d => d);
+  const primero = reg.prioridades.bloques[0];
+  const siguiente = primero ? `Empieza por ${esc(bloque(primero.bloque))} (${esc(primero.motivo)}).` : esc(reg.prioridades.mensaje);
+  return `<div class="panel tight home-diagnostico diag-ultimo" id="diag-ultimo" role="group" aria-label="Último diagnóstico">
+    <p class="diag-ultimo-resumen"><strong>Último diagnóstico: ${reg.aciertos}/${reg.total}</strong> · ${esc(fecha(reg.fecha))}</p>
+    ${siguiente ? `<p class="sub">${siguiente}</p>` : ""}
+    <div class="actions"><button type="button" class="button primary" id="diag-ultimo-ver" data-diag-ultimo="ver">Ver prioridades</button>
+      <button type="button" class="button" id="diag-ultimo-repetir" data-diag-ultimo="repetir">Repetir diagnóstico</button></div>
+  </div>`;
+}
+
+/**
+ * Adónde lleva «Estudiar <tema>» de las prioridades. Un tema con lectura guiada abre
+ * directamente su lectura (o el índice si ya está terminado) con su `#tema/<id>`;
+ * si no existe o no tiene lectura guiada, el catálogo de Temas (`#temas`) con un aviso.
+ * El `?programa=` de la URL no se toca: urlDeRuta lo conserva.
+ */
+export function destinoEstudioTema(tema, temas) {
+  const clave = String(tema ?? "");
+  const lista = Array.isArray(temas) ? temas : [];
+  const encontrado = clave ? lista.find(t => esObjeto(t) && (t.id === clave || t.studyTopic === clave)) : undefined;
+  if (encontrado?.guided && typeof encontrado.id === "string") {
+    const hash = hashDeTema(encontrado.id);
+    if (hash.startsWith("tema/")) return { tipo: "lectura", id: encontrado.id, hash, programa: encontrado.program ?? "" };
+  }
+  return { tipo: "temas", hash: RUTAS.guided, programa: encontrado?.program ?? "",
+    aviso: encontrado ? "Ese tema aún no tiene lectura guiada. Te mostramos todos los temas." : "No encontramos ese tema. Te mostramos todos los temas." };
 }

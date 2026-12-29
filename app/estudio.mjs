@@ -5,7 +5,7 @@ import { answeredAt, answerPrints, reconcileAnswers, closingSoon, cylGroup, CYL_
 import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
 import { RUTAS, coincideRuta, hashDeTema, hashDeVista, parsearRuta, programaDeBusqueda, urlDeRuta } from "./estudio-rutas.mjs";
-import { DIAGNOSTICO_BLOQUES, DIAGNOSTICO_PROGRAMA, DIAGNOSTICO_TOTAL, avanceDiagnostico, crearDiagnostico, dejarEnBlancoDiagnostico, diagnosticoIntroHtml, diagnosticoNoDisponibleHtml, diagnosticoPreguntaHtml, diagnosticoResultadoHtml, finalizarDiagnostico, moverDiagnostico, prepararDiagnostico, responderDiagnostico, semillaDiagnostico } from "./estudio-diagnostico.mjs";
+import { DIAGNOSTICO_BLOQUES, DIAGNOSTICO_PROGRAMA, DIAGNOSTICO_TOTAL, avanceDiagnostico, crearDiagnostico, dejarEnBlancoDiagnostico, destinoEstudioTema, diagnosticoIntroHtml, diagnosticoNoDisponibleHtml, diagnosticoPreguntaHtml, diagnosticoResultadoHtml, diagnosticoUltimoHtml, estadoDeRegistro, finalizarDiagnostico, guardarDiagnostico, leerDiagnostico, moverDiagnostico, prepararDiagnostico, registroDeDiagnostico, responderDiagnostico, semillaDiagnostico } from "./estudio-diagnostico.mjs";
 import { DAILY_GOALS, answeredToday, loadSettings as loadPlanSettings, resilientStorage, resumenPlan, saveSettings as savePlanSettings, summarizeCards, validateSettings, weakBlocks } from "./estudio-plan.mjs";
 
 const main = document.querySelector("main");
@@ -37,7 +37,7 @@ const practiceKey = "opofuente-practica-v1";
 const packPracticeKey = "opofuente-practicas-descargables-v1";
 const casePracticeKey = id => `opofuente-caso-${id}-v1`;
 let directory, definitions, blockNames, session, result, noticeTimeout, countdown, activeView;
-let diag = null, diagPlan = null, diagIntento = 0;
+let diag = null, diagPlan = null, diagIntento = 0, diagVer = false;
 let cards = new Map();
 let studyFilters;
 let studyScopePreselect = "";
@@ -946,12 +946,15 @@ async function home() {
       </button>
     </div>`;
   // Diagnóstico inicial (TAI): se destaca en Inicio solo mientras no hay historial.
-  const diagCta = libraryChoice.program === "tai-2026" && sinHistorial && !planHasHistory ? `
+  // Con un diagnóstico guardado, Inicio muestra su resumen (ver prioridades / repetir) en lugar del aviso.
+  let diagUltimo = "";
+  try { diagUltimo = diagnosticoUltimo(); } catch { /* Sin resumen del diagnóstico, Inicio sigue igual. */ }
+  const diagCta = diagUltimo || (libraryChoice.program === "tai-2026" && sinHistorial && !planHasHistory ? `
     <div class="panel tight home-diagnostico"><button type="button" class="tile" id="home-diagnostico" data-go="diagnostico">
       <span class="symbol">${icoList}</span>
       <span class="grow"><strong>Hacer diagnóstico inicial (20 preguntas)</strong><small>5 por bloque · sin penalización · te decimos por dónde empezar</small></span>
       ${icoChevron}
-    </button></div>` : "";
+    </button></div>` : "");
   const inicioConfianza = (sinHistorial ?
     `<p class="home-trust sub">Gratis y sin registro · Tu progreso se guarda en este dispositivo. <button type="button" class="link" data-go="downloads">Descarga tus temas para estudiar sin conexión</button>.</p>` : "");
   const art = `<svg class="art" viewBox="0 0 340 310" fill="none" aria-hidden="true">
@@ -1018,6 +1021,7 @@ async function home() {
     ${planHtml}${inicioConfianza}
   </div>`);
   try { if (planCtx) wirePlan(planCtx); } catch { /* Sin plan, Inicio sigue igual. */ }
+  try { enlazarDiagnosticoUltimo(); } catch { /* Idem. */ }
   offerUpdate();
   if (due) get("home-review").onclick = () => go("review");
   const homeProgram = get("home-program");
@@ -1282,10 +1286,13 @@ function studyTopicOptions(available) {
 
 function studySetup() {
   const diagEnTai = getProgram() === DIAGNOSTICO_PROGRAMA;
+  let diagUltimo = "";
+  try { diagUltimo = diagnosticoUltimo(); } catch { /* Sin resumen del diagnóstico, Tests sigue igual. */ }
   setMain("study", heading("Tests", "Elige qué quieres practicar. Corrección inmediata, hoja de respuestas para moverte entre preguntas y PDF del tema al lado.") + `
     <div class="panel tight study-diagnostico"><button type="button" class="tile" id="study-diagnostico" data-go="diagnostico">
       <span class="grow"><strong>Hacer diagnóstico inicial (${DIAGNOSTICO_TOTAL} preguntas)</strong><small>${diagEnTai ? "5 por bloque de TAI · te decimos por dónde empezar" : "Disponible solo para TAI: al abrirlo podrás cambiar de oposición"}</small></span>
     </button></div>
+    ${diagUltimo}
     <div class="study-presets" role="group" aria-label="Tests rápidos">
       <button type="button" class="study-preset" data-preset="quick"><strong>Tanda rápida</strong><small>15 nuevas · corrección inmediata</small></button>
       <button type="button" class="study-preset" data-preset="official"><strong>Oficiales recientes</strong><small>30 · oficiales y recientes primero</small></button>
@@ -1324,6 +1331,7 @@ function studySetup() {
       </details>
       <div class="actions"><button class="button primary" id="study-start">Empezar test</button><button type="button" class="button quiet" id="study-printable">Vista imprimible</button><small id="available-count" aria-live="polite"></small></div>
     </form>`);
+  try { enlazarDiagnosticoUltimo(); } catch { /* Idem. */ }
   const form = get("study-form");
   const offlineNote = get("study-offline");
   Promise.resolve(initialDownloads).then(() => {
@@ -3605,18 +3613,47 @@ function paginaTemas() {
 /* Diagnóstico inicial de TAI: 20 preguntas (5 por bloque) del banco actual.
    La selección, la corrección y las prioridades son de estudio-diagnostico.mjs;
    aquí solo se carga el banco, se pinta y se enlaza con Temas y Tests. El estado
-   (diag) vive en memoria: no escribe sesiones, prácticas ni tarjetas de repaso,
-   así que salir o recargar a mitad no toca nada guardado. */
+   (diag) vive en memoria: salir o recargar a mitad no guarda nada ni toca sesiones,
+   prácticas o tarjetas. Solo al terminar se guarda el último resultado por programa
+   y las falladas o en blanco se marcan como dudas en Repaso (sin contar intentos). */
 const diagAyudas = () => ({
   esc, inline: readingInline, enunciado: questionPrompt,
   opciones: (q, elegida) => questionOptions(q, elegida, false),
   bloque: b => blockNames?.[b] ?? `Bloque ${String(b).replace(/^b/i, "")}`,
   tema: t => { const topic = pdfTopicFor(t); return topic ? `${topic.label} · ${topic.title}` : String(t); },
   temaCorto: t => pdfTopicFor(t)?.label ?? String(t),
+  fecha: dayLabel,
 });
+
+// Último resultado por programa (almacén local con copia en memoria si el navegador lo bloquea o falla).
+const diagStore = resilientStorage();
+const diagGuardado = () => leerDiagnostico(diagStore, getProgram());
+const diagnosticoUltimo = () => {
+  try { return diagnosticoUltimoHtml(diagGuardado(), diagAyudas()); } catch { return ""; }
+};
+// «Ver prioridades» reabre el resultado guardado; «Repetir» empieza otro intento con otra selección.
+function enlazarDiagnosticoUltimo() {
+  main.querySelectorAll("[data-diag-ultimo]").forEach(boton => {
+    boton.onclick = () => {
+      if (boton.dataset.diagUltimo === "ver") diagVer = true;
+      else diagIntento += 1;
+      return go("diagnostico");
+    };
+  });
+}
+
+// «Estudiar <tema>»: lectura guiada directa (#tema/<id>) o, si no hay, el catálogo de Temas (#temas).
+function estudiarTemaDiagnostico(tema) {
+  const destino = destinoEstudioTema(tema, directory.pdfTopics);
+  if (destino.tipo === "lectura") return abrirGuiado(destino.id, true);
+  notify(destino.aviso);
+  return go("guided");
+}
 
 async function diagnostico() {
   const version = ++launchVersion;
+  const ver = diagVer;
+  diagVer = false;
   setSesion(null);
   diag = null;
   getProgram();
@@ -3627,6 +3664,13 @@ async function diagnostico() {
       diagnostico();
     };
     return;
+  }
+  const guardado = diagGuardado();
+  // Un intento nuevo el mismo día no repite la selección del ya guardado.
+  if (guardado) diagIntento = Math.max(diagIntento, guardado.intento);
+  if (ver && guardado) {
+    diag = estadoDeRegistro(guardado);
+    return diagResultado(diag);
   }
   setMain("diagnostico", '<p role="status">Preparando el diagnóstico…</p>');
   try {
@@ -3693,17 +3737,37 @@ async function diagTerminar(estado) {
   }
   if (diag !== estado || estado.fase !== "curso") return;
   finalizarDiagnostico(estado);
-  diagResultado(estado);
+  await diagGuardarResultado(estado);
+  if (diag === estado) diagResultado(estado);
+}
+
+// Una sola vez por diagnóstico (la fase ya no es «curso»): guarda el último resultado y pasa las
+// falladas y en blanco a Repaso como dudas. markDoubts no cuenta intentos y no repite tarjetas
+// (lo ya marcado conserva su fecha), así que repetir el diagnóstico no infla el historial.
+async function diagGuardarResultado(estado) {
+  const fallos = new Set(estado.fin.resultado.detalle.filter(d => d.estado !== "acierto").map(d => String(d.id)));
+  const filas = estado.preguntas.filter(q => fallos.has(String(q.id)) && usableForStudy(q));
+  if (filas.length) {
+    estado.repaso = { n: filas.length, ok: false };
+    try {
+      await progress.markDoubts(filas);
+      estado.repaso.ok = true;
+      await refreshCards();
+    } catch (error) {
+      if (!estado.repaso.ok) notify(`No se pudieron añadir las falladas a Repaso: ${error.message}`);
+    }
+  }
+  const registro = registroDeDiagnostico(estado, { fecha: madridDay.format(new Date()), ts: Date.now(),
+    intento: diagIntento + 1, repaso: estado.repaso });
+  if (!registro || !guardarDiagnostico(diagStore, DIAGNOSTICO_PROGRAMA, registro)) {
+    notify("No se pudo guardar el resultado en este dispositivo. Seguirá visible mientras no cierres la pestaña.");
+  }
 }
 
 function diagResultado(estado) {
   setMain("diagnostico", diagnosticoResultadoHtml(estado, diagAyudas()));
   main.querySelectorAll("[data-diag-tema]").forEach(boton => {
-    boton.onclick = () => {
-      const topic = pdfTopicFor(boton.dataset.diagTema);
-      if (topic) abrirGuiado(topic.id, false);
-      else go("study");
-    };
+    boton.onclick = () => estudiarTemaDiagnostico(boton.dataset.diagTema);
   });
   main.querySelectorAll("[data-diag-bloque]").forEach(boton => { boton.onclick = () => diagPracticarBloque(boton.dataset.diagBloque); });
   get("diag-repeat").onclick = () => { diagIntento += 1; diagnostico(); };
