@@ -45,6 +45,17 @@ test("diagnóstico: 20 preguntas distintas, 5 por bloque y semilla estable por d
   assert.equal(semillaDiagnostico("2026-12-29", 3), "diagnostico-2026-12-29-3");
 });
 
+test("intro, pregunta y resultado tienen un solo encabezado principal", () => {
+  const plan = prepararDiagnostico(banco());
+  const d = crearDiagnostico(plan);
+  const pregunta = diagnosticoPreguntaHtml(d, ayudas);
+  assert.match(pregunta, /<h1 id="diag-q"[^>]*tabindex="-1">/);
+  finalizarDiagnostico(d);
+  for (const html of [diagnosticoIntroHtml(plan, ayudas), pregunta, diagnosticoResultadoHtml(d, ayudas)]) {
+    assert.equal([...html.matchAll(/<h1\b/g)].length, 1);
+  }
+});
+
 test("diagnóstico: material insuficiente avisa, desactiva «Empezar» y no rompe la intro", () => {
   const vacio = prepararDiagnostico([], {});
   assert.equal(vacio.disponible, false);

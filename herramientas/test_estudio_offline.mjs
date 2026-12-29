@@ -564,7 +564,7 @@ test("Repasar fallos y dudas: todas las tarjetas pendientes, sin bloque al azar 
   }
   assert.deepEqual(press("quick", cards, "b2").submitted, ["b2"], "el bloque elegido se respeta");
 
-  const review = await pageBlock("// Preguntas de los supuestos guardados", "function reviewSetup");
+  const review = await pageBlock("// Preguntas de los supuestos guardados", "const recomendarDiagnostico");
   const asked = [];
   const session = await run(review, {
     loadSession: (mode, load) => load(), directory: bankDirectory(), usableForStudy: () => true, json: async () => [],
@@ -1124,7 +1124,7 @@ test("catálogos y textos del PDF llegan a la página mientras se guardan", asyn
 
 async function reviewRun(items, { banks = { b1: [], b4: [] }, cases = [], saved = [], online = true } = {}) {
   const review = await pageBlock("const gradable =", "const button =") +
-    await pageBlock("// Preguntas de los supuestos guardados", "function reviewSetup");
+    await pageBlock("// Preguntas de los supuestos guardados", "const recomendarDiagnostico");
   const asked = [];
   let loaded;
   run(review, {
@@ -1189,7 +1189,7 @@ test("Repaso: el banco completo es el último recurso y lo que falta se avisa", 
 
 test("Arranque: Repaso espera el inventario y valida el supuesto local sin pedir el fichero global", async () => {
   const code = await pageBlock("const gradable =", "const button =") +
-    await pageBlock("// Preguntas de los supuestos guardados", "function reviewSetup") +
+    await pageBlock("// Preguntas de los supuestos guardados", "const recomendarDiagnostico") +
     await pageBlock("function updateDownloads", "function packNeedsUpdate") +
     "async function boot() {\n" + await pageBlock("  const controlled = navigator.serviceWorker", "  await progress.migrateLegacy()") +
     await pageBlock("  await progress.recoverReviewAnswers", "  await refreshCards();") + "}";
@@ -2834,17 +2834,45 @@ test("Repaso: el resultado ofrece seguir con las pendientes", async () => {
   assert.doesNotMatch(show(undefined, { 0: 0 }).html, /more-review/);
 });
 
-test("Android: sin copia de seguridad no hay botones, recordatorio ni fecha guardada", async () => {
-  const block = await pageBlock("/* Recordatorio discreto", "async function countProgramProgress");
-  const paint = async android => {
+test("Repaso vacío conserva los accesos y recomienda el diagnóstico solo a un usuario nuevo de TAI", async () => {
+  const block = await pageBlock("const recomendarDiagnostico", "const displayCase");
+  for (const [programa, days, diagnostico] of [
+    ["tai-2026", [], true],
+    ["tai-2026", ["2026-12-29"], false],
+    ["gsi-2026", [], false],
+  ]) {
+    let html = "";
+    const buttons = new Map(), destinations = [];
+    await run(block, {
+      DIAGNOSTICO_PROGRAMA: "tai-2026", getProgram: () => programa, diagGuardado: () => null,
+      cards: new Map(), excludedReviews: new Set(), launchVersion: 0,
+      progress: { allStudyDays: async () => days, allCaseCompletions: async () => ({}), needsRetry: () => false },
+      setMain: (_, content) => { html = content; }, heading: () => "",
+      button: (label, id) => `<button id="${id}">${label}</button>`,
+      get: id => html.includes(`id="${id}"`) ? buttons.get(id) ?? buttons.set(id, {}).get(id) : null,
+      go: view => destinations.push(view), startQuickCards() {},
+    }, "return reviewSetup();");
+    assert.equal([...html.matchAll(/Siguiente paso recomendado/g)].length, 1);
+    assert.equal(html.includes('data-go="diagnostico"'), diagnostico);
+    buttons.get("review-test").onclick();
+    buttons.get("review-topics").onclick();
+    assert.deepEqual(destinations, ["study", "guided"]);
+  }
+});
+
+test("Mi progreso: recomendación en vacío y copia de seguridad solo donde funciona", async () => {
+  const block = await pageBlock("const recomendarDiagnostico", "async function reviewSetup") +
+    await pageBlock("/* Recordatorio discreto", "async function countProgramProgress");
+  const paint = async (android, completions = { x: 1 }, programa = "tai-2026", days = [], diagnostico = null) => {
     let html = "";
     const stored = [], nodes = new Map();
     await run(block, {
       android, pausedExam: null, localStorage: { getItem: () => null, setItem: key => stored.push(key) },
       setMain: (view, content) => { html = content; }, heading: () => "", activeView: "progress", cards: new Map(),
-      progress: { allExams: async () => [], allCaseCompletions: async () => ({ x: 1 }),
-        allGuidedStudies: async () => [], allStudyDays: async () => [], needsRetry: () => false },
-      directory: { cases: [{ id: "x" }], openCases: [], pdfTopics: [] }, getProgram: () => "tai-2026",
+      progress: { allExams: async () => [], allCaseCompletions: async () => completions,
+        allGuidedStudies: async () => [], allStudyDays: async () => days, needsRetry: () => false },
+      directory: { cases: [{ id: "x" }], openCases: [], pdfTopics: [] }, getProgram: () => programa,
+      DIAGNOSTICO_PROGRAMA: "tai-2026", diagGuardado: () => diagnostico,
       programShort: () => "TAI", directoryPrograms: () => [], option: () => "", esc: text => text,
       number: new Intl.NumberFormat("es-ES"), metrics: () => "", weekPanel: () => "", studyOnline: () => true,
       nativeLibrary: {}, button: (label, id) => `<button id="${id}">${label}</button>`,
@@ -2862,6 +2890,21 @@ test("Android: sin copia de seguridad no hay botones, recordatorio ni fecha guar
   assert.match(web.html, /id="backup-now"/);
   assert.equal(typeof web.nodes.get("export").onclick, "function");
   assert.equal(typeof web.nodes.get("import-file").onchange, "function");
+  assert.doesNotMatch(web.html, /Siguiente paso recomendado/);
+
+  const first = await paint(false, {});
+  assert.match(first.html, /<h2>Siguiente paso recomendado<\/h2>/);
+  assert.match(first.html, /data-go="diagnostico"/);
+  for (const [programa, days, diagnostico] of [
+    ["gsi-2026", [], null],
+    ["tai-2026", ["2026-12-29"], null],
+    ["tai-2026", [], { intento: 1 }],
+  ]) {
+    const empty = await paint(false, {}, programa, days, diagnostico);
+    assert.doesNotMatch(empty.html, /data-go="diagnostico"/);
+    assert.match(empty.html, /data-go="guided"/);
+    assert.match(empty.html, /data-go="study"/);
+  }
 });
 
 test("tiempo agotado: la confirmación abierta se cierra desde fuera y resuelve null una sola vez", async () => {

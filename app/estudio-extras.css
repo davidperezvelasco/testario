@@ -143,7 +143,7 @@
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--of-s2) var(--of-s4);
   padding: 16px 0; border-top: 1px solid var(--of-edge);
 }
-.of .of-extras .archive-item h3 { font-size: 1.05rem; }
+.of .of-extras .archive-item :is(h2, h3) { font-size: 1.05rem; }
 .of .of-extras .archive-item .muted { font-size: .92rem; margin-top: 3px; }
 .of .of-extras .archive-links { display: flex; flex-wrap: wrap; gap: 4px var(--of-s4); margin-top: 6px; }
 .of .of-extras .archive-links .source { margin-top: 0; }

@@ -517,7 +517,7 @@ export function diagnosticoPreguntaHtml(estado, h = {}) {
     <div class="session-head"><strong>Diagnóstico inicial</strong><span class="session-position" id="diag-pos" aria-live="polite">${i + 1} / ${total}</span></div>
     <progress class="session-track" aria-label="Preguntas respondidas" max="${total}" value="${respondidas}"></progress>
     <p class="question-meta">${esc(bloque(q.b))}${Number.isInteger(elegida) ? " · respondida" : " · sin responder"}</p>
-    <h2 id="diag-q" class="question-title" tabindex="-1">${(h.enunciado ?? inline)(q.e)}</h2>
+    <h1 id="diag-q" class="question-title" tabindex="-1">${(h.enunciado ?? inline)(q.e)}</h1>
     <div class="options" role="group" aria-labelledby="diag-q">${opciones}</div>
     <div class="diag-nav">
       <button type="button" class="button" id="diag-prev"${i === 0 ? " disabled" : ""}>‹ Anterior</button>

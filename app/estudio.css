@@ -95,7 +95,7 @@ main:focus { outline: none; }
 .archive-filters label:last-child { align-self: center; }
 .archive-item { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .35rem 1rem;
   padding: .72rem 0; border-top: 1px solid var(--line); }
-.archive-item h3 { font-size: 1rem; margin: 0; }
+.archive-item :is(h2, h3) { font-size: 1rem; margin: 0; }
 .archive-item p { font-size: .85rem; margin: .15rem 0 0; }
 .archive-item .actions { margin: 0; }
 .exam-archive .archive-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
@@ -277,7 +277,7 @@ main:has(.pdf-shelf) .heading h1 { font-size: clamp(1.55rem, 2.5vw, 1.95rem); }
 .exam-roadmap p { margin: 0 0 .55rem; }
 .program-change { border-inline-start: 3px solid var(--brand); padding-inline-start: .5rem; }
 .collection-credit { color: var(--muted); font-size: .85rem; margin-block: .45rem; }
-.collection-rows .archive-item h3 { font-size: 1rem; margin: 0; }
+.collection-rows .archive-item :is(h2, h3) { font-size: 1rem; margin: 0; }
 .collection-rows .archive-item .actions { margin: 0; }
 .topic-details, .priority-method { margin-top: .8rem; font-size: .9rem; }
 .topic-details summary, .priority-method summary { color: var(--brand); font-weight: 650; cursor: pointer; }

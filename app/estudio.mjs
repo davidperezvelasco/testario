@@ -1195,7 +1195,7 @@ function examArchive(form) {
     status.textContent = matches.length ? `${number.format(matches.length)} ${matches.length === 1 ? "resultado" : "resultados"}` : "No hay exámenes para esos filtros.";
     results.innerHTML = matches.slice(0, visible).map((exam, index) => `
       <article class="archive-item">
-        <div class="archive-info"><h3 id="archive-title-${index}">${esc(exam.title)}</h3>
+        <div class="archive-info"><h2 id="archive-title-${index}">${esc(exam.title)}</h2>
           <p class="muted">${[dayLabel(exam.date) || exam.year, exam.organizer,
             exam.count ? `${number.format(exam.count)} preguntas disponibles${keyTag(exam)}` : exam.openCaseIds?.length ? "Práctica escrita" : "Consulta de documentos"]
             .filter(Boolean).map(esc).join(" · ")}</p>
@@ -1983,22 +1983,36 @@ function startReview(items, title) {
   });
 }
 
-function reviewSetup() {
+const recomendarDiagnostico = (programa, conHistorial) =>
+  programa === DIAGNOSTICO_PROGRAMA && !conHistorial && !cards.size && !diagGuardado();
+const accesoDiagnostico = '<button type="button" class="button primary" data-go="diagnostico">Hacer el diagnóstico TAI</button>';
+
+async function reviewSetup() {
   const all = [...cards.values()].filter(card => !excludedReviews.has(card.id));
   const excluded = cards.size - all.length;
   const due = all.filter(c => progress.isDue(c));
   const wrong = all.filter(progress.needsRetry);
   const errata = all.filter(c => c.errata);
   const nada = !due.length && !wrong.length && !errata.length;
+  let diagnosticoRecomendado = false;
+  if (nada && recomendarDiagnostico(getProgram(), false)) {
+    const version = launchVersion;
+    setMain("review", heading("Repaso") + '<p role="status">Cargando historial…</p>');
+    diagnosticoRecomendado = await Promise.all([progress.allStudyDays(), progress.allCaseCompletions()])
+      .then(([days, completions]) => !days.length && !Object.values(completions).some(date => date > 0), () => false);
+    if (version !== launchVersion) return;
+  }
   setMain("review", heading("Repaso") + `
     <section class="panel pad pr-review">
       ${excluded ? `<p role="note">${exclusionNotice(excluded)}</p>` : ""}
-      ${!cards.size ? `<p>Aquí aparecerán las preguntas que falles o marques como duda y, pasados unos días, también las que aciertes, cada vez más espaciadas.</p>
-      <p class="sub">Empieza por un tema o un test y el repaso se llenará con tus propios fallos.</p>
-      <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-cards-empty">Tarjetas rápidas</button><button type="button" class="button" id="review-topics">Ir a Temas</button></div>` :
-      nada ? `<p>Todo al día: no tienes nada pendiente de repasar.</p>
-      <p class="sub">Aquí volverán las preguntas que falles o marques como duda y, pasados unos días, también las que aciertes.</p>
-      <div class="actions"><button type="button" class="button primary" id="review-test">Empezar un test</button><button type="button" class="button" id="review-cards-empty">Tarjetas rápidas</button><button type="button" class="button" id="review-home">Volver al estudio</button></div>` :
+      ${nada ? `<p>${cards.size ? "Todo al día: no tienes nada pendiente de repasar." : "Aquí aparecerán las preguntas que falles o marques como duda y, pasados unos días, las que aciertes."}</p>
+      <h2>Siguiente paso recomendado</h2>
+      <div class="actions">
+        ${diagnosticoRecomendado ? accesoDiagnostico : ""}
+        ${button("Empezar un test", "review-test", diagnosticoRecomendado ? "" : "primary")}
+        ${button("Tarjetas rápidas", "review-cards-empty")}
+        ${cards.size ? button("Volver al estudio", "review-home") : button("Ir a Temas", "review-topics")}
+      </div>` :
       `<div class="actions">
         ${due.length ? button(`Repasar pendientes (${number.format(due.length)})`, "due", "primary") : ""}
         ${wrong.length ? button(`Repetir falladas (${number.format(wrong.length)})`, "mistakes", due.length ? "secondary" : "primary") : ""}
@@ -2100,7 +2114,7 @@ function caseSetup() {
     }
     results.innerHTML = rows.length ? [...groups].map(([label, items]) => {
       const resueltos = items.filter(solved).length;
-      return `<h3 class="case-group-title">${esc(label)} · ${items.length - resueltos} pendientes · ${resueltos} resueltos</h3>
+      return `<h2 class="case-group-title">${esc(label)} · ${items.length - resueltos} pendientes · ${resueltos} resueltos</h2>
       <div class="question-list">${items.map(item => {
         const curso = enCurso(item);
         return `<button type="button" class="case-row${solved(item) ? " is-solved" : ""}" data-case="${esc(item.id)}"><strong>${esc(displayCase(item))}${curso ? `<span class="case-progress-pill">En curso · preg. ${curso}</span>` : ""}</strong>
@@ -3302,6 +3316,7 @@ async function progressView() {
           ${score.format(row.score)} de ${number.format(row.correct + row.wrong + row.blank)} puntos netos
           ${row.ids?.length ? `<button type="button" class="button quiet" data-exam-record="${i}">Ver corrección</button>` : ""}</li>`).join("")}</ul></section>` : ""}
       </details>` : "";
+    const diagnosticoRecomendado = !hasDetail && recomendarDiagnostico(programa, dias.length > 0);
     setMain("progress", heading("Mi progreso") + `<div class="of-extras">
       <section class="panel">
         <label class="field">Oposición activa<select id="progress-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>
@@ -3311,6 +3326,11 @@ async function progressView() {
           ["Fallos por revisar", `<span id="progress-mistakes" aria-live="polite">${fallidas.length ? "…" : "0"}</span>`]])}
         <p class="sub" id="progress-case-mistakes" hidden></p>
       </section>
+      ${hasDetail ? "" : `<section class="panel">
+        <h2>Siguiente paso recomendado</h2>
+        <div class="actions">${diagnosticoRecomendado ? accesoDiagnostico :
+          '<button type="button" class="button primary" data-go="guided">Ir a Temas</button><button type="button" class="button" data-go="study">Empezar un test</button>'}</div>
+      </section>`}
       ${weekPanel(dias)}${detalle}
       <section class="panel">
         <h2>Copia de seguridad</h2>
