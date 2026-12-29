@@ -15,7 +15,7 @@ import{RUTAS as w,hashDeTema as tt}from"./estudio-rutas.mjs";const B=5,z=3,et=ne
     <div class="session-head"><strong>Diagnóstico inicial</strong><span class="session-position" id="diag-pos" aria-live="polite">${a+1} / ${r}</span></div>
     <progress class="session-track" aria-label="Preguntas respondidas" max="${r}" value="${d}"></progress>
     <p class="question-meta">${o(s(u.b))}${Number.isInteger(p)?" · respondida":" · sin responder"}</p>
-    <h2 id="diag-q" class="question-title" tabindex="-1">${(e.enunciado??n)(u.e)}</h2>
+    <h1 id="diag-q" class="question-title" tabindex="-1">${(e.enunciado??n)(u.e)}</h1>
     <div class="options" role="group" aria-labelledby="diag-q">${c}</div>
     <div class="diag-nav">
       <button type="button" class="button" id="diag-prev"${a===0?" disabled":""}>‹ Anterior</button>
