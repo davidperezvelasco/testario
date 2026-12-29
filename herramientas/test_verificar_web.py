@@ -82,6 +82,34 @@ def test_build_publico_real_sin_problemas(tmp_path):
     assert salida["ficheros"] > 400
 
 
+def test_detecta_subpaginas_tai_ausentes_o_con_enlace_roto(tmp_path):
+    web_minima(tmp_path)
+    (tmp_path / "tai").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "tai" / "index.html").write_text('<a href="../estudio.html">e</a>', encoding="utf-8")
+    codigo, salida = correr(tmp_path, tmp_path / "inv.json")
+    assert codigo == 1
+    texto = "\n".join(salida["problemas"])
+    assert "falta tai/test/index.html" in texto
+    assert "falta tai/supuestos/index.html" in texto
+    assert "falta tai/convocatoria/index.html" in texto
+
+    for sub in ("test", "supuestos", "convocatoria"):
+        d = tmp_path / "tai" / sub
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "index.html").write_text(
+            '<a href="../">TAI</a><a href="../../estudio.html?programa=tai">Estudio</a>',
+            encoding="utf-8")
+    codigo, salida = correr(tmp_path, tmp_path / "inv.json")
+    assert codigo == 0
+    assert salida["problemas"] == []
+
+    (tmp_path / "tai" / "test" / "index.html").write_text(
+        '<a href="../no-existe/">Roto</a>', encoding="utf-8")
+    codigo, salida = correr(tmp_path, tmp_path / "inv.json")
+    assert codigo == 1
+    assert any("tai/test/index.html: enlace roto" in p for p in salida["problemas"])
+
+
 def test_el_empaquetado_rechaza_caracteres_rotos(tmp_path):
     bueno, roto = tmp_path / "bien.mjs", tmp_path / "mal.css"
     bueno.write_text("// explicación · último", encoding="utf-8")

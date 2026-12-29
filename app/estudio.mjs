@@ -113,6 +113,17 @@ const heading = (title, copy = "") =>
   `<div class="heading"><h1>${title}</h1>${copy ? `<p>${copy}</p>` : ""}</div>`;
 const get = id => document.getElementById(id);
 
+// Lo que llega del catálogo o de un PDF entra en un atributo solo si es del tipo
+// esperado: un número finito en rango, nunca una cadena que pueda cerrar el atributo.
+const attrNumber = (value, { min = 0, max = 1e9, integer = false, fallback = 0 } = {}) => {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  return Number.isFinite(n) && n >= min && n <= max && (!integer || Number.isInteger(n)) ? n : fallback;
+};
+// Página de un PDF del fondo: entero ≥ 1; 0 si no es válida.
+const pdfPageNumber = value => attrNumber(value, { min: 1, max: 100_000, integer: true });
+// Enlace externo de un catálogo: solo https.
+const secureUrl = url => typeof url === "string" && url.startsWith("https://") ? url : "";
+
 let pdfViewerPromise;
 const loadPdfViewer = () => (pdfViewerPromise ??= import("./estudio-pdf.mjs")
   .catch(error => { pdfViewerPromise = undefined; throw error; }));
@@ -2329,7 +2340,7 @@ async function openPractice(id, fromDownload = undefined) {
           ${glossaryDetails(definitions(question.solution, readings[index]?.target?.id || topic?.id), "topic-sources", "Términos de la solución")}
           </details>` : ""}</li>`).join("")}</ol>
       ${sources.length ? `<details class="topic-sources"><summary>Fuentes (${sources.length})</summary>
-        <ul>${sources.map(item => `<li><a href="${esc(item.url)}" target="_blank" rel="noopener">${esc(item.label || item.url)}</a></li>`).join("")}</ul></details>` : ""}
+        <ul>${sources.map(item => `<li>${secureUrl(item.url) ? `<a href="${esc(item.url)}" target="_blank" rel="noopener">${esc(item.label || item.url)}</a>` : esc(item.label || item.url)}</li>`).join("")}</ul></details>` : ""}
       ${edition.saved || android ? "" : `<button type="button" class="button quiet" data-pack-go="escrito-${esc(id)}">Descargar supuesto</button>`}
     </section></div>`);
   get("open-practice-back").onclick = () => go(fromDownload ? "downloads" : "cases");
@@ -2573,7 +2584,7 @@ function hydrateTopicSheet(entry, materials, table, info, id) {
         <div class="actions">${button("Leer por apartados", "open-topic-reader")}${materials.hasCase ? button("Abrir caso práctico", "open-topic-case") : ""}</div>
         <small class="source">${esc(long?.source ?? entry.source)}${materials.updated ? ` · actualizado ${esc(materials.updated)}` : ""}</small>
         ${(materials.officialSources ?? []).length ? `<details class="topic-sources"><summary>Normativa y documentos oficiales (${materials.officialSources.length})</summary>
-          <ul>${materials.officialSources.map(item => `<li>${esc(item.title)}${item.edition ? ` · ${esc(item.edition)}` : ""}${item.url ? ` · <a href="${esc(item.url)}" target="_blank" rel="noopener">abrir</a>` : ""}</li>`).join("")}</ul></details>` : ""}`;
+          <ul>${materials.officialSources.map(item => `<li>${esc(item.title)}${item.edition ? ` · ${esc(item.edition)}` : ""}${secureUrl(item.url) ? ` · <a href="${esc(item.url)}" target="_blank" rel="noopener">abrir</a>` : ""}</li>`).join("")}</ul></details>` : ""}`;
     },
     resumen: () => `<article class="reading">${readingText(entry.summary)}</article>`,
     esquema: () => `<ul class="topic-outline">${entry.outline.map(item => `<li>${esc(item)}</li>`).join("")}</ul>`,
@@ -2649,7 +2660,9 @@ function pdfEdition(topic, page = 1) {
 }
 
 function collectionPdf(kind, page, label, title) {
-  return `<button type="button" class="quiet" data-collection-pdf="${esc(kind)}" data-collection-page="${page}"
+  const valid = pdfPageNumber(page);
+  if (!valid) return "";
+  return `<button type="button" class="quiet" data-collection-pdf="${esc(kind)}" data-collection-page="${valid}"
     data-collection-title="${esc(title)}">${esc(label)}</button>`;
 }
 
@@ -2660,9 +2673,12 @@ function collectionCredit(collection) {
 function collectionQuestionLinks(question) {
   const collection = directory.pdfCollection;
   const entry = question.collectionRef;
-  if (!directory.pdfBase || !entry || !collection?.documents[entry.kind]) return "";
-  return `<div class="actions">${collectionPdf(entry.kind, entry.page, `Original · p. ${entry.page}`, question.e)}
-    ${collectionPdf(entry.kind, entry.key, `Solucionario · p. ${entry.key}`, question.e)}</div>${collectionCredit(collection)}`;
+  if (!directory.pdfBase || !entry || typeof entry.kind !== "string" ||
+      !Object.hasOwn(collection?.documents ?? {}, entry.kind)) return "";
+  const original = pdfPageNumber(entry.page), key = pdfPageNumber(entry.key);
+  if (!original && !key) return "";
+  return `<div class="actions">${collectionPdf(entry.kind, original, `Original · p. ${original}`, question.e)}
+    ${collectionPdf(entry.kind, key, `Solucionario · p. ${key}`, question.e)}</div>${collectionCredit(collection)}`;
 }
 
 // resume: apertura sin destino propio (Temario, resumen, descargas): continúa
@@ -2678,7 +2694,9 @@ async function openPdf(topic, page = 1, { position, onClose, offset = 0, resume 
   const dialog = document.createElement("dialog");
   dialog.className = "pdf-reader";
   dialog.setAttribute("aria-label", topic.title);
-  dialog.innerHTML = `<study-pdf ${attributes} data-start="${place?.page ?? page}" data-offset="${place?.offset ?? offset}" ${place ? "data-resume" : ""}></study-pdf>`;
+  const start = attrNumber(place?.page ?? page, { min: 1, max: 100_000, integer: true, fallback: 1 });
+  const from = attrNumber(place?.offset ?? offset, { min: 0, max: 1e7 });
+  dialog.innerHTML = `<study-pdf ${attributes} data-start="${start}" data-offset="${from}" ${place ? "data-resume" : ""}></study-pdf>`;
   document.body.append(dialog);
   const viewer = dialog.querySelector("study-pdf");
   viewer.restorePosition(position);
@@ -2803,7 +2821,7 @@ function bindQuestionPdf(q, auto = false, trigger = get("answer-pdf")) {
       const text = closedPosition?.text ?? false;
       const zoom = readingState?.pdfZoom ?? 1;
       reader.dataset.target = target;
-      reader.innerHTML = `<study-pdf ${pdfEdition(topic).attributes} data-start="${start}" data-offset="${section?.offset ?? 0}" data-zoom="${zoom}" ${text ? "data-text" : ""}></study-pdf>`;
+      reader.innerHTML = `<study-pdf ${pdfEdition(topic).attributes} data-start="${attrNumber(start, { min: 1, max: 100_000, integer: true, fallback: 1 })}" data-offset="${attrNumber(section?.offset, { min: 0, max: 1e7 })}" data-zoom="${attrNumber(zoom, { min: .1, max: 10, fallback: 1 })}" ${text ? "data-text" : ""}></study-pdf>`;
       const viewer = reader.querySelector("study-pdf");
       viewer.restorePosition(closedPosition);
       viewer.configure({
@@ -3177,7 +3195,7 @@ function library() {
   const list = prefix => `<div class="question-list">${topicLinks(prefix)}</div>`;
   const cylProgram = (directory.cylPrograms ?? []).map(program =>
     `<details><summary>${esc(program.title)}</summary>
-      <a class="source" href="${esc(program.url)}" target="_blank" rel="noopener">Programa oficial</a>
+      ${secureUrl(program.url) ? `<a class="source" href="${esc(program.url)}" target="_blank" rel="noopener">Programa oficial</a>` : ""}
       <details><summary>Materias comunes</summary>${list(program.id + "-comun-")}</details>
       <details><summary>Materias específicas</summary>${list(program.id + "-especifico-")}</details></details>`).join("");
   setMain("library", heading("Temario") + `<div class="of-extras">` + pdfShelf() + `<details class="panel complementary" ${directory.pdfBase ? "" : "open"}>
@@ -3350,6 +3368,14 @@ async function progressView() {
       const file = e.target.files[0];
       if (!file) return;
       let data;
+      try {
+        // El tamaño se comprueba antes de leer: un fichero enorme no llega a parsearse.
+        progress.checkImportSize(file.size);
+      } catch (error) {
+        e.target.value = "";
+        notify(error.message, 12000);
+        return;
+      }
       try {
         data = JSON.parse(await file.text());
       } catch {

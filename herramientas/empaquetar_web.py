@@ -26,6 +26,7 @@ from empaquetar_estudio import ASSETS
 
 ROOT = Path(__file__).resolve().parents[1]
 SEO_EXTRA = ["og-image.png", "robots.txt", "sitemap.xml", "_redirects", "404.html", ".nojekyll"]
+TAI_SUBPAGINAS = ("test", "supuestos", "convocatoria")
 RASTROS_PROHIBIDOS = ("@PERDIDO", "datos/fondo", "informes/",
                       "Plantilla de academia", "previousId", "previousCaseId",
                       "AcidClawX", "drive-preparatai")
@@ -53,6 +54,7 @@ def aplicar_url_web(destino, base):
         return
     paginas = [("index.html", ""), ("estudio.html", "estudio.html"), ("legal.html", "legal.html")]
     paginas += [(f"{slug}/index.html", f"{slug}/") for slug in ("tai", "gsi", "cyl")]
+    paginas += [(f"tai/{sub}/index.html", f"tai/{sub}/") for sub in TAI_SUBPAGINAS]
     for nombre, pagina in paginas:
         ruta = destino / nombre
         if not ruta.is_file():
@@ -72,6 +74,9 @@ def aplicar_url_web(destino, base):
                      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
                      f'  <url><loc>{base}</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>\n'
                      f'  <url><loc>{base}tai/</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>\n'
+                     f'  <url><loc>{base}tai/test/</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>\n'
+                     f'  <url><loc>{base}tai/supuestos/</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>\n'
+                     f'  <url><loc>{base}tai/convocatoria/</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>0.85</priority></url>\n'
                      f'  <url><loc>{base}gsi/</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>\n'
                      f'  <url><loc>{base}cyl/</loc><lastmod>{hoy}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>\n'
                      f'  <url><loc>{base}estudio.html</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>\n'
@@ -427,6 +432,11 @@ def main():
         if origen.is_file():
             (destino / slug).mkdir(parents=True, exist_ok=True)
             shutil.copyfile(origen, destino / slug / "index.html")
+    for sub in TAI_SUBPAGINAS:
+        origen = app / "tai" / sub / "index.html"
+        if origen.is_file():
+            (destino / "tai" / sub).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(origen, destino / "tai" / sub / "index.html")
     config = json.loads((app / "config-publica.json").read_text(encoding="utf-8"))
     aplicar_url_web(destino, base_web(config.get("urlWeb", "")))
     # La cobertura interna ya no se escribe aquí (publicar_estudio la deja en

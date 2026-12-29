@@ -53,10 +53,11 @@ export function seguirHistorial() {
   const { history } = window;
   const esGuarda = state => state?.testarioAtras === true;
   let armado = esGuarda(history.state), retirando = false, cola;
+  let urlGuardada = armado ? (window.location?.href ?? "") : "";
   const sincronizar = () => {
     if (retirando || Boolean(pendiente()) === armado) return;
-    if (armado) { retirando = true; history.back(); }
-    else { history.pushState({ testarioAtras: true }, ""); armado = true; }
+    if (armado) { retirando = true; history.back(); urlGuardada = ""; }
+    else { history.pushState({ testarioAtras: true }, ""); armado = true; urlGuardada = window.location?.href ?? ""; }
   };
   const programar = () => {
     cola ??= setTimeout(() => { cola = undefined; sincronizar(); }, 0);
@@ -68,10 +69,20 @@ export function seguirHistorial() {
     if (retirando || guarda || !armado) {
       retirando = false;
       armado = guarda;
+      if (armado) urlGuardada = location.href;
+      programar();
+      return;
+    }
+    // Un hash tecleado o un enlace a otra vista cambia la URL: es navegación de
+    // ruta, no Atrás; la guarda no debe cerrar el tema o diálogo actual.
+    if ((window.location?.href ?? "") !== urlGuardada) {
+      armado = false;
+      retirando = false;
       programar();
       return;
     }
     armado = false;
+    urlGuardada = "";
     atras();
     sincronizar();
   });

@@ -444,26 +444,58 @@ export function anchorDelta(boxes, anchor, line) {
 
 const validTime = value => Number.isFinite(value) && value >= 0 && Number.isFinite(+new Date(value));
 
+// Nombres que un objeto ordinario hereda («constructor», «__proto__»…): nunca
+// valen como clave ni identificador de una copia importada.
+export const reservedName = name => typeof name === "string" && (name in Object.prototype || name === "prototype");
+
+// Límites de una copia: holgados para un uso real y acotados para una hostil.
+const GUIDED_LIMITS = { id: 200, title: 2000, read: 5000, positions: 5000, active: 100, history: 1000,
+  groups: 200, position: 1e9, block: 1e6 };
+
 export function validGuidedStudy(row, { time = validTime } = {}) {
-  const id = value => typeof value === "string" && /^[\w:.-]+$/.test(value);
+  const L = GUIDED_LIMITS;
+  const id = value => typeof value === "string" && value.length <= L.id && /^[\w:.-]+$/.test(value) && !reservedName(value);
+  const title = value => typeof value === "string" && value.length <= L.title;
   const object = value => value && typeof value === "object" && !Array.isArray(value);
+  const few = (entries, max) => entries.length <= max;
   const attempt = a => object(a) && id(a.id) && ["checkpoint", "final", "retry"].includes(a.kind) &&
     (a.section === null || id(a.section)) && time(a.date, "guided.date") && Array.isArray(a.items) && a.items.length > 0 && a.items.length <= 20 &&
-    a.items.every(item => object(item) && id(item.id) && (item.section === null || id(item.section)) && typeof item.title === "string") &&
+    a.items.every(item => object(item) && id(item.id) && (item.section === null || id(item.section)) && title(item.title)) &&
     Array.isArray(a.answers) && a.answers.length <= a.items.length &&
     a.answers.every(answer => object(answer) && Number.isInteger(answer.choice) && answer.choice >= 0 &&
       answer.choice < 4 && typeof answer.correct === "boolean" && time(answer.date, "guided.answers.date"));
   return object(row) && id(row.id) && time(row.updated, "guided.updated") && (row.section === null || id(row.section)) &&
-    object(row.positions) && Object.entries(row.positions).every(([key, value]) => id(key) && Number.isFinite(value) && value >= 0) &&
-    (row.anchors === undefined || (object(row.anchors) && Object.entries(row.anchors).every(([key, value]) =>
-      id(key) && object(value) && Number.isInteger(value.block) && value.block >= 0 &&
-      Number.isFinite(value.fraction) && Math.abs(value.fraction) <= 1))) &&
-    Array.isArray(row.read) && row.read.every(id) &&
-    object(row.active) && Object.entries(row.active).every(([key, value]) => id(key) && attempt(value)) &&
-    Array.isArray(row.history) && row.history.every(a => attempt(a) && a.answers.length === a.items.length && object(a) &&
+    object(row.positions) && few(Object.keys(row.positions), L.positions) &&
+    Object.entries(row.positions).every(([key, value]) => id(key) && Number.isFinite(value) && value >= 0 && value <= L.position) &&
+    (row.anchors === undefined || (object(row.anchors) && few(Object.keys(row.anchors), L.positions) &&
+      Object.entries(row.anchors).every(([key, value]) =>
+        id(key) && object(value) && Number.isInteger(value.block) && value.block >= 0 && value.block <= L.block &&
+        Number.isFinite(value.fraction) && Math.abs(value.fraction) <= 1))) &&
+    Array.isArray(row.read) && row.read.length <= L.read && row.read.every(id) &&
+    object(row.active) && few(Object.keys(row.active), L.active) &&
+    Object.entries(row.active).every(([key, value]) => id(key) && attempt(value)) &&
+    Array.isArray(row.history) && row.history.length <= L.history &&
+    row.history.every(a => attempt(a) && a.answers.length === a.items.length && object(a) &&
       a.total === a.items.length && Number.isInteger(a.correct) && a.correct >= 0 && a.correct <= a.total &&
-      Array.isArray(a.groups) && a.groups.every(g => object(g) && typeof g.title === "string" &&
+      Array.isArray(a.groups) && a.groups.length <= L.groups && a.groups.every(g => object(g) && title(g.title) &&
         (g.section === null || id(g.section)) && Number.isInteger(g.total) && Number.isInteger(g.correct) &&
         g.correct >= 0 && g.correct <= g.total));
 }
 
+// Copia solo los campos que la app escribe, de un registro ya validado: lo
+// desconocido que traiga el fichero no llega al almacenamiento.
+export function projectGuidedStudy(row) {
+  const attempt = a => ({ id: a.id, kind: a.kind, section: a.section, date: a.date,
+    items: a.items.map(({ id, section, title }) => ({ id, section, title })),
+    answers: a.answers.map(({ choice, correct, date }) => ({ choice, correct, date })) });
+  const done = a => ({ ...attempt(a), total: a.total, correct: a.correct,
+    groups: a.groups.map(({ section, title, total, correct }) => ({ section, title, total, correct })) });
+  const entries = Object.entries(row.active).map(([key, value]) => [key, attempt(value)]);
+  const clean = { id: row.id, updated: row.updated, section: row.section,
+    positions: Object.fromEntries(Object.entries(row.positions)), read: [...row.read],
+    active: Object.fromEntries(entries), history: row.history.map(done) };
+  if (row.anchors !== undefined) {
+    clean.anchors = Object.fromEntries(Object.entries(row.anchors).map(([key, { block, fraction }]) => [key, { block, fraction }]));
+  }
+  return clean;
+}

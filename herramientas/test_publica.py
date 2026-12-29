@@ -320,6 +320,13 @@ def test_empaquetar_web_absolutiza_seo_solo_con_url_web(tmp_path):
     (tmp_path / "legal.html").write_text(
         '<link rel="canonical" href="./legal.html">'
         '<meta property="og:image" content="./og-image.png">', encoding="utf-8")
+    for sub in ("test", "supuestos", "convocatoria"):
+        d = tmp_path / "tai" / sub
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "index.html").write_text(
+            '<link rel="canonical" href="./">'
+            '<meta property="og:url" content="./">'
+            '<meta property="og:image" content="../../og-image.png">', encoding="utf-8")
     (tmp_path / "sitemap.xml").write_text("<urlset><url><loc>/estudio.html</loc></url></urlset>", encoding="utf-8")
     (tmp_path / "robots.txt").write_text("User-agent: *\nDisallow: /estudio-datos/\n", encoding="utf-8")
     aplicar_url_web(tmp_path, base_web("https://testario.example"))
@@ -327,7 +334,14 @@ def test_empaquetar_web_absolutiza_seo_solo_con_url_web(tmp_path):
         tmp_path / "estudio.html").read_text(encoding="utf-8")
     assert 'content="https://testario.example/og-image.png"' in (
         tmp_path / "legal.html").read_text(encoding="utf-8")
-    assert "https://testario.example/legal.html" in (tmp_path / "sitemap.xml").read_text(encoding="utf-8")
+    sitemap_text = (tmp_path / "sitemap.xml").read_text(encoding="utf-8")
+    for sub in ("test", "supuestos", "convocatoria"):
+        html_sub = (tmp_path / "tai" / sub / "index.html").read_text(encoding="utf-8")
+        assert f'<link rel="canonical" href="https://testario.example/tai/{sub}/">' in html_sub
+        assert f'<meta property="og:url" content="https://testario.example/tai/{sub}/">' in html_sub
+        assert 'content="https://testario.example/og-image.png"' in html_sub
+        assert f"https://testario.example/tai/{sub}/" in sitemap_text
+    assert "https://testario.example/legal.html" in sitemap_text
     assert "Sitemap: https://testario.example/sitemap.xml" in (
         tmp_path / "robots.txt").read_text(encoding="utf-8")
     # Sin urlWeb no se inventa dominio: los ficheros quedan relativos.

@@ -1,5 +1,5 @@
 import { createEmptyCard, fsrs, Rating } from "./vendor/ts-fsrs.mjs";
-import { answerGuided, guidedSummary, validGuidedStudy } from "./estudio-tema.mjs";
+import { answerGuided, guidedSummary, projectGuidedStudy, reservedName, validGuidedStudy } from "./estudio-tema.mjs";
 import { exportPlan, restorePlan, validatePlan } from "./estudio-plan.mjs";
 
 export { Rating };
@@ -501,7 +501,7 @@ export function isDue(card, now = Date.now()) {
 }
 
 // Borradores de supuestos escritos (settings «case:<id>»): viajan en la copia.
-const validCaseId = id => /^[a-z0-9._-]+$/i.test(id);
+const validCaseId = id => typeof id === "string" && id.length <= 200 && /^[a-z0-9._-]+$/i.test(id) && !reservedName(id);
 const validDraft = text => typeof text === "string" && text.length <= 12000;
 
 async function allCaseDrafts() {
@@ -523,6 +523,28 @@ const casePracticeKey = id => `opofuente-caso-${id}-v1`;
 const rubricKey = id => `opofuente-rubrica-${id}`;
 const finishedKey = "opofuente-tandas-terminadas-v1";
 const MAX_FINISHED = 50;
+
+// Límites de una copia importada. Cubren de sobra un uso real (el banco entero
+// son 26.540 preguntas) y acotan la memoria que puede pedir un fichero hostil.
+export const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
+const IMPORT_LIMITS = { cards: 100_000, exams: 10_000, cases: 10_000, guided: 5_000, drafts: 5_000, days: 40_000,
+  practices: 10_000, packs: 1_000, finished: 10_000, text: 500, examIds: 50_000, examBlocks: 1_000 };
+// Una marca de tiempo de otro dispositivo puede adelantarse un poco; más allá
+// no es un reloj descuadrado, y ganaría todas las fusiones por «más reciente».
+const FUTURE_TOLERANCE = 2 * 86_400_000;
+// Un repaso programado puede quedar lejos (el intervalo máximo ronda un siglo).
+const MAX_DUE_AHEAD = 200 * 365 * 86_400_000;
+
+// Rechaza un fichero demasiado grande antes de leerlo y parsearlo.
+export function checkImportSize(size) {
+  if (Number.isFinite(size) && size > MAX_IMPORT_BYTES) {
+    throw Error(`El archivo pesa ${(size / 1048576).toFixed(1)} MB y no parece una copia de Testario (máximo ${MAX_IMPORT_BYTES / 1048576} MB). No se ha cambiado nada.`);
+  }
+}
+
+function checkCount(rows, max, what) {
+  if (rows.length > max) throw Error(`El archivo contiene demasiados ${what} (máximo ${max.toLocaleString("es-ES")}).`);
+}
 
 const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const isText = value => typeof value === "string" && value.length > 0 && value.length <= 500;
@@ -585,7 +607,10 @@ const portable = state => isObject(state) ? cleanPractice({ ...state,
   remaining: state.timed ? state.remaining ?? Math.max(0, state.deadline - state.savedAt || 0) : undefined }) : null;
 
 const validPackKey = (key, state) => isText(state.packId) && /^[a-z0-9._-]+$/i.test(state.packId) &&
-  state.packId !== "__proto__" && key === (state.packShort ? `${state.packId}:15` : state.packId);
+  !reservedName(state.packId) && key === (state.packShort ? `${state.packId}:15` : state.packId);
+
+// Lectura solo de claves propias: una clave heredada («constructor») no existe.
+const own = (map, key) => isObject(map) && Object.hasOwn(map, key) ? map[key] : undefined;
 
 function readStored(key) {
   try { return JSON.parse(localStorage.getItem(key)); }
@@ -652,22 +677,29 @@ function localPractices(omitted) {
 // Se valida todo antes de escribir nada.
 function checkedPractices(data = {}) {
   const fail = () => { throw Error("El archivo contiene una tanda a medias inválida."); };
-  const entries = map => map === undefined ? [] : isObject(map) ? Object.entries(map) : fail();
+  const entries = (map, max = IMPORT_LIMITS.practices) => {
+    if (map === undefined) return [];
+    if (!isObject(map)) fail();
+    const rows = Object.entries(map);
+    if (rows.length > max) throw Error("El archivo contiene demasiadas tandas o supuestos a medias.");
+    return rows;
+  };
   const check = (state, mode) => {
     const clean = cleanPractice(state, true);
-    return clean && (!mode || clean.mode === mode) ? clean : fail();
+    return clean && (!mode || clean.mode === mode) && clean.savedAt <= Date.now() + FUTURE_TOLERANCE ? clean : fail();
   };
   if (!isObject(data)) fail();
   return {
     standard: data.standard === undefined ? undefined : check(data.standard, "study"),
-    packs: entries(data.packs).map(([key, raw]) => {
+    packs: entries(data.packs, IMPORT_LIMITS.packs).map(([key, raw]) => {
       const state = check(raw);
       return validPackKey(key, state) ? [key, state] : fail();
     }),
     cases: entries(data.cases).map(([id, raw]) =>
       validCaseId(id) ? [id, { ...check(raw, "cases"), caseId: id }] : fail()),
     rubrics: entries(data.rubrics).map(([id, marks]) => validCaseId(id) && validMarks(marks) ? [id, marks] : fail()),
-    finished: entries(data.finished).map(row => validFinished(row) ? row : fail()),
+    finished: entries(data.finished, IMPORT_LIMITS.finished).map(row => validFinished(row) && !reservedName(row[0]) &&
+      row[1] <= Date.now() + FUTURE_TOLERANCE ? row : fail()),
   };
 }
 
@@ -692,12 +724,12 @@ function restorePractices({ standard, packs, cases, rubrics, finished }, complet
   }
   if (packs.length) {
     const stored = readStored(packPracticeKey) ?? {};
-    const newer = packs.filter(([key, copy]) => !ended(copy) && replaces(copy, stored[key]));
+    const newer = packs.filter(([key, copy]) => !ended(copy) && replaces(copy, own(stored, key)));
     if (newer.length) put(packPracticeKey, { ...stored, ...Object.fromEntries(newer) });
   }
   for (const [id, copy] of cases) {
     // Un supuesto resuelto después de esa copia no vuelve a quedar a medias.
-    if (ended(copy) || (completions[id] > 0 && completions[id] >= copy.savedAt)) continue;
+    if (ended(copy) || (own(completions, id) > 0 && own(completions, id) >= copy.savedAt)) continue;
     if (replaces(copy, readStored(casePracticeKey(id)))) put(casePracticeKey(id), copy);
   }
   // Las rúbricas no llevan fecha: como los borradores, solo se añaden.
@@ -714,41 +746,67 @@ export async function exportProgress(omitted = []) {
   return { format: "opofuente", version: 1, cards, exams, cases, guided, drafts, days, ...(practices && { practices }), ...(plan && { plan }) };
 }
 
-function validDate(value) {
-  if (value instanceof Date) return Number.isFinite(+value);
-  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return false;
+// Instante de una fecha de ficha (Date o texto) o NaN si no es una fecha real.
+function dateTime(value) {
+  if (value instanceof Date) return +value;
+  if (typeof value !== "string" || !Number.isFinite(Date.parse(value))) return NaN;
   // Date.parse normaliza el 30 de febrero al mes siguiente.
-  return !/^\d{4}-\d{2}-\d{2}/.test(value) || validDay(value.slice(0, 10));
+  return !/^\d{4}-\d{2}-\d{2}/.test(value) || validDay(value.slice(0, 10)) ? Date.parse(value) : NaN;
+}
+
+// `ahead`: cuánto puede adelantarse respecto a ahora (un hecho pasado casi nada;
+// un vencimiento, mucho). Una fecha del futuro lejano no es un reloj descuadrado.
+function validDate(value, ahead = FUTURE_TOLERANCE) {
+  const time = dateTime(value);
+  return Number.isFinite(time) && time <= Date.now() + ahead;
 }
 
 function checkTime(value, field, signed = false) {
-  if (!Number.isFinite(value) || (!signed && value < 0) || !Number.isFinite(+new Date(value))) {
+  if (!Number.isFinite(value) || (!signed && value < 0) || !Number.isFinite(+new Date(value)) ||
+      Math.abs(value) > Date.now() + FUTURE_TOLERANCE) {
     throw Error(`El archivo contiene un registro de progreso inválido. Revisa la fecha de ${field}.`);
   }
   return true;
 }
 
-function validDay(day) {
+function validDay(day, ahead = Infinity) {
   if (typeof day !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
   const date = new Date(day);
-  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === day;
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === day && +date <= ahead;
 }
 
 // La hoja de un simulacro es opcional (las copias antiguas no la traen), pero
 // si viene, cada respuesta tiene que caer en una pregunta de la lista.
 function validExamSheet({ ids, answers, blocks }) {
   if (ids === undefined && answers === undefined && blocks === undefined) return true;
-  const text = value => typeof value === "string" && value.length > 0;
-  return Array.isArray(ids) && ids.length > 0 && ids.every(text) &&
+  const text = value => typeof value === "string" && value.length > 0 && value.length <= IMPORT_LIMITS.text;
+  return Array.isArray(ids) && ids.length > 0 && ids.length <= IMPORT_LIMITS.examIds && ids.every(text) &&
     Boolean(answers) && typeof answers === "object" && !Array.isArray(answers) &&
     Object.entries(answers).every(([index, choice]) => /^(0|[1-9]\d*)$/.test(index) && Number(index) < ids.length &&
       Number.isInteger(choice) && choice >= 0 && choice < 10) &&
-    (blocks === undefined || (Array.isArray(blocks) && blocks.every(text)));
+    (blocks === undefined || (Array.isArray(blocks) && blocks.length <= IMPORT_LIMITS.examBlocks && blocks.every(text)));
 }
 
+const EXAM_FIELDS = ["id", "title", "date", "correct", "wrong", "blank", "score", "denom"];
+// Solo viajan los campos que escribe la app; el resto de la copia se descarta.
+function projectExam(row) {
+  const exam = Object.fromEntries(EXAM_FIELDS.map(field => [field, row[field]]));
+  if (row.ids !== undefined) Object.assign(exam, { ids: [...row.ids],
+    answers: Object.fromEntries(Object.entries(row.answers)) });
+  if (row.blocks !== undefined) exam.blocks = [...row.blocks];
+  return exam;
+}
+
+const CARD_FIELDS = ["id", "block", "updated", "attempts", "hits", "last", "doubt", "errata", "doubtAt", "errataAt",
+  "assisted", "missRecovery"];
+const FSRS_FIELDS = ["stability", "difficulty", "elapsed_days", "scheduled_days", "reps", "lapses", "learning_steps", "state"];
+const MAX_COUNT = 1e7;
+
 function validatedCard(row) {
-  if (!row || typeof row.id !== "string" || !row.id || typeof row.block !== "string" ||
+  const text = value => typeof value === "string" && value.length <= IMPORT_LIMITS.text;
+  if (!row || typeof row.id !== "string" || !row.id || !text(row.id) || typeof row.block !== "string" || !text(row.block) ||
       !Number.isInteger(row.attempts) || !Number.isInteger(row.hits) || row.hits < 0 || row.hits > row.attempts ||
+      row.attempts > MAX_COUNT ||
       ![true, false, null].includes(row.last) || ![undefined, 0, 1].includes(row.missRecovery) ||
       typeof row.doubt !== "boolean" || typeof row.errata !== "boolean" ||
       (row.assisted !== undefined && (!Number.isInteger(row.assisted) || row.assisted < 0 || row.assisted > row.attempts))) {
@@ -759,19 +817,21 @@ function validatedCard(row) {
     const key = `${field}At`;
     if (row[key] !== undefined) checkTime(row[key], `cards.${key}`);
   }
+  const clean = {};
+  for (const field of CARD_FIELDS) if (row[field] !== undefined) clean[field] = row[field];
+  if (row.lastAssisted === true) clean.lastAssisted = true;
   if (row.card !== undefined) {
     const card = row.card;
-    const fields = ["stability", "difficulty", "elapsed_days", "scheduled_days", "reps", "lapses", "learning_steps"];
-    if (!card || ![0, 1, 2, 3].includes(card.state) || fields.some(key => !Number.isFinite(card[key]) || card[key] < 0)) {
+    if (!card || ![0, 1, 2, 3].includes(card.state) ||
+        FSRS_FIELDS.some(key => !Number.isFinite(card[key]) || card[key] < 0 || card[key] > 1e9)) {
       throw Error("El archivo contiene una ficha de repaso inválida.");
     }
-    for (const key of ["due", "last_review"]) {
-      if (key === "last_review" && card[key] == null) continue;
-      if (!validDate(card[key])) throw Error(`La fecha de cards.card.${key} no es válida.`);
-    }
-    return { ...row, card: { ...card, due: new Date(card.due), last_review: card.last_review ? new Date(card.last_review) : undefined } };
+    if (!validDate(card.due, MAX_DUE_AHEAD)) throw Error("La fecha de cards.card.due no es válida.");
+    if (card.last_review != null && !validDate(card.last_review)) throw Error("La fecha de cards.card.last_review no es válida.");
+    clean.card = Object.fromEntries(FSRS_FIELDS.map(key => [key, card[key]]));
+    Object.assign(clean.card, { due: new Date(card.due), last_review: card.last_review ? new Date(card.last_review) : undefined });
   }
-  return row;
+  return clean;
 }
 
 // Una ficha sin respuestas nunca sustituye a otra que las tenga; las migradas
@@ -808,10 +868,12 @@ function mergeGuided(local, copy) {
   const latest = copy.updated > local.updated ? copy : local;
   const older = latest === copy ? local : copy;
   const history = new Map([...local.history, ...copy.history].map(run => [run.id, run]));
-  const active = {};
+  // Un Map: una clave como «__proto__» no puede tocar el prototipo del objeto.
+  const running = new Map();
   for (const [key, run] of [...Object.entries(local.active), ...Object.entries(copy.active)]) {
-    if (!history.has(run.id)) active[key] = Object.hasOwn(active, key) ? keptRun(active[key], run) : run;
+    if (!history.has(run.id)) running.set(key, running.has(key) ? keptRun(running.get(key), run) : run);
   }
+  const active = Object.fromEntries(running);
   const merged = { ...latest, section: latest.section ?? older.section,
     positions: { ...older.positions, ...latest.positions }, active,
     read: [...new Set([...local.read, ...copy.read])],
@@ -828,32 +890,41 @@ export function importProgress(data) {
   if (data?.format !== "opofuente" || data.version !== 1 || !Array.isArray(data.cards) || !Array.isArray(data.exams)) {
     throw Error("Elige un archivo de progreso exportado por Testario.");
   }
+  checkCount(data.cards, IMPORT_LIMITS.cards, "registros de preguntas");
+  checkCount(data.exams, IMPORT_LIMITS.exams, "simulacros");
   const cards = data.cards.map(validatedCard);
   const exams = data.exams.map(row => {
-    if (!row || typeof row.id !== "string" || typeof row.title !== "string" ||
-        ["correct", "wrong", "blank", "score", "denom"].some(key => !Number.isFinite(row[key])) ||
+    if (!row || typeof row.id !== "string" || !row.id || row.id.length > IMPORT_LIMITS.text ||
+        typeof row.title !== "string" || row.title.length > IMPORT_LIMITS.text ||
+        ["correct", "wrong", "blank", "score", "denom"].some(key => !Number.isFinite(row[key]) || Math.abs(row[key]) > 1e6) ||
         ![0, 2, 3, 4].includes(row.denom) || !validExamSheet(row)) throw Error("El archivo contiene un simulacro inválido.");
     checkTime(row.date, "exams.date");
-    return row;
+    return projectExam(row);
   });
+  if (data.cases !== undefined && !isObject(data.cases)) throw Error("El archivo contiene un supuesto inválido.");
   const cases = Object.entries(data.cases ?? {});
+  checkCount(cases, IMPORT_LIMITS.cases, "supuestos");
   for (const [id, date] of cases) {
     if (!validCaseId(id)) throw Error("El archivo contiene un supuesto inválido.");
     checkTime(date, "cases", true); // Una fecha negativa desmarca el supuesto.
   }
   const guided = data.guided ?? [];
-  if (!Array.isArray(guided) || !guided.every(row => validGuidedStudy(row, { time: checkTime }))) {
+  if (!Array.isArray(guided) || guided.length > IMPORT_LIMITS.guided ||
+      !guided.every(row => validGuidedStudy(row, { time: checkTime }))) {
     throw Error("El archivo contiene un progreso de tema no válido.");
   }
+  const topics = guided.map(projectGuidedStudy);
   // Las copias antiguas no traen borradores.
   const drafts = data.drafts ?? {};
   if (typeof drafts !== "object" || Array.isArray(drafts) ||
+      Object.keys(drafts).length > IMPORT_LIMITS.drafts ||
       Object.entries(drafts).some(([id, text]) => !validCaseId(id) || !validDraft(text))) {
     throw Error("El archivo contiene un borrador de supuesto inválido.");
   }
   // Las copias antiguas no traen días: se deducen de sus fechas.
-  const days = data.days ?? knownDays(cards, exams, guided);
-  if (!Array.isArray(days) || !days.every(validDay)) {
+  const days = data.days ?? knownDays(cards, exams, topics);
+  const lastDay = Date.parse(studyDay(Date.now() + FUTURE_TOLERANCE));
+  if (!Array.isArray(days) || days.length > IMPORT_LIMITS.days || !days.every(day => validDay(day, lastDay))) {
     throw Error("El archivo contiene un día de estudio inválido en days.");
   }
   const practices = checkedPractices(data.practices);
@@ -869,7 +940,7 @@ export function importProgress(data) {
         if (lookup.result === undefined) settings.put(text, `case:${id}`);
       };
     }
-    for (const item of guided) {
+    for (const item of topics) {
       const key = guidedKey(item.id);
       const lookup = settings.get(key);
       lookup.onsuccess = () => {

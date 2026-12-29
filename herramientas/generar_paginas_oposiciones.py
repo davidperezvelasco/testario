@@ -104,6 +104,9 @@ def body_for(pid, program, cfg):
     other = "".join(
         f'<a href="../{c["slug"]}/">{esc(c["nombre"])}</a>'
         for k, c in CONFIG.items() if k != pid)
+    subpages = ('<p class="lead">Recursos TAI: <a href="./test/">test gratis</a> · '
+                '<a href="./supuestos/">supuestos prácticos</a> · '
+                '<a href="./convocatoria/">convocatoria 2026</a>.</p>') if pid == "tai-2026" else ""
     return f"""<!doctype html>
 <html lang="es">
 <head>
@@ -153,6 +156,7 @@ def body_for(pid, program, cfg):
       <div class="step"><strong>3. Simulacro</strong><span class="muted">Entrena con tiempo y penalización reales de la convocatoria.</span></div>
       <div class="step"><strong>4. Repaso</strong><span class="muted">Vuelve a los fallos y dudas con repetición espaciada hasta el examen.</span></div>
     </div>
+    {subpages}
     <div class="cta"><div><h2>Empieza a practicar {esc(cfg['nombre'])}</h2><p>Sin registro obligatorio. Tu progreso se queda en tu dispositivo.</p></div><a class="btn lime" href="../estudio.html?programa={esc(cfg['slug'])}">{esc(cfg['practica'])}</a></div>
     <h2>Preguntas frecuentes</h2>
     {faq_html}
@@ -163,13 +167,261 @@ def body_for(pid, program, cfg):
 """
 
 
+TAI_SUBPAGINAS = ("test", "supuestos", "convocatoria")
+
+
+def _subpagina_html(*, slug_ruta, title, description, eyebrow, h1, lead_html,
+                    content_html, cta_title, cta_text, cta_label, faq,
+                    other_tai_links, og_image_alt="Testario, estudio de oposiciones TAI 2026"):
+    faq_html = "".join(f"<details><summary>{esc(q)}</summary><p>{esc(a)}</p></details>" for q, a in faq)
+    ld_faq = {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [
+        {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faq]}
+    ld_crumb = {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": 1, "name": "Testario", "item": "../../"},
+        {"@type": "ListItem", "position": 2, "name": "TAI 2026", "item": "../"},
+        {"@type": "ListItem", "position": 3, "name": eyebrow.split("·")[-1].strip(), "item": "./"},
+    ]}
+    nav_tai = "".join(f'<a href="{esc(href)}">{esc(label)}</a>' for href, label in other_tai_links)
+    return f"""<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#103f36">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101c19">
+  <meta name="description" content="{esc(description)}">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Testario">
+  <meta property="og:locale" content="es_ES">
+  <meta property="og:title" content="{esc(title)}">
+  <meta property="og:description" content="{esc(description)}">
+  <meta property="og:url" content="./">
+  <meta property="og:image" content="../../og-image.png">
+  <meta property="og:image:alt" content="{esc(og_image_alt)}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{esc(title)}">
+  <meta name="twitter:description" content="{esc(description)}">
+  <meta name="twitter:image" content="../../og-image.png">
+  <link rel="canonical" href="./">
+  <title>{esc(title)}</title>
+  <link rel="icon" href="../../estudio-icon-192.png">
+  <link rel="manifest" href="../../estudio.webmanifest">
+  <script type="application/ld+json">{json.dumps(ld_faq, ensure_ascii=False)}</script>
+  <script type="application/ld+json">{json.dumps(ld_crumb, ensure_ascii=False)}</script>
+  <style>{STYLE}</style>
+</head>
+<body>
+  <header><div class="wrap bar"><a class="brand" href="../../">Testario</a><a class="btn" href="../../estudio.html?programa=tai">Empezar gratis</a></div></header>
+  <main class="wrap">
+    <nav aria-label="Ruta de navegación" class="muted" style="font-size:.9rem;margin-bottom:14px"><a href="../../">Inicio</a> · <a href="../">TAI 2026</a> · {esc(slug_ruta)}</nav>
+    <p class="eyebrow">{esc(eyebrow)}</p>
+    <h1>{esc(h1)}</h1>
+    {lead_html}
+    {content_html}
+    <div class="cta"><div><h2>{esc(cta_title)}</h2><p>{esc(cta_text)}</p></div><a class="btn lime" href="../../estudio.html?programa=tai">{esc(cta_label)}</a></div>
+    <h2>Preguntas frecuentes</h2>
+    {faq_html}
+  </main>
+  <footer><div class="wrap"><nav aria-label="Secciones TAI y otras oposiciones"><a href="../">TAI 2026</a>{nav_tai}<a href="../../gsi/">GSI 2026</a><a href="../../cyl/">Soporte Informático CyL</a><a href="../../">Inicio</a></nav><p>© 2026 Testario · Proyecto independiente de estudio · <a href="../../legal.html#aviso-legal">Aviso legal</a> · <a href="../../legal.html#privacidad">Privacidad</a></p></div></footer>
+</body>
+</html>
+"""
+
+
+def generar_subpaginas_tai():
+    program = json.loads((PROGRAMAS / "tai-2026.json").read_text(encoding="utf-8"))
+    bloques = blocks_of(program)
+    temas = program.get("temas", [])
+    por_bloque = {}
+    for tema in temas:
+        por_bloque.setdefault(int(tema.get("bloque") or 0), []).append(tema)
+    url_boe = program.get("url") or "https://www.boe.es/diario_boe/txt.php?id=BOE-A-2026-24839"
+    fuente = program.get("fuente") or "BOE-A-2026-24839, Resolución de 24 de noviembre de 2026, anexo V"
+
+    # 1. /tai/test/
+    bloques_cards = "".join(
+        f'<article><h3>Bloque {b["bloque"]} · {len(por_bloque.get(int(b["bloque"]), []))} temas</h3>'
+        f'<p class="muted">{esc(b["titulo"])}</p></article>'
+        for b in bloques
+    )
+    test_content = f"""
+    <div class="grid" style="margin-top:26px">
+      <article><h3>Diagnóstico de 15 preguntas</h3><p class="muted">Sin registro obligatorio y sin tarjeta. Comprueba tu punto de partida por bloques en pocos minutos.</p></article>
+      <article><h3>Corrección razonada</h3><p class="muted">Cada pregunta corregida incluye explicación y, cuando está disponible, referencia al apartado del temario o fuente oficial.</p></article>
+      <article><h3>Estudio sin conexión</h3><p class="muted">Aplicación web instalable: descarga temas y tests para practicar en cualquier lugar y guarda tu progreso en tu dispositivo.</p></article>
+    </div>
+    <h2>Bloques incluidos en el test TAI 2026</h2>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">{bloques_cards}</div>
+    <h2>Cómo entrenar con los tests de TAI</h2>
+    <div class="steps">
+      <div class="step"><strong>1. Tanda inicial de 15 preguntas</strong><span class="muted">Detecta en qué bloques de los {len(temas)} temas necesitas reforzar más.</span></div>
+      <div class="step"><strong>2. Práctica por bloque o tema</strong><span class="muted">Refuerza normativa (Bloque 1) o materias técnicas (Bloques 2, 3 y 4) a tu ritmo.</span></div>
+      <div class="step"><strong>3. Simulacros con penalización 1/3</strong><span class="muted">Entrena en condiciones de examen: 120 minutos, cuestionario de 80+5 y supuesto de 20+5.</span></div>
+      <div class="step"><strong>4. Repaso de fallos</strong><span class="muted">Vuelve a las preguntas falladas o dudosas con repetición espaciada antes de la prueba.</span></div>
+    </div>
+    <p class="muted">¿Buscas la parte práctica o las bases oficiales? Consulta <a href="../supuestos/">supuestos prácticos TAI resueltos</a>, la <a href="../convocatoria/">guía de la convocatoria TAI 2026</a> o vuelve a la <a href="../">página principal de TAI 2026</a>.</p>
+    """
+    test_html = _subpagina_html(
+        slug_ruta="Test gratis",
+        title="Test TAI gratis 2026 · Preguntas y simulacro | Testario",
+        description="Haz 15 preguntas tipo test de TAI (C1) gratis, sin registro y con explicación. Entrena por bloques y estudia sin conexión.",
+        eyebrow="TAI 2026 · Test gratis",
+        h1="Test TAI gratis 2026: practica preguntas y simulacros",
+        lead_html=(
+            '<p class="lead">Empieza con una tanda gratuita de 15 preguntas de Técnico Auxiliar de Informática (C1), sin registro y con corrección razonada.</p>'
+            '<p class="lead">Entrena los 4 bloques oficiales del temario (34 temas) y simula el ejercicio único con tiempo y penalización de 1/3 por error.</p>'
+            '<p><a class="btn lime" href="../../estudio.html?programa=tai">Haz 15 preguntas gratis</a></p>'
+        ),
+        content_html=test_content,
+        cta_title="Pon a prueba tu nivel en TAI 2026",
+        cta_text="15 preguntas de diagnóstico gratis, sin registro. Tu progreso se guarda en tu dispositivo.",
+        cta_label="Haz 15 preguntas gratis",
+        faq=[
+            ("¿Tengo que registrarme para hacer el test TAI gratis?", "No. Puedes empezar una tanda de 15 preguntas sin crear cuenta ni introducir tarjeta; el progreso se conserva en tu dispositivo."),
+            ("¿Las preguntas tienen explicación y referencia?", "Cada pregunta corregida muestra una explicación y, cuando está disponible, la referencia al apartado del temario o a la fuente. Las claves dudosas se señalan."),
+            ("¿Puedo practicar simulacros con la penalización real?", "Sí. El ejercicio oficial resta 1/3 por respuesta errónea y exige al menos 25 de 50 puntos en cada parte; en Testario puedes entrenar con tiempo y penalización."),
+            ("¿Puedo estudiar sin conexión a internet?", "Sí. La aplicación web instalable permite descargar temas, tests y material para estudiar sin conexión."),
+        ],
+        other_tai_links=[("../supuestos/", "Supuestos TAI"), ("../convocatoria/", "Convocatoria TAI 2026")],
+    )
+
+    # 2. /tai/supuestos/
+    sup_content = """
+    <div class="grid" style="margin-top:26px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
+      <article>
+        <h3>Itinerario II + III · Desarrollo de sistemas</h3>
+        <p class="muted">Combina <strong>Tecnología básica</strong> (Bloque 2, 6 temas) con <strong>Desarrollo de sistemas</strong> (Bloque 3, 9 temas): modelado de datos, SQL, programación, POO, arquitecturas web y control de versiones.</p>
+      </article>
+      <article>
+        <h3>Itinerario II + IV · Sistemas y comunicaciones</h3>
+        <p class="muted">Combina <strong>Tecnología básica</strong> (Bloque 2, 6 temas) con <strong>Sistemas y comunicaciones</strong> (Bloque 4, 10 temas): administración de sistemas, almacenamiento y backup, redes, TCP/IP y seguridad.</p>
+      </article>
+    </div>
+    <h2>Estructura oficial del supuesto práctico TAI</h2>
+    <div class="card">
+      <ul>
+        <li><strong>Elección de itinerario:</strong> en el ejercicio único se elige un supuesto práctico entre dos opciones (bloques <strong>II+III</strong> o bloques <strong>II+IV</strong>).</li>
+        <li><strong>Número de preguntas:</strong> <strong>20 preguntas evaluables + 5 de reserva</strong> (formato 20+5).</li>
+        <li><strong>Tiempo conjunto:</strong> el cuestionario (80+5) y el supuesto (20+5) comparten una única sesión de <strong>120 minutos</strong>.</li>
+        <li><strong>Penalización:</strong> cada respuesta errónea resta <strong>1/3</strong> del valor de un acierto.</li>
+        <li><strong>Calificación mínima:</strong> cada parte se califica de 0 a 50 puntos y exige un mínimo de <strong>25 puntos</strong> para superar el ejercicio.</li>
+      </ul>
+    </div>
+    <p class="muted">Fuente: {fuente} · <a href="{url_boe}" rel="noopener">consultar convocatoria oficial en el BOE</a>.</p>
+    <h2>Cómo entrenar los supuestos paso a paso</h2>
+    <div class="steps">
+      <div class="step"><strong>1. Elige tu itinerario (II+III o II+IV)</strong><span class="muted">Centra la práctica en el perfil técnico que mejor se ajuste a tu base, sin descuidar el Bloque 2 común.</span></div>
+      <div class="step"><strong>2. Resuelve bajo formato 20+5</strong><span class="muted">Lee el enunciado completo antes de responder y controla el tiempo compartido con el cuestionario.</span></div>
+      <div class="step"><strong>3. Revisa la explicación de cada pregunta</strong><span class="muted">Comprueba por qué la opción correcta se ajusta al escenario y qué apartado del temario la respalda.</span></div>
+      <div class="step"><strong>4. Mide el riesgo con penalización 1/3</strong><span class="muted">Identifica cuándo compensa arriesgar y cuándo dejar en blanco para asegurar el corte de 25 sobre 50.</span></div>
+    </div>
+    <p class="muted">Continúa preparando TAI 2026 en <a href="../test/">test TAI gratis</a>, revisa los datos oficiales en <a href="../convocatoria/">convocatoria TAI 2026</a> o vuelve a <a href="../">TAI 2026</a>.</p>
+    """.format(fuente=esc(fuente), url_boe=esc(url_boe))
+    sup_html = _subpagina_html(
+        slug_ruta="Supuestos prácticos",
+        title="Supuestos prácticos TAI (II+III y II+IV) | Testario",
+        description="Practica supuestos prácticos TAI resueltos paso a paso: itinerarios II+III y II+IV, formato oficial 20+5 y penalización 1/3.",
+        eyebrow="TAI 2026 · Supuestos prácticos",
+        h1="Supuestos prácticos TAI resueltos: itinerarios II+III y II+IV",
+        lead_html=(
+            '<p class="lead">Prepara la segunda parte del ejercicio único de Técnico Auxiliar de Informática (C1) con supuestos tipo test organizados por los itinerarios oficiales II+III y II+IV.</p>'
+            '<p class="lead">Formato oficial: 20 preguntas + 5 de reserva, con penalización de 1/3 por error y mínimo de 25 puntos sobre 50.</p>'
+            '<p><a class="btn lime" href="../../estudio.html?programa=tai">Practicar supuestos TAI</a></p>'
+        ),
+        content_html=sup_content,
+        cta_title="Entrena supuestos prácticos de TAI 2026",
+        cta_text="Elige itinerario II+III o II+IV y revisa cada fallo con explicación en Testario.",
+        cta_label="Probar supuesto en Testario",
+        faq=[
+            ("¿Qué diferencia hay entre los itinerarios II+III y II+IV?", "Ambos incluyen Tecnología básica (Bloque 2). El itinerario II+III añade Desarrollo de sistemas (Bloque 3) y el II+IV añade Sistemas y comunicaciones (Bloque 4)."),
+            ("¿Cuántas preguntas tiene el supuesto práctico de TAI?", "Consta de 20 preguntas puntuables más 5 de reserva (20+5), dentro de un ejercicio único de 120 minutos junto al cuestionario."),
+            ("¿Cuánto restan los fallos en el supuesto?", "Cada error resta 1/3 del valor de una respuesta correcta. La parte del supuesto se califica de 0 a 50 puntos y exige al menos 25."),
+            ("¿Puedo acceder a los supuestos desde el móvil o sin internet?", "Sí. Testario es una aplicación web instalable que guarda tu progreso en el dispositivo y permite estudiar sin conexión."),
+        ],
+        other_tai_links=[("../test/", "Test TAI gratis"), ("../convocatoria/", "Convocatoria TAI 2026")],
+    )
+
+    # 3. /tai/convocatoria/
+    temario_html = "".join(
+        f'<section class="block"><h3>Bloque {b["bloque"]} · {esc(b["titulo"])}</h3><ul>'
+        + "".join(
+            f'<li><strong>{esc(t.get("id", ""))}</strong> · {esc(t.get("epigrafe", t.get("titulo", "")))}'
+            + (f' <span class="muted">(Novedad 2026: {esc(t["novedad_2026"])})</span>' if t.get("novedad_2026") else "")
+            + "</li>"
+            for t in por_bloque.get(int(b["bloque"]), [])
+        )
+        + "</ul></section>"
+        for b in bloques
+    )
+    conv_content = f"""
+    <div class="grid" style="margin-top:26px">
+      <article><h3>Plazas convocadas</h3><p class="muted"><strong>1.103 plazas</strong> de ingreso libre y <strong>310 plazas</strong> de promoción interna (PI), según la convocatoria BOE-A-2026-24839.</p></article>
+      <article><h3>Ejercicio único · 120 min</h3><p class="muted">Cuestionario de <strong>80+5</strong> preguntas y supuesto práctico (II+III o II+IV) de <strong>20+5</strong> preguntas en la misma sesión.</p></article>
+      <article><h3>Calificación y corte</h3><p class="muted">Cada error resta <strong>1/3</strong>. Cada parte se puntúa de 0 a 50 y exige un mínimo de <strong>25/50</strong> para aprobar.</p></article>
+    </div>
+    <h2>Resumen de datos verificados</h2>
+    <div class="card">
+      <ul>
+        <li><strong>Referencia oficial:</strong> {esc(fuente)}.</li>
+        <li><strong>Cuerpo:</strong> {esc(program.get("titulo", "Técnicos Auxiliares de Informática de la AGE (ingreso libre)"))}.</li>
+        <li><strong>Plazas:</strong> 1.103 plazas libres y 310 de promoción interna.</li>
+        <li><strong>Temario:</strong> {len(temas)} temas repartidos en {len(bloques)} bloques.</li>
+        <li><strong>Estructura del examen:</strong> {esc(program.get("examen", ""))}</li>
+        <li><strong>Enlace oficial:</strong> <a href="{esc(url_boe)}" rel="noopener">BOE-A-2026-24839 en el Boletín Oficial del Estado</a>.</li>
+      </ul>
+    </div>
+    <h2>Temario oficial TAI 2026 ({len(temas)} temas)</h2>
+    {temario_html}
+    <p class="muted">Las bases, plazos y plantillas oficiales publicadas en el BOE y por el órgano convocante prevalecen siempre sobre cualquier material de práctica. Sigue con <a href="../test/">test TAI gratis</a>, <a href="../supuestos/">supuestos prácticos TAI</a> o vuelve a <a href="../">TAI 2026</a>.</p>
+    """
+    conv_html = _subpagina_html(
+        slug_ruta="Convocatoria 2026",
+        title="Convocatoria TAI 2026: BOE, temario y plazas | Testario",
+        description="Guía de la convocatoria TAI 2026 (BOE-A-2026-24839): 1.103 plazas libres y 310 PI, 34 temas, 120 min, test 80+5 y supuesto 20+5.",
+        eyebrow="TAI 2026 · Convocatoria oficial",
+        h1="Convocatoria TAI 2026: plazas, examen y temario oficial",
+        lead_html=(
+            '<p class="lead">Datos clave verificados de la convocatoria de Técnico Auxiliar de Informática de la AGE (BOE-A-2026-24839): plazas, estructura del ejercicio único y los 34 temas oficiales.</p>'
+            f'<p class="muted">Fuente: {esc(fuente)} · <a href="{esc(url_boe)}" rel="noopener">consultar convocatoria oficial en el BOE</a>.</p>'
+            '<p><a class="btn lime" href="../../estudio.html?programa=tai">Empezar diagnóstico TAI</a></p>'
+        ),
+        content_html=conv_content,
+        cta_title="Empieza tu diagnóstico TAI 2026",
+        cta_text="Haz 15 preguntas gratis sin registro y detecta tus bloques prioritarios.",
+        cta_label="Empezar diagnóstico TAI",
+        faq=[
+            ("¿Cuántas plazas se convocan en TAI 2026?", "La convocatoria BOE-A-2026-24839 recoge 1.103 plazas de ingreso libre y 310 de promoción interna (PI)."),
+            ("¿Cuántos temas tiene el temario oficial?", "El temario oficial de TAI 2026 consta de 34 temas distribuidos en 4 bloques."),
+            ("¿Cómo es el examen de TAI 2026?", "Es un ejercicio único de 120 minutos compuesto por un cuestionario de 80 preguntas (+5 de reserva) y un supuesto práctico a elegir entre II+III o II+IV de 20 preguntas (+5 de reserva). Cada error resta 1/3 y cada parte exige 25 puntos sobre 50."),
+            ("¿Testario es un sitio oficial?", "No. Testario es un proyecto independiente de estudio. Consulta siempre el BOE y la web oficial del órgano convocante para plazos y resoluciones."),
+        ],
+        other_tai_links=[("../test/", "Test TAI gratis"), ("../supuestos/", "Supuestos TAI")],
+    )
+
+    salidas = {
+        "test": test_html,
+        "supuestos": sup_html,
+        "convocatoria": conv_html,
+    }
+    for sub, contenido in salidas.items():
+        target = APP / "tai" / sub / "index.html"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(contenido, encoding="utf-8", newline="\n")
+        print(target.relative_to(ROOT))
+
+
 def main():
+    import sys
+    if "--solo-subpaginas-tai" in sys.argv[1:]:
+        generar_subpaginas_tai()
+        return
     for pid, cfg in CONFIG.items():
         program = json.loads((PROGRAMAS / f"{pid}.json").read_text(encoding="utf-8"))
         target = APP / cfg["slug"] / "index.html"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(body_for(pid, program, cfg), encoding="utf-8", newline="\n")
         print(target.relative_to(ROOT))
+    generar_subpaginas_tai()
 
 
 if __name__ == "__main__":

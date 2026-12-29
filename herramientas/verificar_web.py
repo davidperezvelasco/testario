@@ -182,7 +182,14 @@ def main(argv=None):
             if es_local(ref) and not ref.startswith("estudio-datos/.descarga-") and ref not in hay:
                 problemas.append(f"SHELL del SW ausente: {ref}")
 
-    for page in ("index.html", "estudio.html", "legal.html", "404.html", "tai/index.html", "gsi/index.html", "cyl/index.html"):
+    if "tai/index.html" in hay:
+        for sub in ("tai/test/index.html", "tai/supuestos/index.html", "tai/convocatoria/index.html"):
+            if sub not in hay:
+                problemas.append(f"falta {sub}")
+
+    for page in ("index.html", "estudio.html", "legal.html", "404.html",
+                 "tai/index.html", "tai/test/index.html", "tai/supuestos/index.html",
+                 "tai/convocatoria/index.html", "gsi/index.html", "cyl/index.html"):
         p = web / page
         if not p.is_file():
             continue
