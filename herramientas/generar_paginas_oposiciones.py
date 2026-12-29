@@ -246,7 +246,7 @@ def generar_subpaginas_tai():
     )
     test_content = f"""
     <div class="grid" style="margin-top:26px">
-      <article><h3>Diagnóstico de 15 preguntas</h3><p class="muted">Sin registro obligatorio y sin tarjeta. Comprueba tu punto de partida por bloques en pocos minutos.</p></article>
+      <article><h3>Tanda de 15 preguntas</h3><p class="muted">Sin registro obligatorio y sin tarjeta. Comprueba tu punto de partida por bloques en pocos minutos.</p></article>
       <article><h3>Corrección razonada</h3><p class="muted">Cada pregunta corregida incluye explicación y, cuando está disponible, referencia al apartado del temario o fuente oficial.</p></article>
       <article><h3>Estudio sin conexión</h3><p class="muted">Aplicación web instalable: descarga temas y tests para practicar en cualquier lugar y guarda tu progreso en tu dispositivo.</p></article>
     </div>
@@ -274,7 +274,7 @@ def generar_subpaginas_tai():
         ),
         content_html=test_content,
         cta_title="Pon a prueba tu nivel en TAI 2026",
-        cta_text="15 preguntas de diagnóstico gratis, sin registro. Tu progreso se guarda en tu dispositivo.",
+        cta_text="15 preguntas gratis para empezar, sin registro. Tu progreso se guarda en tu dispositivo.",
         cta_label="Haz 15 preguntas gratis",
         faq=[
             ("¿Tengo que registrarme para hacer el test TAI gratis?", "No. Puedes empezar una tanda de 15 preguntas sin crear cuenta ni introducir tarjeta; el progreso se conserva en tu dispositivo."),

@@ -884,6 +884,15 @@ function examTimeLeft(exam) {
   return `${minutes === 1 ? "queda" : "quedan"} ${minutes} min`;
 }
 
+function studyTotalForProgram(program) {
+  const scope = programScope(program);
+  const rows = directory.studyIndex ?? [];
+  if (!scope || !rows.length) return directory.counts?.con_clave;
+  const total = rows.filter(([block, topic]) => matchesStudyScope(block, topic, scope))
+    .reduce((sum, row) => sum + (Number(row[5]) || 0), 0);
+  return total || directory.counts?.con_clave;
+}
+
 async function home() {
   const version = ++launchVersion;
   homeVersion = version;
@@ -935,7 +944,8 @@ async function home() {
   // Sin historial, Inicio enseña además de la lectura guiada los otros tres
   // caminos con su cifra real, y una línea de confianza sobria al pie.
   const sinHistorial = !guidedPrimary && !saved && !pausedExam;
-  const totalTests = directory.counts?.con_clave;
+  let totalTests = directory.counts?.con_clave;
+  try { totalTests = studyTotalForProgram(libraryChoice.program); } catch { /* Pruebas aisladas sin catálogo de programas. */ }
   const totalCasos = (directory.cases?.length ?? 0) + (directory.openCases?.length ?? 0);
   const totalExamenes = directory.exams?.length;
   const accesosTiles = `
@@ -1945,8 +1955,9 @@ async function reviewSources(items, recovery = false) {
   const lost = missing();
   partial ||= lost > 0 && !fullBank();
   const excluded = items.filter(c => references.has(c.id) && !usableForStudy(references.get(c.id)));
-  if (excluded.length) {
-    for (const c of excluded) excludedReviews.add(c.id);
+  const gone = !partial && lost ? items.filter(c => !references.has(c.id)) : [];
+  if (excluded.length || gone.length) {
+    for (const c of [...excluded, ...gone]) excludedReviews.add(c.id);
     try {
       localStorage.setItem(exclusionKey, JSON.stringify({ built: directory.built, ids: [...excludedReviews] }));
     } catch { /* En memoria mientras dure la sesión. */ }

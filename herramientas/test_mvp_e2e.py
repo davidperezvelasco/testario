@@ -47,9 +47,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class Servidor(socketserver.ThreadingTCPServer):
+    request_queue_size = 64
+    allow_reuse_address = True
+
+
 def servir():
     manejador = functools.partial(Handler, directory=str(WEB))
-    servidor = socketserver.ThreadingTCPServer(("127.0.0.1", 0), manejador)
+    servidor = Servidor(("127.0.0.1", 0), manejador)
     servidor.daemon_threads = True
     threading.Thread(target=servidor.serve_forever, daemon=True).start()
     return servidor, f"http://127.0.0.1:{servidor.server_address[1]}"
