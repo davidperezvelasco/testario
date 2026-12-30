@@ -984,3 +984,108 @@ def test_cli_context_rerank_flag(tmp_path, capsys, monkeypatch):
     assert rc == 0
     data = json.loads(capsys.readouterr().out)
     assert data["rerank"] is True and data["total"] >= 1
+
+
+# --- Soporte CyL y SIN_CLASIFICAR -------------------------------------------
+
+def _cyl_and_unclassified_db(tmp_path: Path) -> Path:
+    db_path = tmp_path / "cyl-rag.sqlite3"
+    sha_cyl_c02 = "a1" * 32
+    sha_cyl_e14 = "a2" * 32
+    sha_sin = "a3" * 32
+    sha_tai = "a4" * 32
+    sha_otro = "a5" * 32
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.executescript(SCHEMA)
+        routes = [
+            (str(tmp_path / "cyl-c02.pdf"), -1, "cyl-soporte-2026/cyl-c02.pdf", 1200, 1, ".pdf", None,
+             "CYL", None, 1, sha_cyl_c02, "indexed", None),
+            (str(tmp_path / "cyl-e14.pdf"), -1, "cyl-soporte-2026/cyl-e14.pdf", 1500, 1, ".pdf", None,
+             "CYL", None, 1, sha_cyl_e14, "indexed", None),
+            (str(tmp_path / "rfc9110.txt"), -1, "estandares/rfc/rfc9110.txt", 900, 1, ".txt", None,
+             "SIN_CLASIFICAR", None, 1, sha_sin, "indexed", None),
+            (str(tmp_path / "tai-only.pdf"), -1, "tai/tai-only.pdf", 800, 1, ".pdf", None,
+             "TAI", None, 1, sha_tai, "indexed", None),
+            (str(tmp_path / "guardia.pdf"), -1, "GUARDIA-CIVIL/tema.pdf", 700, 1, ".pdf", None,
+             "OTRO", None, 1, sha_otro, "excluded", None),
+        ]
+        conn.executemany("INSERT INTO routes VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", routes)
+        passages = [
+            (sha_cyl_c02, 2, "", "PDF", "legislación", "",
+             "cyl-c02.pdf", "El Estatuto de Autonomía de Castilla y León regula las Cortes de Castilla y León."),
+            (sha_cyl_e14, 5, "", "PDF", "sistemas", "",
+             "cyl-e14.pdf", "El Visor de eventos en servidores Windows permite supervisar sucesos del sistema."),
+            (sha_sin, 1, "", "Texto", "redes", "",
+             "rfc9110.txt", "RFC 9110 especifica la semántica HTTP y el código 404 Not Found."),
+            (sha_tai, 1, "", "PDF", "desarrollo", "3.2",
+             "tai-only.pdf", "Recursividad exclusiva de TAI en el bloque de desarrollo."),
+            (sha_otro, 1, "", "PDF", "legislación", "",
+             "guardia.pdf", "Temario excluido de Guardia Civil sobre Cortes de Castilla y León."),
+        ]
+        for sha, page, anchor, method, matter, topic, title, body in passages:
+            cur = conn.execute(
+                "INSERT INTO passages VALUES(?,?,?,?,?,?,?,?)",
+                (sha, page, anchor, method, matter, topic, title, body),
+            )
+            conn.execute("INSERT INTO passage_ids VALUES(?,?)", (sha, cur.lastrowid))
+        conn.commit()
+    return db_path
+
+
+def test_cyl_and_sin_clasificar_context_prompt_and_cobertura(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    db = _cyl_and_unclassified_db(tmp_path)
+
+    # context --exam CYL recupera por tema cyl-c02, expone topic='cyl-c02' y excluye OTRO/TAI
+    res_cyl = rag_estudio.retrieve_context(db, exam="CYL", topic="cyl-c02", query="Cortes Castilla", limit=5)
+    assert res_cyl["available"] is True
+    assert res_cyl["topic"] == "cyl-c02"
+    assert "Estatuto de Autonomía" in res_cyl["topic_epigrafe"]
+    assert res_cyl["total"] == 1
+    assert res_cyl["results"][0]["exam"] == "CYL"
+    assert res_cyl["results"][0]["topic"] == "cyl-c02"
+
+    # SIN_CLASIFICAR transversal visible desde TAI, CYL y filtro directo SIN_CLASIFICAR
+    res_tai_rfc = rag_estudio.retrieve_context(db, exam="TAI", query="RFC 9110 404", limit=5)
+    assert res_tai_rfc["total"] == 1
+    assert res_tai_rfc["results"][0]["exam"] == "SIN_CLASIFICAR"
+
+    res_sin_only = rag_estudio.retrieve_context(db, exam="SIN_CLASIFICAR", query="Cortes Castilla", limit=5)
+    assert res_sin_only["total"] == 0
+
+    # TAI/GSI (usado en rag_eval y tutor general) también ve CYL sin mezclar OTRO
+    res_all = rag_estudio.retrieve_context(db, exam="TAI/GSI", query="Visor de eventos Windows", limit=5)
+    assert res_all["total"] >= 1
+    assert res_all["results"][0]["exam"] == "CYL"
+    assert res_all["results"][0]["topic"] == "cyl-e14"
+    assert all(r["exam"] != "OTRO" for r in res_all["results"])
+
+    # CLI prompt --exam CYL --topic cyl-e14
+    prompt_out = tmp_path / "prompt-cyl.md"
+    rc_p = rag_estudio.main([
+        "--db", str(db), "prompt", "--exam", "CYL", "--topic", "cyl-e14", "--out", str(prompt_out)
+    ])
+    assert rc_p == 0
+    md_prompt = prompt_out.read_text(encoding="utf-8")
+    assert "cyl-e14" in md_prompt
+    assert "Visor de eventos" in md_prompt
+
+    # CLI cobertura --exam CYL y --exam TAI/GSI/CYL
+    cov_cyl_json = tmp_path / "cov-cyl.json"
+    cov_cyl_md = tmp_path / "cov-cyl.md"
+    rc_cov = rag_estudio.main([
+        "cobertura", "--db", str(db), "--telegram-db", str(tmp_path / "no-tg.sqlite3"),
+        "--exam", "CYL", "--out", str(cov_cyl_json), "--md-out", str(cov_cyl_md),
+    ])
+    assert rc_cov == 0
+    capsys.readouterr()
+    rep_cyl = json.loads(cov_cyl_json.read_text(encoding="utf-8"))
+    assert rep_cyl["summary"]["by_exam"]["CYL"]["topics_total"] == 32
+    assert rep_cyl["summary"]["by_exam"]["CYL"]["doc_passages_exact_total"] == 2
+    by_tid = {t["topic_id"]: t for t in rep_cyl["topics"]}
+    assert by_tid["cyl-c02"]["doc_passages_exact"] == 1
+    assert by_tid["cyl-e14"]["doc_passages_exact"] == 1
+    assert "# Cobertura por temas CYL" in cov_cyl_md.read_text(encoding="utf-8")
+
+    rep_all = rag_estudio.compute_coverage(db, telegram_db=tmp_path / "no-tg.sqlite3", exam="TAI/GSI/CYL")
+    assert set(rep_all["summary"]["by_exam"].keys()) == {"TAI", "GSI", "CYL"}
+    assert rep_all["summary"]["topics_total"] == 124

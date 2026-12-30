@@ -226,3 +226,31 @@ def test_cli_solo_alta(temp_db: Path, tmp_path: Path):
     for entry in payload["asignaciones"].values():
         assert entry["confianza"] == "alta"
     assert payload["meta"]["resumen"]["asignados_media"] == 0
+
+
+def test_cyl_and_otro_classification(indices):
+    res_cyl = T.classify_passage(
+        "cyl-c02.pdf", "cyl-soporte-2026/cyl-c02.pdf",
+        "El Estatuto de Autonomía de Castilla y León regula las Cortes de Castilla y León (LO 14/2007).",
+        "legislación", "CYL", indices,
+    )
+    assert res_cyl is not None
+    assert res_cyl["programa"] == "cyl-soporte-2026"
+    assert res_cyl["tema"] == "cyl-c02"
+    assert res_cyl["confianza"] == "alta"
+
+    res_cyl_e14 = T.classify_passage(
+        "TSI_ejer_1_libre_jcyl_2016.pdf", "baquedano/TSI_ejer_1_libre_jcyl_2016.pdf",
+        "Servidores Windows, Directorio Activo, usuarios y supervisión del visor de eventos en Microsoft 365.",
+        "sistemas", "CYL", indices,
+    )
+    assert res_cyl_e14 is not None
+    assert res_cyl_e14["programa"] == "cyl-soporte-2026"
+    assert res_cyl_e14["tema"] == "cyl-e14"
+
+    # OTRO (excluido) nunca recibe asignación temática
+    assert T.classify_passage(
+        "guardia-civil.pdf", "GUARDIA-CIVIL/guardia-civil.pdf",
+        "La Constitución Española de 1978 y los derechos fundamentales.",
+        "legislación", "OTRO", indices,
+    ) is None

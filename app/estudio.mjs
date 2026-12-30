@@ -3602,7 +3602,7 @@ async function progressView() {
           waiting = waitingRuns(data.practices.packs, savedDownloads, directory.downloads);
         }
         if (waiting.length) showWaitingRuns(waiting, message);
-        else notify(message, outcome?.planFailed ? 15000 : undefined);
+        else notify(message, outcome?.planFailed || outcome?.microFailed || outcome?.diagnosticoFailed ? 15000 : undefined);
       } catch (error) { notify(error.message); }
       finally { e.target.value = ""; }
     };
@@ -3626,6 +3626,12 @@ function importMessage(outcome) {
     "Progreso importado."];
   if (outcome?.planFailed) {
     parts.push("Los ajustes del plan (fecha de examen y objetivo diario) no se pudieron restaurar: vuelve a configurarlos en Inicio.");
+  }
+  const missing = [];
+  if (outcome?.microFailed) missing.push("las micro-sesiones de «Para ti»");
+  if (outcome?.diagnosticoFailed) missing.push("los últimos diagnósticos");
+  if (missing.length) {
+    parts.push(`No se pudieron restaurar ${missing.join(" ni ")}. Cuando el navegador permita guardar los datos, vuelve a importar la copia.`);
   }
   return parts.join(" ");
 }

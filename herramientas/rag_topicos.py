@@ -37,7 +37,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = Path("E:/OpoFuente-datos/rag/opofuente-rag.sqlite3")
 DEFAULT_PROGRAMAS_DIR = ROOT / "biblioteca" / "programas"
-PROGRAMA_IDS = ("tai-2026", "gsi-2026")
+PROGRAMA_IDS = ("tai-2026", "gsi-2026", "cyl-soporte-2026")
 
 # Umbrales conservadores por defecto.
 DEFAULT_MIN_SCORE = 3.2
@@ -117,6 +117,13 @@ ALIAS_POR_EPIGRAFE: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("java ee", ("jakarta ee", "spring", "ejb", "jpa", "servlet", "dotnet", "aspnet")),
     ("accesibilidad", ("w3c", "w3c/wcag", "diseno universal")),
     ("auditoria", ("cobit", "isaca", "itil", "iso 27001", "iso 20000")),
+    ("estatuto de autonomia de castilla y leon", ("lo 14/2007", "14/2007", "cortes de castilla y leon", "jcyl")),
+    ("administracion de la comunidad de castilla y leon", ("ley 3/2001", "3/2001", "administracion institucional", "organos perifericos")),
+    ("convenio colectivo para el personal laboral", ("convenio colectivo", "personal laboral", "castilla y leon")),
+    ("seguridad y salud en el puesto de trabajo", ("prevencion de riesgos laborales", "31/1995", "prl")),
+    ("politica de seguridad de la informacion y proteccion de datos", ("decreto 22/2021", "22/2021", "rd 311/2022", "ens")),
+    ("cableado estructurado", ("en 50173", "cenelec", "tia/eia", "cat 6")),
+    ("servidores windows", ("active directory", "directorio activo", "visor de eventos", "microsoft 365")),
 )
 
 # Compatibilidad aproximada entre `matter` existente en la BD y bloques del temario.
@@ -135,6 +142,23 @@ MATTER_BLOQUES: dict[str, frozenset[int]] = {
 _TOKEN_RE = re.compile(r"[a-z0-9]+(?:[./_-][a-z0-9]+)?")
 _SPLIT_SIMPLE_RE = re.compile(r"[a-z0-9]+")
 _GSI_FILE_HINT_RE = re.compile(r"(?<![a-z0-9])(g[1-4]-t\d{2})(?![a-z0-9])")
+_CYL_FILE_HINT_RE = re.compile(r"(?<![a-z0-9])(cyl-[ce]\d{2})(?![a-z0-9])")
+_ROMAN_BLOQUE_RE = re.compile(r"\bbloque\s+(iv|iii|ii|i)\b", re.IGNORECASE)
+_ROMAN_MAP = {"i": 1, "ii": 2, "iii": 3, "iv": 4}
+
+
+def _parse_bloque(value: Any) -> int:
+    if isinstance(value, int):
+        return value
+    raw = str(value or "").strip()
+    if not raw:
+        return 0
+    if raw.isdigit():
+        return int(raw)
+    m = _ROMAN_BLOQUE_RE.search(raw)
+    if m:
+        return _ROMAN_MAP.get(m.group(1).lower(), 0)
+    return 0
 
 
 def normalize_text(text: str) -> str:
@@ -200,7 +224,7 @@ def load_programa_index(programas_dir: Path, pid: str) -> dict[str, Any]:
 
     for item in temas_raw:
         tid = str(item["id"])
-        bloque = int(item.get("bloque") or 0)
+        bloque = _parse_bloque(item.get("bloque"))
         epigrafe = str(item.get("epigrafe") or "")
         epigrafe_norm = normalize_text(epigrafe)
         alias_list = _alias_terms_for_epigrafe(epigrafe_norm)
@@ -334,9 +358,18 @@ def _score_against_programa(
                 scores[idx] += bonus
                 matched_terms[idx].append((bonus, alias))
 
-    # Pista explícita de fichero para GSI (ej. g2-t11.pdf).
+    # Pista explícita de fichero para GSI (ej. g2-t11.pdf) o CyL (ej. cyl-e14.pdf).
     if prog_index["id"] == "gsi-2026" and meta_norm:
         hint = _GSI_FILE_HINT_RE.search(meta_norm)
+        if hint:
+            hint_id = hint.group(1)
+            for idx, tema in enumerate(temas):
+                if tema["id"] == hint_id:
+                    scores[idx] += 4.5
+                    matched_terms[idx].append((4.5, f"archivo:{hint_id}"))
+                    break
+    elif prog_index["id"] == "cyl-soporte-2026" and meta_norm:
+        hint = _CYL_FILE_HINT_RE.search(meta_norm)
         if hint:
             hint_id = hint.group(1)
             for idx, tema in enumerate(temas):
@@ -421,12 +454,16 @@ def _pick_assignment(
 
 
 def _candidate_programs(exam_str: str) -> tuple[str, ...]:
-    """Determina qué programa(s) evaluar sin mezclar ni colisionar TAI y GSI."""
+    """Determina qué programa(s) evaluar sin mezclar ni colisionar TAI, GSI y CyL."""
     ex = (exam_str or "").strip().upper()
+    if ex == "OTRO":
+        return ()
     if ex == "TAI":
         return ("tai-2026",)
     if ex == "GSI":
         return ("gsi-2026",)
+    if ex == "CYL":
+        return ("cyl-soporte-2026",)
     return ("tai-2026", "gsi-2026")
 
 
@@ -462,7 +499,7 @@ def classify_passage(
     matter_norm = normalize_text(matter or "")
 
     term_weights, _ = _collect_passage_term_weights(title or "", route_path or "", body or "")
-    if not term_weights and not _GSI_FILE_HINT_RE.search(meta_norm):
+    if not term_weights and not _GSI_FILE_HINT_RE.search(meta_norm) and not _CYL_FILE_HINT_RE.search(meta_norm):
         return None
 
     progs = _candidate_programs(exam)
@@ -526,8 +563,13 @@ def run_assign(
             WITH doc_meta AS (
                 SELECT sha,
                        CASE
-                           WHEN COUNT(DISTINCT exam) = 1 THEN MIN(exam)
-                           ELSE 'TAI/GSI'
+                           WHEN COUNT(DISTINCT CASE WHEN state IN ('indexed','partial') AND exam != 'SIN_CLASIFICAR' THEN exam END) = 1
+                               THEN MIN(CASE WHEN state IN ('indexed','partial') AND exam != 'SIN_CLASIFICAR' THEN exam END)
+                           WHEN COUNT(DISTINCT CASE WHEN state IN ('indexed','partial') AND exam != 'SIN_CLASIFICAR' THEN exam END) > 1
+                               THEN 'TAI/GSI'
+                           WHEN COUNT(CASE WHEN state IN ('indexed','partial') THEN 1 END) > 0
+                               THEN 'SIN_CLASIFICAR'
+                           ELSE 'OTRO'
                        END AS exam,
                        MIN(path) AS path
                 FROM routes
@@ -538,7 +580,7 @@ def run_assign(
                    p.matter AS matter,
                    p.title AS title,
                    p.body AS body,
-                   COALESCE(d.exam, 'SIN_CLASIFICAR') AS exam,
+                   COALESCE(d.exam, 'OTRO') AS exam,
                    COALESCE(d.path, '') AS path
             FROM passages p
             LEFT JOIN doc_meta d ON d.sha = p.sha
@@ -598,8 +640,8 @@ def run_assign(
             "modo_db": "ro",
             "formato": {
                 "clave": "rowid de passages como string",
-                "programa": "tai-2026 | gsi-2026",
-                "tema": "id oficial (bX-tYY o gX-tYY, sin colisión)",
+                "programa": "tai-2026 | gsi-2026 | cyl-soporte-2026",
+                "tema": "id oficial (bX-tYY, gX-tYY o cyl-cXX/cyl-eXX, sin colisión)",
                 "score": "puntuación léxica ponderada por IDF",
                 "margen": "(score_1 - score_2) / score_1",
                 "confianza": "alta | media",

@@ -70,17 +70,24 @@ def normalized(text):
 
 
 def classification(value, default):
-    name = normalized(value).replace("_", " ")
+    name = re.sub(r"[_-]+", " ", normalized(value))
+    if re.search(r"\bguardia civil\b|\bcelador(?:es)?\b", name):
+        return "OTRO"
     tai = re.search(r"\btai\b|tecnicos? auxiliares? de informatica", name)
     gsi = re.search(r"\bgsi\b|gestion de sistemas (?:e|de) informatica", name)
+    cyl = re.search(
+        r"\bcyl\b|\bjcyl\d*\b|soporte cyl|castilla y leon|"
+        r"tecnic[oa]s? (?:de )?soporte informatic[oa]",
+        name,
+    )
     if tai and gsi:
         return "TAI/GSI"
     if gsi:
         return "GSI"
+    if cyl and not tai:
+        return "CYL"
     if tai:
         return "TAI"
-    if re.search(r"guardia civil|celador|soporte cyl", name):
-        return "OTRO"
     return default
 
 
@@ -434,6 +441,9 @@ def topic_data(title, body):
     scores = [(len(re.findall(pattern, head)) * 4 + len(re.findall(pattern, text)), label)
               for label, pattern in SUBJECTS.items()]
     hits, matter = max(scores)
+    cyl_code = re.search(r"(?:^|/)(cyl-[ce]\d{2})(?=\b|[.\s_-])", head)
+    if cyl_code:
+        return matter if hits else "", cyl_code[1]
     code = re.search(r"(?:^|/)([1-4]\.\d{1,2})(?=\s|[-_])", head)
     if not code:
         code = re.search(r"(?:bloque\s*|/b)([iv]{1,3}|[1-4])[^/]*(?:/|.*?\s)t(?:ema\s*)?0?(\d{1,2})(?!\d)", head)
@@ -503,7 +513,7 @@ def index(conn, args):
         ORDER BY CASE
           WHEN ext IN ('.jpg','.jpeg','.png','.webp','.tif','.tiff') THEN 3
           WHEN official_url IS NOT NULL THEN 0
-          WHEN exam IN ('TAI','GSI','TAI/GSI') THEN 1 ELSE 2 END,
+          WHEN exam IN ('TAI','GSI','TAI/GSI','CYL') THEN 1 ELSE 2 END,
           member>=0, size, path, member
         """.format(",".join("?" * len(pending))), pending).fetchall()
     rows = [r for r in rows if r["ext"] not in LEGACY_OFFICE or args.libreoffice]
@@ -628,17 +638,19 @@ def search(db, query, exam="", limit=12):
                 SELECT p.title,p.page,p.anchor,replace(p.method,'hist?rico','histórico') AS method,p.matter,
                        CASE WHEN r.exam='GSI' AND lower(p.title) GLOB 'g[1-4]-t[0-9][0-9].*'
                             THEN substr(p.title,1,6)
-                            WHEN r.exam IN ('TAI','TAI/GSI') THEN p.topic ELSE '' END AS topic,
+                            WHEN r.exam='CYL' AND lower(p.title) GLOB 'cyl-[ce][0-9][0-9].*'
+                            THEN substr(lower(p.title),1,7)
+                            WHEN r.exam IN ('TAI','TAI/GSI','CYL') THEN p.topic ELSE '' END AS topic,
                        substr(p.body,1,1500) AS excerpt,r.path,r.name,r.member,r.exam,r.official_url,p.sha
                 FROM ranked
                 JOIN passages p ON p.rowid=ranked.rowid
                 JOIN routes r ON r.rowid=(
                     SELECT x.rowid FROM routes x
                     WHERE x.sha=p.sha AND x.active=1 AND x.state IN ('indexed','partial')
-                      AND (?='' OR x.exam=? OR x.exam='TAI/GSI')
-                    ORDER BY CASE x.exam WHEN 'SIN_CLASIFICAR' THEN 1 ELSE 0 END,x.member>=0,x.path LIMIT 1)
+                      AND (?='' OR x.exam=? OR (? IN ('TAI','GSI','CYL') AND x.exam IN ('TAI/GSI','SIN_CLASIFICAR')))
+                    ORDER BY CASE x.exam WHEN ? THEN 0 WHEN 'SIN_CLASIFICAR' THEN 2 ELSE 1 END,x.member>=0,x.path LIMIT 1)
                 ORDER BY ranked.rank LIMIT ?
-                """, (expression, shortlist, exam, exam, limit))
+                """, (expression, shortlist, exam, exam, exam, exam, limit))
             hits = [dict(row) for row in cursor]
             if len(hits) >= limit or shortlist < 0:
                 break
@@ -697,7 +709,7 @@ def main():
     run.add_argument("--retry", action="store_true")
     run.add_argument("--sample", action="store_true")
     run.add_argument("--match", help="Expresión regular sobre el nombre inventariado")
-    run.add_argument("--exam", action="append", choices=("TAI", "GSI", "TAI/GSI", "SIN_CLASIFICAR", "OTRO"))
+    run.add_argument("--exam", action="append", choices=("TAI", "GSI", "TAI/GSI", "CYL", "SIN_CLASIFICAR", "OTRO"))
     run.add_argument("--ext", action="append", choices=sorted(SUPPORTED | LEGACY_OFFICE))
     run.add_argument("--state", action="append",
                      choices=("pending", "large", "error", "partial", "ocr_pending", "empty", "indexed", "unsupported"),
@@ -707,7 +719,7 @@ def main():
     sub.add_parser("report")
     query = sub.add_parser("search")
     query.add_argument("query")
-    query.add_argument("--exam", choices=("TAI", "GSI"), default="")
+    query.add_argument("--exam", choices=("TAI", "GSI", "CYL", "SIN_CLASIFICAR"), default="")
     query.add_argument("--limit", type=int, default=12)
     args = parser.parse_args()
     if args.action == "search":

@@ -26,8 +26,14 @@ DEFAULT_RAG_DIR = DEFAULT_DATA_DIR / "rag"
 DEFAULT_BANK_DIR = ROOT / "app" / "estudio-datos"
 PROGRAMS_DIR = ROOT / "biblioteca" / "programas"
 
-VALID_EXAMS = ("TAI", "GSI", "TAI/GSI")
+VALID_EXAMS = ("TAI", "GSI", "TAI/GSI", "CYL", "TAI/GSI/CYL", "SIN_CLASIFICAR")
+COVERAGE_EXAMS = ("TAI", "GSI", "CYL", "TAI/GSI", "TAI/GSI/CYL")
 PROFILE_EXAMS = ("TAI", "GSI")
+PROGRAM_FILES = {
+    "TAI": "tai-2026.json",
+    "GSI": "gsi-2026.json",
+    "CYL": "cyl-soporte-2026.json",
+}
 UNUSABLE_KEY_STATES = {"sin_verificar", "anulada", "errata", "excluida", "pendiente", "descartada"}
 UNUSABLE_PROOFS = {"sin verificar", "anulada", "descartada"}
 UNUSABLE_KEY_STATUSES = {"anulada", "sin_verificar", "descartada"}
@@ -124,14 +130,21 @@ def existing_tables(conn: sqlite3.Connection) -> set[str]:
 
 def exam_filter_values(exam: str) -> tuple[str, ...]:
     if exam == "TAI":
-        return ("TAI", "TAI/GSI")
+        return ("TAI", "TAI/GSI", "SIN_CLASIFICAR")
     if exam == "GSI":
-        return ("GSI", "TAI/GSI")
-    return ("TAI", "GSI", "TAI/GSI")
+        return ("GSI", "TAI/GSI", "SIN_CLASIFICAR")
+    if exam == "CYL":
+        return ("CYL", "TAI/GSI", "SIN_CLASIFICAR")
+    if exam == "SIN_CLASIFICAR":
+        return ("SIN_CLASIFICAR",)
+    return ("TAI", "GSI", "TAI/GSI", "CYL", "SIN_CLASIFICAR")
 
 
 def load_program(exam: str) -> dict | None:
-    path = PROGRAMS_DIR / ("tai-2026.json" if exam == "TAI" else "gsi-2026.json")
+    fname = PROGRAM_FILES.get(exam)
+    if not fname:
+        return None
+    path = PROGRAMS_DIR / fname
     if not path.is_file():
         return None
     try:
@@ -141,7 +154,12 @@ def load_program(exam: str) -> dict | None:
 
 
 def program_topics_map(exam: str) -> dict[str, dict]:
-    exams = ("TAI", "GSI") if exam == "TAI/GSI" else (exam,)
+    if exam == "TAI/GSI":
+        exams: tuple[str, ...] = ("TAI", "GSI")
+    elif exam in ("TAI/GSI/CYL", "SIN_CLASIFICAR"):
+        exams = ("TAI", "GSI", "CYL")
+    else:
+        exams = (exam,)
     result: dict[str, dict] = {}
     for ex in exams:
         prog = load_program(ex)
@@ -169,15 +187,17 @@ def program_topics_map(exam: str) -> dict[str, dict]:
 def resolve_topic(exam: str, topic_id: str) -> dict:
     raw = (topic_id or "").strip()
     if not raw:
-        return {"id": "", "variants": [], "gsi_prefix": "", "meta": None}
+        return {"id": "", "variants": [], "gsi_prefix": "", "cyl_prefix": "", "meta": None}
     topics = program_topics_map(exam)
     low = raw.casefold()
     variants: list[str] = [low]
     gsi_prefix = ""
+    cyl_prefix = ""
 
     m_tai = re.match(r"^b([1-4])-t0?(\d{1,2})$", low)
     m_num = re.match(r"^([1-4])\.(\d{1,2})$", low)
     m_gsi = re.match(r"^g([1-4])-t0?(\d{1,2})$", low)
+    m_cyl = re.match(r"^cyl-([ce])0?(\d{1,2})$", low)
 
     canonical = low
     if m_tai:
@@ -199,13 +219,18 @@ def resolve_topic(exam: str, topic_id: str) -> dict:
         else:
             canonical = tai_form
             variants = [tai_form, num_form, f"b{b}-t{n}"]
-            if exam == "TAI/GSI":
+            if exam in ("TAI/GSI", "TAI/GSI/CYL"):
                 gsi_prefix = gsi_form
                 variants.append(gsi_form)
     elif m_gsi:
         b, n = int(m_gsi.group(1)), int(m_gsi.group(2))
         canonical = f"g{b}-t{n:02d}"
         gsi_prefix = canonical
+        variants = [canonical]
+    elif m_cyl:
+        kind, n = m_cyl.group(1), int(m_cyl.group(2))
+        canonical = f"cyl-{kind}{n:02d}"
+        cyl_prefix = canonical
         variants = [canonical]
 
     meta = topics.get(canonical) or topics.get(low)
@@ -215,7 +240,14 @@ def resolve_topic(exam: str, topic_id: str) -> dict:
         if item not in seen:
             seen.add(item)
             ordered_variants.append(item)
-    return {"id": canonical, "input": raw, "variants": ordered_variants, "gsi_prefix": gsi_prefix, "meta": meta}
+    return {
+        "id": canonical,
+        "input": raw,
+        "variants": ordered_variants,
+        "gsi_prefix": gsi_prefix,
+        "cyl_prefix": cyl_prefix,
+        "meta": meta,
+    }
 
 
 def keywords_from_epigrafe(epigrafe: str, max_words: int = 8) -> list[str]:
@@ -380,6 +412,7 @@ def format_stats(data: dict) -> str:
 def _topic_sql_clause(topic_info: dict) -> tuple[str, list]:
     variants = topic_info.get("variants") or []
     gsi_prefix = topic_info.get("gsi_prefix") or ""
+    cyl_prefix = topic_info.get("cyl_prefix") or ""
     clauses = []
     params: list = []
     if variants:
@@ -389,6 +422,9 @@ def _topic_sql_clause(topic_info: dict) -> tuple[str, list]:
     if gsi_prefix:
         clauses.append("lower(COALESCE(p.title, '')) GLOB ?")
         params.append(f"{gsi_prefix}.*")
+    if cyl_prefix:
+        clauses.append("lower(COALESCE(p.title, '')) GLOB ?")
+        params.append(f"{cyl_prefix}.*")
     if not clauses:
         return "", []
     return "(" + " OR ".join(clauses) + ")", params
@@ -402,6 +438,7 @@ def _query_fts(
     topic_params: list,
     limit: int,
     match_mode: str,
+    preferred_exam: str = "",
 ) -> list[dict]:
     if not expression or limit <= 0:
         return []
@@ -421,6 +458,8 @@ def _query_fts(
                    COALESCE(p.matter, '') AS matter,
                    CASE WHEN r.exam='GSI' AND lower(COALESCE(p.title, '')) GLOB 'g[1-4]-t[0-9][0-9].*'
                         THEN substr(lower(p.title), 1, 6)
+                        WHEN r.exam='CYL' AND lower(COALESCE(p.title, '')) GLOB 'cyl-[ce][0-9][0-9].*'
+                        THEN substr(lower(p.title), 1, 7)
                         ELSE COALESCE(p.topic, '') END AS topic,
                    substr(COALESCE(p.body, ''), 1, 1200) AS excerpt,
                    r.path, r.name AS file, r.member, r.exam, r.official_url, p.sha,
@@ -431,12 +470,16 @@ def _query_fts(
                 SELECT x.rowid FROM routes x
                 WHERE x.sha = p.sha AND x.active = 1 AND x.state IN ('indexed', 'partial')
                   AND x.exam IN ({exam_placeholders})
-                ORDER BY x.member >= 0, x.path LIMIT 1
+                ORDER BY CASE x.exam
+                             WHEN ? THEN 0
+                             WHEN 'SIN_CLASIFICAR' THEN 2
+                             ELSE 1
+                         END, x.member >= 0, x.path LIMIT 1
             )
             {where_topic}
             ORDER BY ranked.rank, p.rowid LIMIT ?
         """
-        params = [expression, shortlist, *exams, *topic_params, limit]
+        params = [expression, shortlist, *exams, preferred_exam, *topic_params, limit]
         rows = conn.execute(sql, params).fetchall()
         hits = []
         for row in rows:
@@ -454,6 +497,7 @@ def _query_topic_only(
     topic_clause: str,
     topic_params: list,
     limit: int,
+    preferred_exam: str = "",
 ) -> list[dict]:
     if not topic_clause or limit <= 0:
         return []
@@ -464,6 +508,8 @@ def _query_topic_only(
                COALESCE(p.matter, '') AS matter,
                CASE WHEN r.exam='GSI' AND lower(COALESCE(p.title, '')) GLOB 'g[1-4]-t[0-9][0-9].*'
                     THEN substr(lower(p.title), 1, 6)
+                    WHEN r.exam='CYL' AND lower(COALESCE(p.title, '')) GLOB 'cyl-[ce][0-9][0-9].*'
+                    THEN substr(lower(p.title), 1, 7)
                     ELSE COALESCE(p.topic, '') END AS topic,
                substr(COALESCE(p.body, ''), 1, 1200) AS excerpt,
                r.path, r.name AS file, r.member, r.exam, r.official_url, p.sha,
@@ -473,12 +519,16 @@ def _query_topic_only(
             SELECT x.rowid FROM routes x
             WHERE x.sha = p.sha AND x.active = 1 AND x.state IN ('indexed', 'partial')
               AND x.exam IN ({exam_placeholders})
-            ORDER BY x.member >= 0, x.path LIMIT 1
+            ORDER BY CASE x.exam
+                         WHEN ? THEN 0
+                         WHEN 'SIN_CLASIFICAR' THEN 2
+                         ELSE 1
+                     END, x.member >= 0, x.path LIMIT 1
         )
         WHERE {topic_clause}
         LIMIT ?
     """
-    rows = conn.execute(sql, [*exams, *topic_params, limit]).fetchall()
+    rows = conn.execute(sql, [*exams, preferred_exam, *topic_params, limit]).fetchall()
     out = []
     for row in rows:
         item = dict(row)
@@ -626,20 +676,21 @@ def retrieve_telegram_context(
         payload["notes"].append("Aviso: sin consulta efectiva para buscar en Telegram.")
         return payload
     try:
-        if exam == "TAI/GSI":
-            res_tai, or_tai = rag_telegram.search_with_fallback(
-                telegram_db, payload["query"], exam="TAI", limit=limit
-            )
-            res_gsi, or_gsi = rag_telegram.search_with_fallback(
-                telegram_db, payload["query"], exam="GSI", limit=limit
-            )
+        if exam in ("TAI/GSI", "TAI/GSI/CYL"):
+            tg_exams = ("TAI", "GSI") if exam == "TAI/GSI" else ("TAI", "GSI", "CYL")
             merged: dict[tuple[str, str], dict] = {}
-            for item in res_tai + res_gsi:
-                key = (item["source_file"], item["id"])
-                if key not in merged or item["score"] < merged[key]["score"]:
-                    merged[key] = item
+            used_or = False
+            for ex_item in tg_exams:
+                res_ex, or_ex = rag_telegram.search_with_fallback(
+                    telegram_db, payload["query"], exam=ex_item, limit=limit
+                )
+                if or_ex and res_ex:
+                    used_or = True
+                for item in res_ex:
+                    key = (item["source_file"], item["id"])
+                    if key not in merged or item["score"] < merged[key]["score"]:
+                        merged[key] = item
             results = sorted(merged.values(), key=lambda x: (x["score"], x["date"]))[:limit]
-            used_or = (or_tai and bool(res_tai)) or (or_gsi and bool(res_gsi))
         else:
             results, used_or = rag_telegram.search_with_fallback(
                 telegram_db, payload["query"], exam=exam, limit=limit
@@ -743,16 +794,16 @@ def retrieve_context(
             fetch_limit = min(50, max(limit * 4, limit + 12))
 
             if explicit_query and topic_clause:
-                add_hits(_query_fts(conn, and_expr, exams, topic_clause, topic_params, fetch_limit, "fts_and_topic"))
+                add_hits(_query_fts(conn, and_expr, exams, topic_clause, topic_params, fetch_limit, "fts_and_topic", preferred_exam=exam))
             elif derived_keywords and topic_clause:
-                add_hits(_query_fts(conn, or_expr, exams, topic_clause, topic_params, fetch_limit, "fts_epigrafe_topic"))
+                add_hits(_query_fts(conn, or_expr, exams, topic_clause, topic_params, fetch_limit, "fts_epigrafe_topic", preferred_exam=exam))
 
             if len(hits) < limit and topic_clause and not explicit_query:
-                add_hits(_query_topic_only(conn, exams, topic_clause, topic_params, fetch_limit))
+                add_hits(_query_topic_only(conn, exams, topic_clause, topic_params, fetch_limit, preferred_exam=exam))
 
             if len(hits) < limit and and_expr:
                 before = len(hits)
-                add_hits(_query_fts(conn, and_expr, exams, "", [], fetch_limit, "fts_and_exam"))
+                add_hits(_query_fts(conn, and_expr, exams, "", [], fetch_limit, "fts_and_exam", preferred_exam=exam))
                 if topic_clause and before == 0 and len(hits) > 0:
                     payload["notes"].append(
                         "Sin coincidencias etiquetadas directamente en el tema; se usó respaldo FTS filtrado por examen."
@@ -760,14 +811,14 @@ def retrieve_context(
 
             if len(hits) < limit and or_expr and or_expr != and_expr:
                 before = len(hits)
-                add_hits(_query_fts(conn, or_expr, exams, "", [], fetch_limit, "fts_or_exam"))
+                add_hits(_query_fts(conn, or_expr, exams, "", [], fetch_limit, "fts_or_exam", preferred_exam=exam))
                 if before == 0 and len(hits) > 0:
                     payload["notes"].append(
                         "Sin coincidencias estrictas (AND); se amplió con consulta flexible (OR) filtrada por examen."
                     )
 
             if len(hits) < limit and topic_clause and explicit_query:
-                add_hits(_query_topic_only(conn, exams, topic_clause, topic_params, fetch_limit))
+                add_hits(_query_topic_only(conn, exams, topic_clause, topic_params, fetch_limit, preferred_exam=exam))
 
             if not hits:
                 payload["notes"].append("No se recuperaron pasajes para los criterios indicados.")
@@ -1217,7 +1268,14 @@ def _load_optional_profiles(exam: str, profile_path: Path | None) -> list[dict]:
                 raise ValueError(f"El perfil de estilo no tiene la estructura esperada: {profile_path}")
             return [loaded_profile]
         raise FileNotFoundError(f"No se encontró el perfil de estilo: {profile_path}")
-    exams = ("TAI", "GSI") if exam == "TAI/GSI" else (exam,)
+    if exam == "TAI/GSI":
+        exams: tuple[str, ...] = ("TAI", "GSI")
+    elif exam == "TAI/GSI/CYL":
+        exams = ("TAI", "GSI", "CYL")
+    elif exam == "SIN_CLASIFICAR":
+        exams = ()
+    else:
+        exams = (exam,)
     loaded = []
     for ex in exams:
         candidate = DEFAULT_RAG_DIR / f"perfil-estilo-{ex.lower()}.json"
@@ -1365,10 +1423,10 @@ def render_prompt_markdown(pkg: dict) -> str:
 
     lines.extend(["", "## Perfil de estilo de referencia"])
     if not pkg.get("style_profiles"):
+        suggested_exam = pkg["exam"] if pkg["exam"] in PROFILE_EXAMS else "TAI"
         lines.append(
             "- Perfil de estilo no disponible localmente. Genera uno con "
-            "`python -B -X utf8 herramientas/rag_estudio.py perfil --exam "
-            f"{'TAI' if pkg['exam'] == 'TAI/GSI' else pkg['exam']}`."
+            f"`python -B -X utf8 herramientas/rag_estudio.py perfil --exam {suggested_exam}`."
         )
     else:
         for prof in pkg["style_profiles"]:
@@ -1915,7 +1973,12 @@ def compute_coverage(
     exam: str = "TAI/GSI",
 ) -> dict:
     tg_path = telegram_db if telegram_db is not None else DEFAULT_TELEGRAM_DB
-    exams_to_scan = ("TAI", "GSI") if exam == "TAI/GSI" else (exam,)
+    if exam == "TAI/GSI":
+        exams_to_scan: tuple[str, ...] = ("TAI", "GSI")
+    elif exam == "TAI/GSI/CYL":
+        exams_to_scan = ("TAI", "GSI", "CYL")
+    else:
+        exams_to_scan = (exam,)
     report: dict = {
         "schema": 1,
         "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1928,7 +1991,8 @@ def compute_coverage(
             "doc_exact": (
                 "Conteo de pasajes en `passages` vinculados a rutas activas `indexed`/`partial` "
                 "del examen (o `TAI/GSI`), emparejados por etiqueta exacta `topic` (TAI: p. ej. `3.1`, "
-                "`b3-t01`) o prefijo de título `g[1-4]-t[0-9][0-9].*` (GSI)."
+                "`b3-t01`), prefijo de título `g[1-4]-t[0-9][0-9].*` (GSI) o prefijo/etiqueta "
+                "`cyl-[ce][0-9][0-9]` (CYL)."
             ),
             "telegram_keywords": (
                 "Conteo heurístico en `telegram_fts` usando hasta 4 palabras clave derivadas de "
@@ -1983,62 +2047,64 @@ def compute_coverage(
                 return report
             report["doc_available"] = True
 
-            doc_total_passages = doc_conn.execute("SELECT COUNT(*) FROM passages").fetchone()[0]
-            doc_untagged_passages = doc_conn.execute(
-                "SELECT COUNT(*) FROM passages WHERE topic = '' OR topic IS NULL"
-            ).fetchone()[0]
+            sha_exams: dict[str, set[str]] = {}
+            for r_sha, r_exam in doc_conn.execute(
+                "SELECT sha, exam FROM routes WHERE active = 1 AND state IN ('indexed', 'partial') AND sha IS NOT NULL"
+            ):
+                sha_exams.setdefault(str(r_sha), set()).add(str(r_exam))
+
+            want_tai = "TAI" in exams_to_scan
+            want_gsi = "GSI" in exams_to_scan
+            want_cyl = "CYL" in exams_to_scan
+
+            doc_total_passages = 0
+            doc_untagged_passages = 0
+            tai_exact_counts: Counter[str] = Counter()
+            tai_exact_shas: dict[str, set[str]] = {}
+            gsi_exact_counts: Counter[str] = Counter()
+            gsi_exact_shas: dict[str, set[str]] = {}
+            cyl_exact_counts: Counter[str] = Counter()
+            cyl_exact_shas: dict[str, set[str]] = {}
+
+            gsi_title_re = re.compile(r"^(g[1-4]-t[0-9]{2})\.")
+            gsi_topic_re = re.compile(r"^g[1-4]-t[0-9]{2}$")
+            cyl_title_re = re.compile(r"^(cyl-[ce][0-9]{2})\.")
+            cyl_topic_re = re.compile(r"^cyl-[ce][0-9]{2}$")
+
+            for p_sha, p_topic, p_title in doc_conn.execute("SELECT sha, topic, title FROM passages"):
+                doc_total_passages += 1
+                topic_low = (p_topic or "").strip().casefold()
+                if not topic_low:
+                    doc_untagged_passages += 1
+                exams_for_sha = sha_exams.get(str(p_sha))
+                if not exams_for_sha:
+                    continue
+                title_low = (p_title or "").strip().casefold()
+
+                if want_tai and topic_low and ("TAI" in exams_for_sha or "TAI/GSI" in exams_for_sha):
+                    tai_exact_counts[topic_low] += 1
+                    tai_exact_shas.setdefault(topic_low, set()).add(str(p_sha))
+
+                if want_gsi and ("GSI" in exams_for_sha or "TAI/GSI" in exams_for_sha):
+                    m_gt = gsi_title_re.match(title_low)
+                    gsi_tid = m_gt.group(1) if m_gt else (topic_low if gsi_topic_re.match(topic_low) else "")
+                    if gsi_tid:
+                        gsi_exact_counts[gsi_tid] += 1
+                        gsi_exact_shas.setdefault(gsi_tid, set()).add(str(p_sha))
+
+                if want_cyl and ("CYL" in exams_for_sha or "TAI/GSI" in exams_for_sha):
+                    m_ct = cyl_title_re.match(title_low)
+                    cyl_tid = m_ct.group(1) if m_ct else (topic_low if cyl_topic_re.match(topic_low) else "")
+                    if cyl_tid:
+                        cyl_exact_counts[cyl_tid] += 1
+                        cyl_exact_shas.setdefault(cyl_tid, set()).add(str(p_sha))
+
             tg_by_exam: dict[str, int] = {}
             if tg_conn is not None:
                 tg_by_exam = {
                     str(r[0]): int(r[1])
                     for r in tg_conn.execute("SELECT exam, COUNT(*) FROM messages GROUP BY exam").fetchall()
                 }
-
-            tai_exact_stats: dict[str, tuple[int, int]] = {}
-            if "TAI" in exams_to_scan:
-                rows = doc_conn.execute(
-                    """
-                    SELECT lower(COALESCE(p.topic, '')), COUNT(*), COUNT(DISTINCT p.sha)
-                    FROM passages p
-                    WHERE p.topic != '' AND p.topic IS NOT NULL
-                      AND EXISTS (
-                          SELECT 1 FROM routes r
-                          WHERE r.sha = p.sha AND r.active = 1
-                            AND r.state IN ('indexed', 'partial')
-                            AND r.exam IN ('TAI', 'TAI/GSI')
-                      )
-                    GROUP BY 1
-                    """
-                ).fetchall()
-                tai_exact_stats = {str(r[0]): (int(r[1]), int(r[2])) for r in rows}
-
-            gsi_exact_stats: dict[str, tuple[int, int]] = {}
-            if "GSI" in exams_to_scan:
-                rows = doc_conn.execute(
-                    """
-                    SELECT
-                        CASE
-                            WHEN lower(COALESCE(p.title, '')) GLOB 'g[1-4]-t[0-9][0-9].*'
-                            THEN substr(lower(p.title), 1, 6)
-                            ELSE lower(COALESCE(p.topic, ''))
-                        END AS tid,
-                        COUNT(*),
-                        COUNT(DISTINCT p.sha)
-                    FROM passages p
-                    WHERE (
-                        lower(COALESCE(p.title, '')) GLOB 'g[1-4]-t[0-9][0-9].*'
-                        OR lower(COALESCE(p.topic, '')) GLOB 'g[1-4]-t[0-9][0-9]'
-                    )
-                      AND EXISTS (
-                          SELECT 1 FROM routes r
-                          WHERE r.sha = p.sha AND r.active = 1
-                            AND r.state IN ('indexed', 'partial')
-                            AND r.exam IN ('GSI', 'TAI/GSI')
-                      )
-                    GROUP BY 1
-                    """
-                ).fetchall()
-                gsi_exact_stats = {str(r[0]): (int(r[1]), int(r[2])) for r in rows}
 
             per_exam_summary: dict[str, dict] = {}
             all_topics: list[dict] = []
@@ -2065,29 +2131,20 @@ def compute_coverage(
                     doc_passages_exact = 0
                     doc_docs_exact = 0
                     if ex == "TAI":
-                        matched_keys = [v for v in variants if v in tai_exact_stats]
-                        if matched_keys:
-                            if len(matched_keys) == 1:
-                                doc_passages_exact, doc_docs_exact = tai_exact_stats[matched_keys[0]]
-                            else:
-                                placeholders = ",".join("?" for _ in matched_keys)
-                                row = doc_conn.execute(
-                                    f"""
-                                    SELECT COUNT(*), COUNT(DISTINCT p.sha)
-                                    FROM passages p
-                                    WHERE lower(COALESCE(p.topic, '')) IN ({placeholders})
-                                      AND EXISTS (
-                                          SELECT 1 FROM routes r
-                                          WHERE r.sha = p.sha AND r.active = 1
-                                            AND r.state IN ('indexed', 'partial')
-                                            AND r.exam IN ('TAI', 'TAI/GSI')
-                                      )
-                                    """,
-                                    matched_keys,
-                                ).fetchone()
-                                doc_passages_exact, doc_docs_exact = int(row[0]), int(row[1])
-                    else:
-                        doc_passages_exact, doc_docs_exact = gsi_exact_stats.get(tid.casefold(), (0, 0))
+                        shas_union: set[str] = set()
+                        for v in variants:
+                            if v in tai_exact_counts:
+                                doc_passages_exact += tai_exact_counts[v]
+                                shas_union |= tai_exact_shas.get(v, set())
+                        doc_docs_exact = len(shas_union)
+                    elif ex == "GSI":
+                        tid_low = tid.casefold()
+                        doc_passages_exact = gsi_exact_counts.get(tid_low, 0)
+                        doc_docs_exact = len(gsi_exact_shas.get(tid_low, set()))
+                    elif ex == "CYL":
+                        tid_low = tid.casefold()
+                        doc_passages_exact = cyl_exact_counts.get(tid_low, 0)
+                        doc_docs_exact = len(cyl_exact_shas.get(tid_low, set()))
 
                     keywords = keywords_from_epigrafe(epigrafe, max_words=4)
                     tg_or: int | None = None
@@ -2181,11 +2238,12 @@ def compute_coverage(
 
 
 def render_coverage_markdown(report: dict) -> str:
+    exams_label = "/".join(report.get("exams") or ["TAI", "GSI"])
     if not report.get("doc_available"):
-        return f"# Cobertura TAI/GSI\n\nError: {report.get('error', report.get('doc_db'))}\n"
+        return f"# Cobertura {exams_label}\n\nError: {report.get('error', report.get('doc_db'))}\n"
     summary = report.get("summary") or {}
     lines = [
-        "# Cobertura por temas TAI/GSI",
+        f"# Cobertura por temas {exams_label}",
         "",
         f"- **Generado:** `{report['generated_at']}`",
         f"- **Base documental:** `{report['doc_db']}` (pasajes totales: **{summary.get('doc_passages_total_db', 0)}**, sin etiqueta `topic`: **{summary.get('doc_passages_untagged_db', 0)}**)",
@@ -2285,10 +2343,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_prompt.add_argument("--telegram-limit", type=int, default=5, help="Máximo de mensajes de Telegram a anexar (1-50).")
     p_prompt.add_argument("--out", type=Path, default=None, help="Ruta de archivo donde guardar el paquete.")
 
-    p_cov = sub.add_parser("cobertura", help="Calcula cobertura documental y Telegram por tema TAI/GSI.")
+    p_cov = sub.add_parser("cobertura", help="Calcula cobertura documental y Telegram por tema TAI/GSI/CYL.")
     p_cov.add_argument("--db", type=Path, default=argparse.SUPPRESS, help="Ruta a la base SQLite/FTS5 documental.")
     p_cov.add_argument("--telegram-db", type=Path, default=DEFAULT_TELEGRAM_DB, help="Ruta a la base SQLite de Telegram.")
-    p_cov.add_argument("--exam", choices=VALID_EXAMS, default="TAI/GSI", help="Oposición a evaluar (por defecto: TAI/GSI).")
+    p_cov.add_argument("--exam", choices=COVERAGE_EXAMS, default="TAI/GSI", help="Oposición a evaluar (por defecto: TAI/GSI).")
     p_cov.add_argument("--out", type=Path, default=None, help="Ruta de salida JSON o Markdown.")
     p_cov.add_argument("--md-out", type=Path, default=None, help="Ruta adicional opcional para guardar el resumen Markdown.")
     p_cov.add_argument("--format", dest="fmt", choices=("json", "md"), default=None, help="Formato de salida para --out o stdout.")

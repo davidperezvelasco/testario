@@ -233,6 +233,9 @@ test("importar copia: planFailed muestra un aviso claro y persistente en Mi prog
   assert.match(plan, /^Progreso importado\. Los ajustes del plan \(fecha de examen y objetivo diario\) no se pudieron restaurar/);
   assert.match(api.importMessage({ practicesFailed: true, planFailed: true }), /faltan tandas a medias.*ajustes del plan/);
   assert.doesNotMatch(api.importMessage({ practicesFailed: true }), /ajustes del plan/);
+  assert.match(api.importMessage({ microFailed: true }), /micro-sesiones de «Para ti»/);
+  assert.match(api.importMessage({ diagnosticoFailed: true }), /últimos diagnósticos/);
+  assert.match(api.importMessage({ microFailed: true, diagnosticoFailed: true }), /micro-sesiones.*ni los últimos diagnósticos/);
   api.showPlanFailed();
   assert.equal(insertados.length, 1);
   assert.equal(insertados[0][0], "afterbegin");
@@ -244,5 +247,5 @@ test("importar copia: planFailed muestra un aviso claro y persistente en Mi prog
   assert.doesNotThrow(otra);
   assert.equal(insertados.length, 1);
   assert.match(fuente, /if \(outcome\?\.planFailed\) showPlanFailed\(\);/);
-  assert.match(fuente, /notify\(message, outcome\?\.planFailed \? 15000 : undefined\)/);
+  assert.match(fuente, /notify\(message, outcome\?\.planFailed \|\| outcome\?\.microFailed \|\| outcome\?\.diagnosticoFailed \? 15000 : undefined\)/);
 });

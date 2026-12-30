@@ -412,7 +412,8 @@ function motivoVacio({ preguntas, candidatas, fichas, hayHistorial, descartes, f
 const PROGRAMA_VALIDO = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const DIA_VALIDO = /^\d{4}-\d{2}-\d{2}$/;
 const ESTADOS = new Set(["en_curso", "terminada", "hecha"]);
-const MAX_SESIONES = 21;
+export const MAX_SESIONES_MICRO = 21;
+const MAX_IDS_MICRO = 40;
 
 /** Clave del estado: `micro:<fecha>:<programa>`. */
 export const claveMicro = (programa, dia) => `micro:${dia}:${programa}`;
@@ -421,10 +422,17 @@ export const claveMicro = (programa, dia) => `micro:${dia}:${programa}`;
 export function normalizarMicro(raw) {
   if (!esObjeto(raw) || !PROGRAMA_VALIDO.test(raw.programa ?? "") || !DIA_VALIDO.test(raw.dia ?? "")) return null;
   if (!ESTADOS.has(raw.estado)) return null;
-  const ids = Array.isArray(raw.ids) ? [...new Set(raw.ids.filter(id => typeof id === "string" && id && id.length <= 200))].slice(0, 40) : [];
+  const ids = Array.isArray(raw.ids) ? [...new Set(raw.ids.filter(id => typeof id === "string" && id && id.length <= 200))].slice(0, MAX_IDS_MICRO) : [];
   const idPractica = typeof raw.practicaId === "string" && raw.practicaId.length <= 200 ? raw.practicaId : "";
   return { programa: raw.programa, dia: raw.dia, duracion: normalizarDuracion(raw.duracion), ids, practicaId: idPractica,
     estado: raw.estado, ts: Number.isFinite(raw.ts) && raw.ts >= 0 ? raw.ts : 0 };
+}
+
+export function proyectarMicroParaCopia(raw, clave) {
+  if (typeof raw?.programa !== "string" || typeof raw.dia !== "string" ||
+      clave !== claveMicro(raw.programa, raw.dia) || !DURACIONES.includes(raw.duracion) ||
+      !Array.isArray(raw.ids) || raw.ids.length > MAX_IDS_MICRO) return null;
+  return normalizarMicro(raw);
 }
 
 function leerTodo(almacen) {
@@ -452,7 +460,10 @@ export function guardarMicro(almacen, estado) {
       if (ok && clave === claveMicro(ok.programa, ok.dia)) sesiones[clave] = ok;
     }
     sesiones[claveMicro(nuevo.programa, nuevo.dia)] = nuevo;
-    const guardadas = Object.entries(sesiones).sort((a, b) => b[1].dia.localeCompare(a[1].dia) || b[1].ts - a[1].ts).slice(0, MAX_SESIONES);
+    const guardadas = ordenarSesionesMicro(Object.entries(sesiones)).slice(0, MAX_SESIONES_MICRO);
     return almacen.setItem(MICRO_KEY, JSON.stringify({ v: 1, sesiones: Object.fromEntries(guardadas) })) !== false;
   } catch { return false; }
 }
+
+export const ordenarSesionesMicro = sesiones =>
+  sesiones.sort((a, b) => b[1].dia.localeCompare(a[1].dia) || b[1].ts - a[1].ts);

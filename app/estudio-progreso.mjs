@@ -1,6 +1,8 @@
 import { createEmptyCard, fsrs, Rating } from "./vendor/ts-fsrs.mjs";
 import { answerGuided, guidedSummary, projectGuidedStudy, reservedName, validGuidedStudy } from "./estudio-tema.mjs";
 import { exportPlan, restorePlan, validatePlan } from "./estudio-plan.mjs";
+import { MAX_SESIONES_MICRO, MICRO_KEY, ordenarSesionesMicro, proyectarMicroParaCopia } from "./estudio-parati.mjs";
+import { DIAGNOSTICO_STORAGE_KEY, proyectarDiagnosticoParaCopia } from "./estudio-diagnostico.mjs";
 
 export { Rating };
 // Sin pasos de minutos: un acierto no vuelve a Repaso el mismo día.
@@ -812,13 +814,93 @@ function restorePractices({ standard, packs, cases, rubrics, finished }, complet
   }
 }
 
+const backupLocal = {
+  micro: { key: MICRO_KEY, field: "sesiones", date: "dia", max: MAX_SESIONES_MICRO,
+    project: proyectarMicroParaCopia, order: ordenarSesionesMicro, label: "micro-sesiones" },
+  diagnostico: { key: DIAGNOSTICO_STORAGE_KEY, field: "programas", date: "fecha", max: 32,
+    project: proyectarDiagnosticoParaCopia, order: rows => rows.sort((a, b) =>
+      b[1].ts - a[1].ts || b[1].fecha.localeCompare(a[1].fecha)), label: "diagnósticos" },
+};
+const MAX_LOCAL_BACKUP_LENGTH = 4 * 1024 * 1024;
+const plainObject = value => isObject(value) &&
+  [Object.prototype, null].includes(Object.getPrototypeOf(value));
+
+// Las proyecciones de uso diario son tolerantes. Una copia debe contener el
+// estado completo, sin campos extra ni valores que sea necesario corregir.
+function matchesProjection(raw, projected) {
+  if (projected === null || typeof projected !== "object") return raw === projected;
+  if (Array.isArray(projected)) {
+    return Array.isArray(raw) && raw.length === projected.length &&
+      projected.every((value, i) => Object.hasOwn(raw, i) && matchesProjection(raw[i], value));
+  }
+  return plainObject(raw) && Object.keys(raw).length === Object.keys(projected).length &&
+    Object.entries(projected).every(([key, value]) => Object.hasOwn(raw, key) && matchesProjection(raw[key], value));
+}
+
+function localBackupRows(data, spec, strict = false) {
+  const fail = () => { throw Error(`El archivo contiene un bloque de ${spec.label} inválido (máximo ${spec.max} registros).`); };
+  if (!plainObject(data) || data.v !== 1 || !Object.hasOwn(data, spec.field) ||
+      Object.keys(data).length !== 2 || !plainObject(data[spec.field])) return strict ? fail() : [];
+  const rows = Object.entries(data[spec.field]);
+  if (strict && rows.length > spec.max) fail();
+  const deadline = Date.now() + FUTURE_TOLERANCE;
+  const lastDay = Date.parse(studyDay(deadline));
+  const valid = [];
+  for (const [key, raw] of rows) {
+    const projected = plainObject(raw) && !reservedName(key) && validDay(raw[spec.date], lastDay) &&
+      Number.isSafeInteger(raw.ts) && raw.ts >= 0 && raw.ts <= deadline && spec.project(raw, key);
+    if (projected && matchesProjection(raw, projected)) valid.push([key, projected]);
+    else if (strict) fail();
+  }
+  return spec.order(valid).slice(0, spec.max);
+}
+
+function readLocalBackup(storage, spec) {
+  const raw = storage.getItem(spec.key);
+  if (!raw || raw.length > MAX_LOCAL_BACKUP_LENGTH) return [];
+  let data;
+  try { data = JSON.parse(raw); } catch { return []; }
+  return localBackupRows(data, spec);
+}
+
+const localBackupData = (spec, rows) => ({ v: 1, [spec.field]: Object.fromEntries(rows) });
+
+function exportLocalBackup(spec) {
+  try {
+    const rows = readLocalBackup(globalThis.localStorage, spec);
+    if (rows.length) return localBackupData(spec, rows);
+  } catch { /* El progreso de IndexedDB sigue disponible. */ }
+}
+
+function restoreLocalBackup(spec, rows) {
+  if (!rows.length) return;
+  const storage = globalThis.localStorage;
+  const merged = new Map(readLocalBackup(storage, spec));
+  let changed = false;
+  for (const [key, row] of rows) {
+    const local = merged.get(key);
+    if (!local || row.ts > local.ts || (row.ts === local.ts && row[spec.date] > local[spec.date])) {
+      merged.set(key, row);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  const saved = spec.order([...merged]).slice(0, spec.max);
+  if (storage.setItem(spec.key, JSON.stringify(localBackupData(spec, saved))) === false) {
+    throw Error("Almacenamiento bloqueado.");
+  }
+}
+
 export async function exportProgress(omitted = []) {
   if (!await database) throw Error(temporaryBackupNotice);
   const [cards, exams, cases, guided, drafts, days] = await Promise.all(
     [allCards(), allExams(), allCaseCompletions(), allGuidedStudies(), allCaseDrafts(), allStudyDays()]);
   const practices = localPractices(omitted);
   const plan = exportPlan();
-  return { format: "opofuente", version: 1, cards, exams, cases, guided, drafts, days, ...(practices && { practices }), ...(plan && { plan }) };
+  const micro = exportLocalBackup(backupLocal.micro);
+  const diagnostico = exportLocalBackup(backupLocal.diagnostico);
+  return { format: "opofuente", version: 1, cards, exams, cases, guided, drafts, days,
+    ...(practices && { practices }), ...(plan && { plan }), ...(micro && { micro }), ...(diagnostico && { diagnostico }) };
 }
 
 // Instante de una fecha de ficha (Date o texto) o NaN si no es una fecha real.
@@ -1005,6 +1087,8 @@ export function importProgress(data) {
   }
   const practices = checkedPractices(data.practices);
   const plan = validatePlan(data.plan);
+  const localRows = Object.entries(backupLocal).filter(([name]) => data[name] !== undefined)
+    .map(([name, spec]) => ({ name, spec, rows: localBackupRows(data[name], spec, true) }));
   const stored = transaction(["cards", "exams", "settings"], "readwrite", tx => {
     const settings = tx.objectStore("settings");
     for (const day of days) putDay(tx, day);
@@ -1046,7 +1130,7 @@ export function importProgress(data) {
       };
     }
   }, true);
-  if (data.practices === undefined && data.plan === undefined) return stored;
+  if (data.practices === undefined && data.plan === undefined && !localRows.length) return stored;
   // localStorage no entra en la transacción: si falla, se avisa y se puede reimportar.
   return stored.then(async () => {
     const result = {};
@@ -1059,6 +1143,11 @@ export function importProgress(data) {
       try {
         restorePlan(plan);
       } catch { result.planFailed = true; }
+    }
+    for (const { name, spec, rows } of localRows) {
+      try {
+        restoreLocalBackup(spec, rows);
+      } catch { result[`${name}Failed`] = true; }
     }
     return result;
   });

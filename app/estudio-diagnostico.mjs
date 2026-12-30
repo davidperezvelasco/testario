@@ -662,6 +662,23 @@ export function normalizarRegistro(raw) {
   };
 }
 
+/** Proyecta un registro acotado para comprobar la copia antes de importarla. */
+export function proyectarDiagnosticoParaCopia(raw, programa) {
+  const prioridadesRaw = raw?.prioridades?.bloques;
+  if (!PROGRAMA_VALIDO.test(programa) || typeof raw?.fecha !== "string" ||
+      !Array.isArray(raw.fallos) || raw.fallos.length > MAX_IDS || raw.fallos.some(id => typeof id !== "string") ||
+      !Array.isArray(prioridadesRaw) || prioridadesRaw.length > DIAGNOSTICO_BLOQUES_MAX ||
+      prioridadesRaw.some(bloque => bloque?.temas?.length > MAX_TEMAS)) return null;
+  const registro = normalizarRegistro(raw);
+  if (!registro) return null;
+  const { prioridades, bloques, errores, blancos, fallos } = registro;
+  if (prioridades.totalLagunas !== errores + blancos || prioridades.sinLagunas !== (errores + blancos === 0) ||
+      fallos.length > errores + blancos || new Set(prioridades.bloques.map(b => b.bloque)).size !== prioridades.bloques.length ||
+      !prioridades.bloques.every(p => p.lagunas > 0 && bloques.some(b => b.bloque === p.bloque &&
+        b.aciertos === p.aciertos && b.errores === p.errores && b.blancos === p.blancos))) return null;
+  return registro;
+}
+
 /** Registro de un diagnóstico terminado (estado.fin). meta: { fecha, ts, intento, repaso }. */
 export function registroDeDiagnostico(estado, meta = {}) {
   const fin = estado?.fin;
