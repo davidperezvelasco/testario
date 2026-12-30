@@ -112,6 +112,13 @@ def body_for(pid, program, cfg):
     subpages = ('<p class="lead">Recursos TAI: <a href="./test/">test gratis</a> · '
                 '<a href="./supuestos/">supuestos prácticos</a> · '
                 '<a href="./convocatoria/">convocatoria 2026</a>.</p>') if pid == "tai-2026" else ""
+    primer_paso = (
+        ('<strong>1. Diagnóstico</strong><span class="muted">'
+         'Responde 20 preguntas (5 por bloque) para saber qué temas reforzar.</span>')
+        if pid == "tai-2026" else
+        ('<strong>1. Tanda inicial</strong><span class="muted">'
+         'Haz una tanda de 15 preguntas para empezar a practicar.</span>')
+    )
     return f"""<!doctype html>
 <html lang="es">
 <head>
@@ -158,7 +165,7 @@ def body_for(pid, program, cfg):
     {temario}
     <h2>Cómo preparar {esc(cfg['nombre'])} con Testario</h2>
     <div class="steps">
-      <div class="step"><strong>1. Diagnóstico</strong><span class="muted">Haz una tanda de 15 preguntas para detectar tus bloques débiles.</span></div>
+      <div class="step">{primer_paso}</div>
       <div class="step"><strong>2. Estudio por tema</strong><span class="muted">Lee el apartado, revisa el resumen y practica las preguntas del tema.</span></div>
       <div class="step"><strong>3. Simulacro</strong><span class="muted">Entrena con tiempo y penalización reales de la convocatoria.</span></div>
       <div class="step"><strong>4. Repaso</strong><span class="muted">Vuelve a los fallos y dudas con repetición espaciada hasta el examen.</span></div>

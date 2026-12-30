@@ -327,7 +327,7 @@ test("Mi progreso: el objetivo diario guardado sustituye al 15 fijo", async () =
   const day = Date.parse(`${todayStr}T10:00:00Z`);
   const cards = new Map([["a", { updated: day }], ["b", { updated: day }]]);
   const make = planParaSemana => run(block, { progress: { studyDay: ms => new Date(ms).toISOString().slice(0, 10) }, cards,
-    studyStreak: () => 0, madridDay: { format: () => todayStr }, planParaSemana }, "return weekPanel;");
+    studyStreak: () => 0, madridDay: { format: () => todayStr }, excludedReviews: new Set(), planParaSemana }, "return weekPanel;");
   const plan = make(() => ({ goal: 25, html: '<p id="plan-week">Plan: Faltan 45 días</p>' }));
   const html = plan([]);
   assert.match(html, /2 de 25 preguntas hoy/);
@@ -464,7 +464,7 @@ test("armazón: el módulo del plan se empaqueta y se precachea, con caché nuev
   const [sw, packer, offline] = await Promise.all([read("app/estudio-sw.mjs"), read("herramientas/empaquetar_estudio.py"), read("herramientas/test_estudio_offline.mjs")]);
   assert.match(sw, /"estudio-plan\.mjs"/);
   assert.match(packer, /"estudio-plan\.mjs"/);
-  assert.match(sw, /opofuente-estudio-shell-v78/);
+  assert.match(sw, /opofuente-estudio-shell-v79/);
   assert.doesNotMatch(offline, /shell-v74/);
   const css = await read("app/estudio-shell.css");
   for (const selector of [".home-plan", ".plan-list", "#plan-form", "#plan-status.is-error"]) assert.ok(css.includes(selector), selector);

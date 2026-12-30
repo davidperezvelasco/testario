@@ -5,36 +5,108 @@ import { exportPlan, restorePlan, validatePlan } from "./estudio-plan.mjs";
 export { Rating };
 // Sin pasos de minutos: un acierto no vuelve a Repaso el mismo día.
 const scheduler = fsrs({ enable_fuzz: false, enable_short_term: false });
+export let temporary = false;
+export const temporaryNotice = "El navegador no permite guardar el historial de estudio. El progreso de esta sesión se perderá al cerrar la pestaña.";
+export const temporaryBackupNotice = "La exportación y la importación requieren que el navegador permita guardar el progreso.";
+
 const database = new Promise((resolve, reject) => {
-  const request = indexedDB.open("opofuente-estudio", 1);
+  if (!globalThis.indexedDB) return resolve(null);
+  const request = globalThis.indexedDB.open("opofuente-estudio", 1);
+  let blocked = false;
   request.onupgradeneeded = () => {
     request.result.createObjectStore("cards", { keyPath: "id" });
     request.result.createObjectStore("exams", { keyPath: "id" });
     request.result.createObjectStore("settings");
   };
   request.onerror = () => reject(request.error);
-  request.onsuccess = () => resolve(request.result);
-  request.onblocked = () => reject(Error("Cierra otras pestañas de Testario y recarga."));
+  request.onsuccess = () => {
+    if (blocked) request.result.close();
+    else resolve(request.result);
+  };
+  request.onblocked = () => {
+    blocked = true;
+    resolve(null);
+  };
+}).catch(() => null).then(db => {
+  temporary = !db;
+  return db;
 });
 
-function transaction(names, mode, run) {
-  return database.then(db => new Promise((resolve, reject) => {
-    const tx = db.transaction(names, mode);
-    let result;
-    tx.oncomplete = () => resolve(result);
-    tx.onabort = () => reject(tx.error ?? Error("No se pudo guardar el progreso."));
-    try {
-      run(tx, data => { result = data; });
-    } catch (error) {
-      tx.abort();
-      reject(error);
+const memory = { cards: new Map(), exams: new Map(), settings: new Map() };
+
+// Se procesan las peticiones en orden y solo se aplican las escrituras
+// cuando termina toda la transacción.
+function memoryTransaction(run) {
+  const requests = [];
+  const writes = new Map();
+  const deleted = Symbol("deleted");
+  let result;
+  const enqueue = operation => {
+    const request = {};
+    requests.push(() => {
+      request.result = operation();
+      request.onsuccess?.();
+    });
+    return request;
+  };
+  const tx = {
+    abort() { throw Error("No se pudo guardar el progreso."); },
+    objectStore(name) {
+      const rows = memory[name];
+      if (!writes.has(rows)) writes.set(rows, new Map());
+      const pending = writes.get(rows);
+      return {
+        get: key => enqueue(() => {
+          const value = pending.has(key) ? pending.get(key) : rows.get(key);
+          return value === deleted ? undefined : structuredClone(value);
+        }),
+        getAll: prefix => enqueue(() => [...rows.keys()].sort()
+          .filter(key => prefix === undefined || key.startsWith(prefix))
+          .map(key => structuredClone(rows.get(key)))),
+        put: (value, key = value.id) => {
+          const copy = structuredClone(value);
+          return enqueue(() => pending.set(key, copy));
+        },
+        delete: key => enqueue(() => pending.set(key, deleted)),
+      };
+    },
+  };
+  run(tx, data => { result = data; });
+  for (const apply of requests) apply();
+  for (const [rows, pending] of writes) {
+    for (const [key, value] of pending) {
+      if (value === deleted) rows.delete(key);
+      else rows.set(key, value);
     }
-  }));
+  }
+  return result;
 }
 
-function read(store, method, key) {
+function transaction(names, mode, run, persistent = false) {
+  return database.then(db => {
+    if (!db) {
+      if (persistent) throw Error(temporaryBackupNotice);
+      return memoryTransaction(run);
+    }
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(names, mode);
+      let result;
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(tx.error ?? Error("No se pudo guardar el progreso."));
+      try {
+        run(tx, data => { result = data; });
+      } catch (error) {
+        tx.abort();
+        reject(error);
+      }
+    });
+  });
+}
+
+function read(store, method, key, prefix) {
   return transaction(store, "readonly", (tx, set) => {
-    const request = tx.objectStore(store)[method](...(key === undefined ? [] : [key]));
+    const query = prefix === undefined ? key : temporary ? prefix : IDBKeyRange.bound(prefix, prefix + "\uffff");
+    const request = tx.objectStore(store)[method](...(query === undefined ? [] : [query]));
     request.onsuccess = () => set(request.result);
   });
 }
@@ -46,7 +118,7 @@ export function studyDay(time = Date.now()) {
   return Number.isFinite(+date) ? madridDay.format(date) : null;
 }
 const putDay = (tx, day) => tx.objectStore("settings").put(day, `day:${day}`);
-export const allStudyDays = () => read("settings", "getAll", IDBKeyRange.bound("day:", "day:\uffff"));
+export const allStudyDays = () => read("settings", "getAll", undefined, "day:");
 
 // Días deducibles de las fechas guardadas: cada registro solo conserva la última.
 function knownDays(cards, exams, guided) {
@@ -71,7 +143,7 @@ export const caseDraft = id => read("settings", "get", `case:${id}`);
 export const allCaseCompletions = async () => (await read("settings", "get", "completedCases")) ?? {};
 
 const guidedKey = id => `guided:${id}`;
-export const allGuidedStudies = () => read("settings", "getAll", IDBKeyRange.bound("guided:", "guided:\uffff"));
+export const allGuidedStudies = () => read("settings", "getAll", undefined, "guided:");
 export const guidedStudy = id => read("settings", "get", guidedKey(id));
 
 function editGuided(id, stores, change) {
@@ -201,7 +273,7 @@ export function markExamWarnings(id, warned) {
 // navegador no desaloje el progreso. No se espera: estudiar no depende de ello.
 let persistAsked = false;
 function keepProgress() {
-  if (persistAsked) return;
+  if (temporary || persistAsked) return;
   persistAsked = true;
   (async () => {
     const storage = globalThis.navigator?.storage;
@@ -323,7 +395,7 @@ function holdTab() {
 }
 
 export function holdReviewAnswer(p, correct, assisted = false) {
-  if (p.keyState === "sin_verificar") return;
+  if (temporary || p.keyState === "sin_verificar") return;
   holdTab();
   const date = Date.now();
   ownReviews.set(p.id, date);
@@ -331,6 +403,7 @@ export function holdReviewAnswer(p, correct, assisted = false) {
 }
 
 export function dropReviewAnswer(id) {
+  if (temporary) return;
   ownReviews.delete(id);
   const rows = heldReviews();
   if (!Object.hasOwn(rows, id)) return;
@@ -364,6 +437,7 @@ function applyHeldReview(id, { block, correct, date, assisted, tab }) {
 }
 
 export async function recoverReviewAnswers(check) {
+  if (!await database) return;
   const rows = Object.entries(heldReviews());
   if (!rows.length) return;
   const eligible = check ? await check(rows.map(([id, row]) => ({ id, block: row?.block }))) : () => true;
@@ -739,6 +813,7 @@ function restorePractices({ standard, packs, cases, rubrics, finished }, complet
 }
 
 export async function exportProgress(omitted = []) {
+  if (!await database) throw Error(temporaryBackupNotice);
   const [cards, exams, cases, guided, drafts, days] = await Promise.all(
     [allCards(), allExams(), allCaseCompletions(), allGuidedStudies(), allCaseDrafts(), allStudyDays()]);
   const practices = localPractices(omitted);
@@ -887,6 +962,7 @@ function mergeGuided(local, copy) {
 }
 
 export function importProgress(data) {
+  if (temporary) throw Error(temporaryBackupNotice);
   if (data?.format !== "opofuente" || data.version !== 1 || !Array.isArray(data.cards) || !Array.isArray(data.exams)) {
     throw Error("Elige un archivo de progreso exportado por Testario.");
   }
@@ -969,7 +1045,7 @@ export function importProgress(data) {
         settings.put({ ...merged, ...Object.fromEntries(newer) }, "completedCases");
       };
     }
-  });
+  }, true);
   if (data.practices === undefined && data.plan === undefined) return stored;
   // localStorage no entra en la transacción: si falla, se avisa y se puede reimportar.
   return stored.then(async () => {
@@ -989,6 +1065,7 @@ export function importProgress(data) {
 }
 
 export async function migrateLegacy() {
+  if (!await database) return 0;
   let doubts, old;
   try {
     doubts = JSON.parse(localStorage.getItem("dudas-b4") || "{}");

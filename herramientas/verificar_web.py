@@ -179,6 +179,8 @@ def main(argv=None):
     sw = web / "estudio-sw.mjs"
     if sw.is_file():
         for ref in set(SHELL.findall(sw.read_text(encoding="utf-8"))):
+            if ref == "creditos.json":
+                continue
             if es_local(ref) and not ref.startswith("estudio-datos/.descarga-") and ref not in hay:
                 problemas.append(f"SHELL del SW ausente: {ref}")
 

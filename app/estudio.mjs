@@ -592,11 +592,11 @@ const planTopic = (paso, tema) => paso?.temaId
   ? { id: paso.temaId, title: tema?.title ?? paso.temaLabel ?? "", etiqueta: paso.etiqueta, detalle: paso.detalle } : null;
 function planInput(activeDays = [], topic = null) {
   const today = madridDay.format(new Date());
-  const all = [...cards.values()];
+  const all = [...cards.values()].filter(card => !excludedReviews.has(card.id));
   return {
     settings: loadPlanSettings(planStore, getProgram()), today,
     todayCount: answeredToday(all, today, progress.studyDay),
-    stats: summarizeCards(all, { isDue: card => progress.isDue(card), needsRetry: progress.needsRetry, excluded: excludedReviews }),
+    stats: summarizeCards(all, { isDue: card => progress.isDue(card), needsRetry: progress.needsRetry }),
     activeDays, topic, weak: weakBlocks(all, blockNames),
   };
 }
@@ -690,7 +690,8 @@ function weekPanel(days = []) {
     return { label: dayNames[i], day: date.getUTCDate(), done: activeDays.has(date.toISOString().slice(0, 10)), today: i === mondayOffset };
   });
   const streak = studyStreak(activeDays, todayStr);
-  const todayCount = [...cards.values()].filter(card => card.updated > 0 && progress.studyDay(card.updated) === todayStr).length;
+  const todayCount = [...cards.values()].filter(card =>
+    !excludedReviews.has(card.id) && card.updated > 0 && progress.studyDay(card.updated) === todayStr).length;
   const plan = semanaPlan(days);
   const icoCheck = `<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>`;
   return `<section class="panel pad gap" id="semana">
@@ -1033,6 +1034,7 @@ async function home() {
   setMain("home", `
   <div class="of-home">
     <div class="split wrap"><div><p class="home-brand" aria-hidden="true">${icoLogo}<span>Testario</span></p><p class="eyebrow">${esc(fecha)}</p><h1>Tu estudio de hoy</h1></div><label class="home-program-field"><span class="sr-only">Oposición activa</span><select id="home-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>${avisoCierre}</div>
+    ${progress.temporary ? `<p class="panel pad" role="status">${progress.temporaryNotice}</p>` : ""}
     ${feature}${diagCta}${accesosTiles}
     ${due ? `<div class="panel tight"><button type="button" class="tile" id="home-review">
       <span class="symbol amber">${icoCards}</span>
@@ -1686,13 +1688,34 @@ const formatoExamen = paper => {
     minutes: paper.minutes ?? pacedMinutes(paper.count, minutes, timedQuestions(entry, entry.exam)) };
 };
 
+function examOptionTitles(exams) {
+  const groups = new Map();
+  for (const exam of exams) {
+    if (!groups.has(exam.title)) groups.set(exam.title, []);
+    groups.get(exam.title).push(exam.id);
+  }
+  const titles = new Map();
+  for (const [title, ids] of groups) {
+    ids.sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
+    const cases = ids.map(id => /-s(\d+)$/.exec(id)?.[1]);
+    const numberedCases = cases.every(Boolean) && new Set(cases).size === ids.length;
+    ids.forEach((id, i) => {
+      const suffix = numberedCases ? `supuesto ${cases[i]}` : `modelo ${i + 1}`;
+      titles.set(id, ids.length > 1 ? `${title} · ${suffix}` : title);
+    });
+  }
+  return titles;
+}
+
 // `ajustes`: lo elegido antes de abrir la hoja imprimible, para volver a ello.
 function examSetup(ajustes) {
   const formato = formatoSimulacro();
   const examGroups = new Map();
-  for (const e of directory.exams ?? []) {
+  const exams = directory.exams ?? [];
+  const titles = examOptionTitles(exams);
+  for (const e of exams) {
     if (!examGroups.has(examGroup(e))) examGroups.set(examGroup(e), []);
-    examGroups.get(examGroup(e)).push(option(e.id, `${e.title} (${e.count})${keyTag(e)}${e.programTopics ? ` · programa de ${e.programTopics} temas` : ""}`));
+    examGroups.get(examGroup(e)).push(option(e.id, `${titles.get(e.id)} (${e.count})${keyTag(e)}${e.programTopics ? ` · programa de ${e.programTopics} temas` : ""}`));
   }
   const examGroupOrder = ["TAI", "GSI", "Soporte CyL", "Otros organismos C1"];
   setMain("exam", heading("Simulacro cronometrado", "Puedes cambiar o dejar en blanco las respuestas hasta que entregues.") + `<div class="of-extras">
@@ -3283,7 +3306,7 @@ async function progressView() {
       progress.allGuidedStudies().catch(() => []), progress.allStudyDays().catch(() => []),
     ]);
     if (activeView !== "progress") return;
-    const all = [...cards.values()];
+    const all = [...cards.values()].filter(card => !excludedReviews.has(card.id));
     const attempts = all.reduce((total, card) => total + card.attempts, 0);
     const hits = all.reduce((total, card) => total + card.hits, 0);
     const assisted = all.reduce((total, card) => total + (card.assisted ?? 0), 0);
@@ -3318,6 +3341,7 @@ async function progressView() {
       </details>` : "";
     const diagnosticoRecomendado = !hasDetail && recomendarDiagnostico(programa, dias.length > 0);
     setMain("progress", heading("Mi progreso") + `<div class="of-extras">
+      ${progress.temporary ? `<p class="panel pad" role="status">${progress.temporaryNotice}</p>` : ""}
       <section class="panel">
         <label class="field">Oposición activa<select id="progress-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>
         <h2>${esc(programaLabel)}</h2>
@@ -3335,8 +3359,9 @@ async function progressView() {
       <section class="panel">
         <h2>Copia de seguridad</h2>
         ${android ? `<p>La app Android todavía no puede exportar ni importar el progreso: no hay copia de seguridad.
-          Si desinstalas la app o borras sus datos, lo perderás.</p>` : `${hasDetail ? avisoCopia() : ""}
-        <p>Exporta tu progreso para llevarlo a otro navegador o dispositivo. Incluye las tandas y supuestos a medias.</p>
+          Si desinstalas la app o borras sus datos, lo perderás.</p>` : `${progress.temporary ? `<p>${progress.temporaryBackupNotice}</p>` : `
+        ${hasDetail ? avisoCopia() : ""}
+        <p>Exporta tu progreso para llevarlo a otro navegador o dispositivo. Incluye las tandas y supuestos a medias.</p>`}
         ${pausedExam ? `<p role="note">El simulacro en curso no viaja en la copia: su reloj sigue corriendo.</p>` : ""}
         <div class="actions">${button("Exportar progreso", "export")} ${button("Importar progreso", "import")}
           <input type="file" accept=".json,application/json" id="import-file" hidden></div>`}
@@ -3354,6 +3379,7 @@ async function progressView() {
     // cada pregunta cuenta según su tema.
     if (hasDetail) countProgramProgress(programScope(programa), fallidas);
     const exportarCopia = async () => {
+      if (progress.temporary) return notify(progress.temporaryBackupNotice);
       try {
         const omitted = [];
         const data = await progress.exportProgress(omitted);
@@ -3394,8 +3420,10 @@ async function progressView() {
       try { localStorage.setItem(avisoCopiaKey, String(Date.now())); } catch {}
       get("backup-nudge")?.remove();
     };
-    if (get("import")) get("import").onclick = () => get("import-file").click();
+    if (get("import")) get("import").onclick = () => progress.temporary
+      ? notify(progress.temporaryBackupNotice) : get("import-file").click();
     if (get("import-file")) get("import-file").onchange = async e => {
+      if (progress.temporary) return notify(progress.temporaryBackupNotice);
       const file = e.target.files[0];
       if (!file) return;
       let data;

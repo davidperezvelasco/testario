@@ -144,8 +144,8 @@ test("Mi progreso: una fecha antigua irrepresentable no rompe el calendario ni i
   const source = await readFile(new URL("../app/estudio.mjs", import.meta.url), "utf8");
   const block = source.slice(source.indexOf("function weekPanel"), source.indexOf("function packPractices"));
   const { studyStreak } = await import("../app/estudio-recorrido.mjs");
-  const render = new Function("progress", "cards", "studyStreak", "madridDay", block + "\nreturn weekPanel;")(
-    progress, cards, studyStreak, { format: progress.studyDay });
+  const render = new Function("progress", "cards", "studyStreak", "madridDay", "excludedReviews", block + "\nreturn weekPanel;")(
+    progress, cards, studyStreak, { format: progress.studyDay }, new Set());
   assert.match(render(await progress.allStudyDays()), /1 de 15 preguntas hoy/);
   assert.equal(JSON.parse(JSON.stringify(await progress.exportProgress())).cards.length, 2);
 });
