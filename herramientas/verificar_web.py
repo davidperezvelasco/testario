@@ -193,7 +193,8 @@ def main(argv=None):
                  "tai/index.html", "tai/test/index.html", "tai/supuestos/index.html",
                  "tai/convocatoria/index.html", "gsi/index.html", "cyl/index.html",
                  "guias/como-preparar-tai-2026/index.html", "guias/diferencias-tai-gsi/index.html",
-                 "guias/simulacros-y-repaso-espaciado-tai/index.html"):
+                 "guias/simulacros-y-repaso-espaciado-tai/index.html",
+                 "recursos/chuletas/index.html"):
         p = web / page
         if not p.is_file():
             continue

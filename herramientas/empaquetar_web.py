@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SEO_EXTRA = ["og-image.png", "robots.txt", "sitemap.xml", "_redirects", "404.html", ".nojekyll"]
 TAI_SUBPAGINAS = ("test", "supuestos", "convocatoria")
 GUIAS = ("como-preparar-tai-2026", "diferencias-tai-gsi", "simulacros-y-repaso-espaciado-tai")
+RECURSOS = ("chuletas",)
 RASTROS_PROHIBIDOS = ("@PERDIDO", "datos/fondo", "informes/",
                       "Plantilla de academia", "previousId", "previousCaseId",
                       "AcidClawX", "drive-preparatai")
@@ -57,6 +58,7 @@ def aplicar_url_web(destino, base):
     paginas += [(f"{slug}/index.html", f"{slug}/") for slug in ("tai", "gsi", "cyl")]
     paginas += [(f"tai/{sub}/index.html", f"tai/{sub}/") for sub in TAI_SUBPAGINAS]
     paginas += [(f"guias/{slug}/index.html", f"guias/{slug}/") for slug in GUIAS]
+    paginas += [(f"recursos/{slug}/index.html", f"recursos/{slug}/") for slug in RECURSOS]
     for nombre, pagina in paginas:
         ruta = destino / nombre
         if not ruta.is_file():
@@ -84,6 +86,7 @@ def aplicar_url_web(destino, base):
                      f'  <url><loc>{base}guias/como-preparar-tai-2026/</loc><lastmod>{hoy}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>\n'
                      f'  <url><loc>{base}guias/diferencias-tai-gsi/</loc><lastmod>{hoy}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>\n'
                      f'  <url><loc>{base}guias/simulacros-y-repaso-espaciado-tai/</loc><lastmod>{hoy}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>\n'
+                     f'  <url><loc>{base}recursos/chuletas/</loc><lastmod>{hoy}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>\n'
                      f'  <url><loc>{base}estudio.html</loc><lastmod>{hoy}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>\n'
                      f'  <url><loc>{base}legal.html</loc><lastmod>{hoy}</lastmod><changefreq>yearly</changefreq><priority>0.2</priority></url>\n'
                      '</urlset>\n')
@@ -447,6 +450,11 @@ def main():
         if origen.is_file():
             (destino / "guias" / slug).mkdir(parents=True, exist_ok=True)
             shutil.copyfile(origen, destino / "guias" / slug / "index.html")
+    for slug in RECURSOS:
+        origen = app / "recursos" / slug / "index.html"
+        if origen.is_file():
+            (destino / "recursos" / slug).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(origen, destino / "recursos" / slug / "index.html")
     config = json.loads((app / "config-publica.json").read_text(encoding="utf-8"))
     aplicar_url_web(destino, base_web(config.get("urlWeb", "")))
     # La cobertura interna ya no se escribe aquí (publicar_estudio la deja en
