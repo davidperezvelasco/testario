@@ -1,0 +1,59 @@
+/* «Para ti»: micro-sesión de 3 / 6 / 10 min. Solo tokens de estudio-tokens.css (claro y oscuro);
+   los botones y las acciones reutilizan .pr-review (estudio-practica.css). Móvil primero:
+   sin desbordes a 320 px, objetivos táctiles de 44 px o más. */
+.of .home-parati .tile {
+  width: 100%; border: 1px solid var(--of-brand); border-radius: var(--of-card);
+  background: var(--of-sheet); color: var(--of-ink); font: inherit; text-align: left;
+}
+.of .home-parati .tile strong { color: var(--of-brand); font-size: 1.08rem; }
+.of .home-parati .tile small { color: var(--of-sub); }
+
+.of .parati .parati-panel { display: grid; gap: var(--of-s4); min-width: 0; overflow-wrap: anywhere; }
+.of .parati .parati-panel h2 { margin: 0; }
+.of .parati .parati-panel p { margin: 0; color: var(--of-ink); }
+.of .parati .parati-panel .parati-acciones { margin-top: 0; }
+.of .parati .parati-panel .parati-acciones .button { flex: 1 1 10rem; justify-content: center; min-height: 48px; }
+.of .parati .parati-aviso { padding: 10px 14px; border-radius: var(--of-r); background: var(--of-sand); color: var(--of-amber); font-weight: 600; }
+.of .parati .parati-aviso, .of .parati .parati-panel .parati-aviso { color: var(--of-amber); }
+
+/* Selector de duración: tres opciones iguales, una sola elección. */
+.of .parati .parati-duracion { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--of-s2); }
+.of .parati .parati-duracion legend { padding: 0; margin-bottom: var(--of-s2); font-weight: 700; color: var(--of-ink); }
+.of .parati .parati-opcion {
+  display: flex; align-items: center; justify-content: center; text-align: center; position: relative;
+  min-height: 64px; padding: 8px 6px; border: 1px solid var(--of-edge); border-radius: var(--of-r);
+  background: var(--of-sheet); color: var(--of-ink); cursor: pointer; min-width: 0;
+}
+.of .parati .parati-opcion input { position: absolute; inset: 0; opacity: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; }
+.of .parati .parati-opcion span { display: grid; gap: 2px; pointer-events: none; }
+.of .parati .parati-opcion small { color: var(--of-sub); font-size: .82rem; }
+.of .parati .parati-opcion:has(input:checked) { background: var(--of-soft); border-color: var(--of-brand); box-shadow: inset 0 0 0 1px var(--of-brand); }
+.of .parati .parati-opcion:has(input:checked) strong { color: var(--of-brand); }
+.of .parati .parati-opcion:has(input:focus-visible) { outline: 3px solid var(--of-focus); outline-offset: 2px; }
+
+/* Explicación: motivo de cada pregunta. */
+.of .parati .parati-por-que > summary { display: flex; align-items: center; min-height: 48px; color: var(--of-brand); font-weight: 700; cursor: pointer; }
+.of .parati .parati-razones { margin: 0 0 var(--of-s3); padding-left: 1.2em; display: grid; gap: var(--of-s2); color: var(--of-ink); }
+.of .parati .parati-lista { margin: 0; padding-left: 1.6em; display: grid; gap: var(--of-s3); }
+.of .parati .parati-lista li { color: var(--of-ink); }
+.of .parati-chip {
+  display: inline-block; max-width: 100%; padding: 2px 10px; border-radius: 30px; border: 1px solid var(--of-brand);
+  background: var(--of-soft); color: var(--of-brand); font: 700 .78rem/1.5 var(--of-ui); letter-spacing: .02em;
+  text-transform: none; vertical-align: baseline;
+}
+
+/* Dentro de la sesión: chip de motivo y detalle plegable. */
+.of .pr-session .question-meta { flex-wrap: wrap; justify-content: flex-start; }
+.of .pr-session .question-meta .parati-chip { font-size: .78rem; }
+.of .pr-session .parati-motivo { flex: 1 1 100%; min-width: 0; }
+.of .pr-session .parati-motivo > summary { display: inline-flex; align-items: center; min-height: 44px; color: var(--of-brand); font-weight: 650; cursor: pointer; }
+.of .pr-session .parati-motivo p { margin: 0 0 var(--of-s2); color: var(--of-ink); overflow-wrap: anywhere; }
+
+@media (max-width: 360px) {
+  .of .parati .parati-duracion { grid-template-columns: 1fr; }
+  .of .parati .parati-opcion { min-height: 48px; }
+  .of .parati .parati-opcion span { grid-auto-flow: column; gap: 8px; align-items: baseline; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .of .parati *, .of .home-parati * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}

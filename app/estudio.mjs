@@ -6,6 +6,7 @@ import { siguientePaso, dominioFuente } from "./estudio-tema.mjs";
 import { seguirHistorial } from "./estudio-atras.mjs";
 import { RUTAS, coincideRuta, hashDeTema, hashDeVista, parsearRuta, programaDeBusqueda, urlDeRuta } from "./estudio-rutas.mjs";
 import { DIAGNOSTICO_BLOQUES, DIAGNOSTICO_PROGRAMA, DIAGNOSTICO_TOTAL, avanceDiagnostico, crearDiagnostico, dejarEnBlancoDiagnostico, destinoEstudioTema, diagnosticoIntroHtml, diagnosticoNoDisponibleHtml, diagnosticoPreguntaHtml, diagnosticoResultadoHtml, diagnosticoUltimoHtml, estadoDeRegistro, finalizarDiagnostico, guardarDiagnostico, leerDiagnostico, moverDiagnostico, prepararDiagnostico, registroDeDiagnostico, responderDiagnostico, semillaDiagnostico } from "./estudio-diagnostico.mjs";
+import { DURACIONES, ITEMS_POR_DURACION, construirParaTi, guardarMicro, leerMicro, normalizarDuracion } from "./estudio-parati.mjs";
 import { DAILY_GOALS, answeredToday, loadSettings as loadPlanSettings, resilientStorage, resumenPlan, saveSettings as savePlanSettings, summarizeCards, validateSettings, weakBlocks } from "./estudio-plan.mjs";
 
 const main = document.querySelector("main");
@@ -14,7 +15,7 @@ const notification = document.querySelector("#notification");
 const url = new URL("./estudio-datos/", import.meta.url);
 const labels = { home: "Inicio", guided: "Temas", study: "Tests", review: "Repaso", exam: "Simulacros", agenda: "Convocatorias",
   cases: "Supuestos", printable: "Vista imprimible", "open-practice": "Práctica escrita", library: "Temario", priorities: "Qué estudiar", progress: "Mi progreso",
-  session: "Sesión", results: "Corrección", downloads: "Descargas", diagnostico: "Diagnóstico inicial" };
+  session: "Sesión", results: "Corrección", downloads: "Descargas", diagnostico: "Diagnóstico inicial", parati: "Para ti" };
 const number = new Intl.NumberFormat("es-ES", { useGrouping: "always" });
 const score = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 2 });
 const cached = new Map();
@@ -323,7 +324,7 @@ function waitCatalogs() {
 const lazyForView = { exam: ["exams", "pdfTopics"], agenda: ["exams"], study: ["downloads", "pdfTopics"],
   library: ["downloads", "glossary", "pdfTopics"], guided: ["downloads", "glossary", "pdfTopics"],
   priorities: ["pdfTopics"], review: ["pdfTopics"], cases: ["pdfTopics"], downloads: ["downloads", "pdfTopics"],
-  diagnostico: ["downloads", "pdfTopics"] };
+  diagnostico: ["downloads", "pdfTopics"], parati: ["downloads", "pdfTopics"] };
 
 // Filas de un pack: los packs de tema traen {rows}, los de bloque apuntan al
 // fichero principal del bloque, que es una lista directa de preguntas.
@@ -513,7 +514,7 @@ function setMain(view, html, focus = true) {
   if (breadcrumb) breadcrumb.textContent = labels[view] ?? "";
   closeMasSheet();
   document.querySelectorAll("#primary-nav [data-view]").forEach(btn => {
-    if (btn.dataset.view === (view === "diagnostico" ? "study" : view)) btn.setAttribute("aria-current", "page");
+    if (btn.dataset.view === (view === "diagnostico" ? "study" : view === "parati" ? "home" : view)) btn.setAttribute("aria-current", "page");
     else btn.removeAttribute("aria-current");
   });
   const masToggle = get("mas-toggle");
@@ -812,8 +813,8 @@ function savePractice(state) {
   if ((!state.packId && !state.caseId && state.mode !== "study") || state.correctionReplay || state.packRetry) return "skipped";
   try {
     const { id, mode, title, questions, index, answers, continuous, completed, compact, recall, recallShown, mix, denom, context, guide, packId, packFile,
-      newOnly, rememberIds, topicPractice, consulted, pdfZoom, pdfPinned, pdfClosed } = state;
-    const saved = { id, mode, title, index, answers, continuous, completed, compact, recall, recallShown,
+      newOnly, rememberIds, topicPractice, consulted, pdfZoom, pdfPinned, pdfClosed, motivos } = state;
+    const saved = { id, mode, title, index, answers, continuous, completed, compact, recall, recallShown, motivos,
       mix, denom, context, guide, newOnly, rememberIds, topicPractice, consulted, pdfZoom, pdfPinned, pdfClosed,
       timed: Boolean(state.timed),
       // Se guarda lo que queda, no la hora límite: fuera de la sesión no corre.
@@ -998,6 +999,11 @@ async function home() {
         `cierra hoy, ${esc(diaCierre)}`}</strong><small>Comprueba el plazo oficial en Convocatorias</small></span>
       ${icoChevron}
     </button></div>` : "";
+  const paratiCta = `<div class="panel tight home-parati"><button type="button" class="tile parati-cta" id="home-parati" data-go="parati">
+      <span class="symbol">${icoCards}</span>
+      <span class="grow"><strong>Estudiar para mí</strong><small>Sesión de 3, 6 o 10 min con tu repaso, tus fallos y tu temario</small></span>
+      ${icoChevron}
+    </button></div>`;
   const detallePaso = paso.detalle || "";
   const btnExam = pausedExam
     ? `<button type="button" class="action soft" id="resume-exam">${examExpired(pausedExam) ? "Tiempo agotado · Ver resultado" :
@@ -1035,7 +1041,7 @@ async function home() {
   <div class="of-home">
     <div class="split wrap"><div><p class="home-brand" aria-hidden="true">${icoLogo}<span>Testario</span></p><p class="eyebrow">${esc(fecha)}</p><h1>Tu estudio de hoy</h1></div><label class="home-program-field"><span class="sr-only">Oposición activa</span><select id="home-program" aria-label="Oposición activa">${directoryPrograms().map(p => option(p.id, p.name)).join("")}</select></label>${avisoCierre}</div>
     ${progress.temporary ? `<p class="panel pad" role="status">${progress.temporaryNotice}</p>` : ""}
-    ${feature}${diagCta}${accesosTiles}
+    ${paratiCta}${feature}${diagCta}${accesosTiles}
     ${due ? `<div class="panel tight"><button type="button" class="tile" id="home-review">
       <span class="symbol amber">${icoCards}</span>
       <span class="grow"><strong>Repasar pendientes (${number.format(due)})</strong><small>Repaso programado para hoy</small></span>
@@ -2051,6 +2057,147 @@ async function reviewSetup() {
   if (get("mistakes")) get("mistakes").onclick = () => startReview(wrong, "Preguntas falladas");
   if (get("errata")) get("errata").onclick = () => startReview(errata, "Revisión de erratas");
   if (get("review-home")) get("review-home").onclick = () => go("home");
+}
+
+/* «Para ti»: micro-sesión de 3 / 6 / 10 min elegida por estudio-parati.mjs (puro y determinista).
+   Aquí solo se recogen datos, se pinta y se enlaza: al empezar se usa el mismo flujo que Tarjetas
+   rápidas (loadSession "study"), así que la corrección, FSRS, el guardado y Atrás son los de siempre.
+   El estado de la micro-sesión del día vive en localStorage (opofuente-micro-v1, «micro:<fecha>:<programa>»). */
+let microStore;
+const almacenMicro = () => (microStore ??= resilientStorage());
+let paratiDuracion = 0;
+const tandaTerminada = id => {
+  try { return Object.hasOwn(JSON.parse(localStorage.getItem(finishedKey)) ?? {}, id); } catch { return false; }
+};
+const paratiVacios = {
+  sin_banco: ["No hemos podido cargar preguntas", "Sin conexión y sin material descargado no hay de dónde sacar tu sesión. Conéctate o descarga tus temas para estudiar sin red."],
+  sin_candidatas: ["Aún no hay preguntas para tu sesión", "Haz un test o una lectura guiada y Testario empezará a repasar lo que falles."],
+  al_dia: ["Estás al día", "No tienes repasos pendientes hoy ni material nuevo que priorizar. Descansar también fija lo aprendido."],
+  todo_hoy: ["Ya has practicado todo lo que tocaba hoy", "Vuelve mañana: tus repasos se reprogramarán solos."],
+  dia_examen: ["Hoy es tu examen", "No abras temas nuevos. Repasa solo si quieres y descansa: ya has hecho el trabajo."],
+};
+
+async function paraTi() {
+  const version = ++launchVersion;
+  setSesion(null);
+  if (initialDownloads) await initialDownloads;
+  if (version !== launchVersion) return;
+  const programa = getProgram();
+  const ahora = Date.now(), dia = madridDay.format(ahora);
+  const cabecera = heading("Para ti", "Una sesión corta y con final, elegida con tu repaso, tus fallos y tu temario.");
+  const vista = html => setMain("parati", `<div class="of-home parati">${cabecera}${html}</div>`);
+  const volver = '<button type="button" class="button quiet" data-go="home">Volver a Inicio</button>';
+  let micro = leerMicro(almacenMicro(), programa, dia);
+  const guardada = savedPractice();
+  if (micro?.estado === "en_curso") {
+    const viva = Boolean(micro.practicaId) && guardada?.id === micro.practicaId && practiceStarted(guardada);
+    if (viva) {
+      const total = guardada.questionIds?.length ?? guardada.questions?.length ?? micro.ids.length;
+      vista(`<section class="panel pad pr-review parati-panel" aria-labelledby="parati-titulo">
+        <h2 id="parati-titulo">Tu micro-sesión de hoy sigue abierta</h2>
+        <p>Vas por la pregunta ${guardada.index + 1} de ${total}. Continúa donde lo dejaste: no se repite nada.</p>
+        <div class="actions parati-acciones">${button("Continuar", "parati-seguir", "primary")}${button("Listo por hoy", "parati-listo", "quiet")}</div></section>`);
+      get("parati-seguir").onclick = () => continuePractice(guardada);
+      get("parati-listo").onclick = () => { guardarMicro(almacenMicro(), { ...micro, estado: "hecha", ts: Date.now() }); paraTi(); };
+      return;
+    }
+    micro = tandaTerminada(micro.practicaId) ? { ...micro, estado: "terminada" } : null;
+    if (micro) guardarMicro(almacenMicro(), micro);
+  }
+  if (micro?.estado === "hecha") {
+    vista(`<section class="panel pad pr-review parati-panel" aria-labelledby="parati-titulo">
+      <h2 id="parati-titulo">Listo por hoy</h2>
+      <p>Has cerrado el estudio de hoy. Descansar también es estudiar: mañana tus repasos estarán esperando.</p>
+      <div class="actions parati-acciones"><button type="button" class="button primary" data-go="home">Volver a Inicio</button>${button("Estudiar un poco más", "parati-mas", "quiet")}</div></section>`);
+    get("parati-mas").onclick = () => { guardarMicro(almacenMicro(), { ...micro, estado: "terminada", ts: Date.now() }); paraTi(); };
+    return;
+  }
+
+  vista('<p role="status">Preparando tu sesión…</p>');
+  let banco, plan, diagnosticoGuardado = null;
+  try {
+    await prepareSession();
+    banco = await questions(scopeBlocks(programScope(programa)));
+    if (version !== launchVersion) return;
+    const dias = await Promise.resolve().then(() => progress.allStudyDays()).catch(() => []);
+    let pasoTema = null;
+    try {
+      const temas = directory.pdfTopics ?? directory.guidedSummary ?? [];
+      const paso = siguientePaso(programa, await progress.allGuidedStudies(), temas);
+      pasoTema = paso?.temaId ? temas.find(t => t.id === paso.temaId) ?? null : null;
+    } catch { /* Sin progreso guiado legible: se sigue sin tema en curso. */ }
+    const resumen = resumenPlan(planInput(dias, null));
+    plan = { mode: resumen.mode, daysLeft: resumen.daysLeft,
+      temaEnCurso: pasoTema && { titulo: pasoTema.title, coincide: q => q.t === pasoTema.id || q.theory === pasoTema.id || q.pdfTopic === pasoTema.id } };
+    try { diagnosticoGuardado = diagGuardado(); } catch { /* Sin diagnóstico legible. */ }
+  } catch (error) {
+    if (version !== launchVersion) return;
+    vista(`<section class="panel pad pr-review parati-panel" role="alert"><h2 id="parati-titulo">No se ha podido preparar la sesión</h2><p>${esc(error?.message || "Inténtalo de nuevo.")}</p>
+      <div class="actions parati-acciones">${button("Reintentar", "parati-reintentar", "primary")}${volver}</div></section>`);
+    get("parati-reintentar").onclick = () => paraTi();
+    return;
+  }
+  const reservas = [...(pausedExam?.questionIds ?? []), ...(pausedExam?.questions ?? []).map(q => q?.id)].filter(Boolean);
+  const generar = duracion => construirParaTi({ cards, preguntas: banco, programa: programEntry(programa) ?? programa, ahora, plan,
+    diagnostico: diagnosticoGuardado, duracion, reservas, excluirIds: [...excludedReviews], nombresBloque: blockNames,
+    vencida: card => progress.isDue(card, ahora) });
+  let duracion = normalizarDuracion(paratiDuracion || micro?.duracion);
+  let res = generar(duracion);
+
+  const tarjeta = r => {
+    if (r.vacio) {
+      const [titulo, texto] = paratiVacios[r.motivoVacio] ?? paratiVacios.sin_candidatas;
+      return `<h2 id="parati-titulo">${esc(titulo)}</h2><p>${esc(texto)}</p>
+        <div class="actions parati-acciones">
+          ${r.sugerirDiagnostico && r.motivoVacio !== "sin_banco" ? accesoDiagnostico : ""}
+          ${r.motivoVacio === "sin_banco" ? '<button type="button" class="button primary" data-go="downloads">Ir a Descargas</button>' : '<button type="button" class="button primary" data-go="guided">Ir a Temas</button>'}
+          ${r.motivoVacio === "sin_banco" ? "" : '<button type="button" class="button" data-go="study">Hacer un test</button>'}
+          ${volver}</div>`;
+    }
+    return `<h2 id="parati-titulo">${esc(r.resumen.titulo)}</h2>
+      <p class="parati-texto">${esc(r.resumen.texto)}</p>
+      ${r.escaso ? '<p role="note" class="parati-aviso">Hoy hay menos material útil que el de una sesión completa: la hacemos más corta.</p>' : ""}
+      ${r.sugerirDiagnostico ? '<p role="note" class="parati-aviso">Consejo: el diagnóstico de 20 preguntas ajusta mejor las siguientes sesiones. Puedes hacerlo cuando quieras.</p>' : ""}
+      <div class="actions parati-acciones">${button("Empezar", "parati-empezar", "primary")}${button("Cambiar duración", "parati-cambiar")}${button("Listo por hoy", "parati-listo", "quiet")}</div>
+      <details class="parati-por-que"><summary>¿Por qué estas preguntas?</summary>
+        <ul class="parati-razones">${r.resumen.porQue.map(l => `<li>${esc(l)}</li>`).join("")}</ul>
+        <ol class="parati-lista">${r.items.map(i => `<li><span class="parati-chip">${esc(i.etiqueta)}</span> <span>${esc(i.motivo)}</span></li>`).join("")}</ol>
+      </details>`;
+  };
+  const cerrarHoy = r => { guardarMicro(almacenMicro(), { programa, dia, duracion: r.duracion, ids: r.items.map(i => i.id), practicaId: "", estado: "hecha", ts: Date.now() }); paraTi(); };
+  const enlazar = () => {
+    if (get("parati-empezar")) get("parati-empezar").onclick = () => empezarParaTi(res, banco, programa, dia);
+    if (get("parati-cambiar")) get("parati-cambiar").onclick = () => main.querySelector('input[name="parati-duracion"]:checked')?.focus();
+    if (get("parati-listo")) get("parati-listo").onclick = () => cerrarHoy(res);
+  };
+  vista(`${micro?.estado === "terminada" ? '<p class="panel pad" role="status">Ya terminaste una micro-sesión hoy. Puedes hacer otra con preguntas distintas o dar el día por cerrado.</p>' : ""}
+    ${progress.temporary ? `<p class="panel pad" role="status">${progress.temporaryNotice}</p>` : ""}
+    <section class="panel pad pr-review parati-panel" aria-labelledby="parati-titulo">
+      <fieldset class="parati-duracion"><legend>Duración</legend>${DURACIONES.map(d => `<label class="parati-opcion"><input type="radio" name="parati-duracion" value="${d}"${d === duracion ? " checked" : ""}><span><strong>${d} min</strong><small>${ITEMS_POR_DURACION[d]} preguntas</small></span></label>`).join("")}</fieldset>
+      <div id="parati-sesion">${tarjeta(res)}</div>
+      <p class="sr-only" id="parati-estado" role="status"></p>
+    </section>`);
+  main.querySelectorAll('input[name="parati-duracion"]').forEach(radio => {
+    radio.onchange = () => {
+      duracion = paratiDuracion = normalizarDuracion(radio.value);
+      res = generar(duracion);
+      get("parati-sesion").innerHTML = tarjeta(res);
+      get("parati-estado").textContent = res.vacio ? "Sin preguntas para esta duración." : `Sesión de ${duracion} minutos: ${res.items.length} preguntas.`;
+      enlazar();
+    };
+  });
+  enlazar();
+}
+
+async function empezarParaTi(res, banco, programa, dia) {
+  const filas = res.items.map(i => i.fila);
+  const motivos = Object.fromEntries(res.items.map(i => [i.id, { etiqueta: i.etiqueta, motivo: i.motivo }]));
+  await loadSession("study", async () => ({ title: res.resumen.titulo, partial: banco.partial, rows: filas, compact: true, motivos }));
+  // Solo si la sesión que se abrió es esta: la tanda en curso se reconoce luego por su id.
+  const abierta = session;
+  if (abierta?.mode === "study" && abierta.questions?.length === filas.length && abierta.questions.every((q, i) => q.id === filas[i].id)) {
+    guardarMicro(almacenMicro(), { programa, dia, duracion: res.duracion, ids: filas.map(q => q.id), practicaId: abierta.id, estado: "en_curso", ts: Date.now() });
+  }
 }
 
 const displayCase = item => item.number ? `Supuesto ${item.number} · ${item.studyTitle}` : item.studyTitle || item.title;
@@ -3868,7 +4015,7 @@ function diagPracticarBloque(block) {
   });
 }
 
-const pages = { home, guided: paginaTemas, study: studySetup, exam: examSetup, agenda, review: reviewSetup,
+const pages = { home, parati: paraTi, guided: paginaTemas, study: studySetup, exam: examSetup, agenda, review: reviewSetup,
   cases: caseSetup, library, priorities: priorityView, progress: progressView, downloads: downloadsView, diagnostico };
 
 // Salir de un repaso no pierde la última respuesta aún sin valorar.
@@ -4125,7 +4272,7 @@ async function loadSession(mode, load, { ownStore = false } = {}) {
       recall: Boolean(data.recall), recallShown: false, mix: Boolean(data.mix),
       correctionReplay: Boolean(data.correctionReplay), pending: data.pending,
       newOnly: Boolean(data.newOnly), rememberIds: Boolean(data.rememberIds), topicPractice: data.topicPractice,
-      packId: data.pack?.id, packFile: data.pack?.file, material: data.material, packShort: data.short, packRetry: data.retry,
+      motivos: data.motivos, packId: data.pack?.id, packFile: data.pack?.file, material: data.material, packShort: data.short, packRetry: data.retry,
       denom: data.denom, timed: Boolean(data.timed), deadline: data.deadline,
       id: globalThis.crypto?.randomUUID?.() ?? `exam-${Date.now()}-${Math.random()}` };
     if (mode === "exam") {
@@ -4384,7 +4531,8 @@ async function attachTheory(q) {
 function questionMeta(q, allowMarks) {
   const card = cards.get(q.id);
   const topic = questionPdfTopic(q);
-  return `<div class="question-meta"><span>${esc(topic?.label || blockNames[q.b] || "Supuesto práctico")}</span>
+  const motivo = session?.motivos?.[q.id];
+  return `<div class="question-meta"><span>${esc(topic?.label || blockNames[q.b] || "Supuesto práctico")}</span>${motivo ? `<span class="parati-chip">${esc(motivo.etiqueta)}</span><details class="parati-motivo"><summary>¿Por qué sale?</summary><p>${esc(motivo.motivo)}</p></details>` : ""}
     ${allowMarks ? `<details class="mark-menu"><summary>Marcar${card?.doubt || card?.errata ? " · con aviso" : ""}</summary><div class="marking">
       <button type="button" class="quiet ${card?.doubt ? "marked" : ""}" id="doubt" aria-label="Marcar como duda" aria-pressed="${Boolean(card?.doubt)}">Duda</button>
       <button type="button" class="quiet ${card?.errata ? "marked" : ""}" id="report" aria-label="Marcar como errata" aria-pressed="${Boolean(card?.errata)}">Errata</button></div></details>` : ""}</div>`;

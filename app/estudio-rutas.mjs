@@ -4,7 +4,7 @@
 
 // vista interna → fragmento. El orden es el de la barra de navegación.
 export const RUTAS = {
-  home: "inicio", guided: "temas", study: "tests", review: "repaso", cases: "supuestos",
+  home: "inicio", parati: "parati", guided: "temas", study: "tests", review: "repaso", cases: "supuestos",
   exam: "simulacros", progress: "progreso", agenda: "agenda", priorities: "prioridades",
   library: "biblioteca", downloads: "descargas",
 };

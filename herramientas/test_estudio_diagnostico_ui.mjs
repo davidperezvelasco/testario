@@ -210,7 +210,7 @@ test("estudio.mjs: ruta, accesos en Inicio y Tests, sin tocar sesiones guardadas
   // Sin hash propio: hashDeVista("diagnostico") no existe, la URL y ?programa= no cambian.
   assert.doesNotMatch(await leer("estudio-rutas.mjs"), /diagnostico/);
   assert.match(sw, /"estudio-diagnostico\.mjs"/);
-  assert.match(sw, /opofuente-estudio-shell-v79/);
+  assert.match(sw, /opofuente-estudio-shell-v80/);
   const py = await readFile(new URL("./empaquetar_estudio.py", import.meta.url), "utf8");
   assert.match(py, /"estudio-diagnostico\.mjs"/);
   const css = await leer("estudio-practica.css");
